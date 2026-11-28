@@ -46,3 +46,26 @@ it('для удалённого участника использует безо
   expect(screen.getByText('Участник недоступен')).toBeDefined();
   expect(screen.queryByText('deleted-id')).toBeNull();
 });
+
+it('оставляет действие без подписи объекта, когда API скрыл аккаунт', () => {
+  render(
+    <AuditFeed
+      entries={[
+        {
+          id: 'login',
+          actorMemberId: 'm1',
+          actorName: 'Игрок',
+          action: 'LOGIN_DISCORD',
+          entityType: 'User',
+          entityId: '',
+          entityName: null,
+          comment: null,
+          createdAt: '2026-11-29T12:00:00.000Z',
+        },
+      ]}
+    />,
+  );
+
+  expect(screen.getByText('Вход через Discord')).toBeDefined();
+  expect(screen.queryByText(/Аккаунт/)).toBeNull();
+});

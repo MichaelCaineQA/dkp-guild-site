@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { Module, type INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { Request, Response, NextFunction } from 'express';
-import type { SessionUser } from '@dkp/shared';
+import type { AuditRow, SessionUser } from '@dkp/shared';
 import { AuditController } from './audit.controller';
 import { AuditService, type AuditDb } from './audit.service';
 import { AuthController } from '../auth/auth.controller';
@@ -50,7 +50,7 @@ const db: AuditDb = {
   member: { findMany: async () => [{ id: 'm2', nickname: 'Игрок' }] },
   kP: { findMany: async () => [{ id: 'kp1234567890123456789', name: 'Альфа' }] },
   pack: { findMany: async () => [{ id: 'pack-1', name: 'Пак 1' }] },
-  event: { findMany: async () => [] },
+  event: { findMany: async () => [{ id: 'event-1', name: 'Фарм подземелий' }] },
   eventType: { findMany: async () => [] },
   item: { findMany: async () => [] },
   guild: { findMany: async () => [] },
@@ -230,6 +230,33 @@ describe('аудит через HTTP: права, фильтры, ровно о�
       comment: null,
     });
   });
+
+  it.each([
+    ['EVENT_CREATE', 'Создан добровольный ивент 2026-11-29T17:00:00.000Z, режим PVE'],
+    ['EVENT_SIGNUP_STATE', 'Набор закрыт'],
+  ])(
+    'в личном журнале показывает событие и комментарий для собственного %s',
+    async (action, comment) => {
+      actor = { ...actor!, rank: 'MEMBER' };
+      findMany.mockResolvedValueOnce([
+        {
+          id: 'log-event',
+          actorMemberId: actor.memberId!,
+          action,
+          entityType: 'Event',
+          entityId: 'event-1',
+          comment,
+          createdAt: new Date('2026-11-29T12:00:00Z'),
+          actor: { nickname: 'Игрок' },
+        },
+      ]);
+
+      const response = await fetch(`${url}/audit`);
+      const { entries } = (await response.json()) as { entries: AuditRow[] };
+
+      expect(entries[0]).toMatchObject({ entityName: 'Фарм подземелий', comment });
+    },
+  );
 
   it('совмещает Систему, сущность и период, не превращает system=false в true', async () => {
     const response = await fetch(
