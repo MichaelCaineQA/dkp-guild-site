@@ -46,14 +46,17 @@ function signups(overrides: Partial<EventSignupState> = {}): EventSignupState {
   };
 }
 
-function mockApi(state: EventSignupState, status = 'PLANNED') {
-  vi.mocked(api).mockImplementation(async (path) => {
+const roster = [
+  { id: 'm-2', nickname: 'Воин' },
+  { id: 'm-4', nickname: 'Целитель' },
+  { id: 'm-5', nickname: 'Маг' },
+];
+
+function mockApi(state: EventSignupState, status = 'PLANNED', add = async () => ({ ok: true })) {
+  vi.mocked(api).mockImplementation(async (path, init) => {
     if (path === `/events/${event.id}`) return { ...event, status, signups: state };
-    if (path === '/members')
-      return [
-        { id: 'm-2', nickname: 'Воин' },
-        { id: 'm-4', nickname: 'Целитель' },
-      ];
+    if (path === '/members') return roster;
+    if (path === `/events/${event.id}/signups` && init?.method === 'POST') return add();
     return { ok: true };
   });
 }
@@ -145,21 +148,77 @@ describe('карточка набора добровольного ивента 
     );
   });
 
-  it('организатор добавляет и убирает участника', async () => {
+  it('организатор добавляет игроков, выбранных через разные поисковые запросы', async () => {
+    mockApi(signups({ limit: 5 }));
+    const onChanged = vi.fn();
+    render(<EventSignups event={event} canManage onChanged={onChanged} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Добавить участников' }));
+    const search = screen.getByRole('searchbox', { name: 'Поиск по нику' });
+    expect(screen.queryByRole('checkbox', { name: 'Воин' })).toBeNull();
+    fireEvent.change(search, { target: { value: '  ЕЛИТ  ' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Целитель' }));
+    expect(screen.queryByRole('checkbox', { name: 'Маг' })).toBeNull();
+    fireEvent.change(search, { target: { value: 'маг' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Маг' }));
+    expect(screen.getByText('Выбрано: 2 · Свободно мест: 3')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить выбранных' }));
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce());
+    expect(api).toHaveBeenCalledWith('/events/ev-1/signups', {
+      method: 'POST',
+      body: JSON.stringify({ memberId: 'm-4' }),
+    });
+    expect(api).toHaveBeenCalledWith('/events/ev-1/signups', {
+      method: 'POST',
+      body: JSON.stringify({ memberId: 'm-5' }),
+    });
+  });
+
+  it('не даёт выбрать больше игроков, чем осталось мест', async () => {
     mockApi(signups());
     render(<EventSignups event={event} canManage onChanged={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Добавить участника' }));
-    const select = await screen.findByLabelText('Участник');
-    // Записанный «Воин» не предлагается повторно.
-    expect(screen.queryByRole('option', { name: 'Воин' })).toBeNull();
-    fireEvent.change(select, { target: { value: 'm-4' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить' }));
-    await waitFor(() =>
-      expect(api).toHaveBeenCalledWith('/events/ev-1/signups', {
-        method: 'POST',
-        body: JSON.stringify({ memberId: 'm-4' }),
-      }),
+    fireEvent.click(await screen.findByRole('button', { name: 'Добавить участников' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Целитель' }));
+    expect(screen.getByRole('checkbox', { name: 'Маг' })).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Целитель' }));
+    expect(screen.getByRole('checkbox', { name: 'Маг' })).toHaveProperty('disabled', false);
+  });
+
+  it('при частичном добавлении сохраняет выбор игрока, для которого сервер вернул ошибку', async () => {
+    const state = signups({ limit: 4 });
+    const add = vi.fn<() => Promise<{ ok: boolean }>>();
+    add
+      .mockImplementationOnce(async () => {
+        state.signups.push({
+          id: 's-3',
+          memberId: 'm-4',
+          nickname: 'Целитель',
+          createdById: 'm-org',
+          createdAt: '',
+        });
+        state.takenCount = 3;
+        return { ok: true };
+      })
+      .mockRejectedValueOnce({ body: { message: 'Участник покинул гильдию' } });
+    mockApi(state, 'PLANNED', add);
+    render(<EventSignups event={event} canManage onChanged={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Добавить участников' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Целитель' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Маг' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить выбранных' }));
+
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      'Добавлено игроков: 1. Участник покинул гильдию',
     );
+    await screen.findByRole('link', { name: 'Целитель' });
+    expect(screen.queryByRole('checkbox', { name: 'Целитель' })).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'Маг' })).toHaveProperty('checked', true);
+  });
+
+  it('организатор убирает участника из набора', async () => {
+    mockApi(signups());
+    render(<EventSignups event={event} canManage onChanged={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Убрать из набора: Воин' }));
     await waitFor(() =>
       expect(api).toHaveBeenCalledWith('/events/ev-1/signups/m-2', { method: 'DELETE' }),
@@ -174,7 +233,7 @@ describe('карточка набора добровольного ивента 
     expect(screen.queryByRole('button', { name: 'Записаться' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Отменить запись' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Закрыть набор' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Добавить участника' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Добавить участников' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Убрать из набора: Воин' })).toBeNull();
   });
 
@@ -184,7 +243,7 @@ describe('карточка набора добровольного ивента 
     expect(await screen.findByText('Запись открыта')).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Записаться' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Закрыть набор' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Добавить участника' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Добавить участников' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Убрать из набора: Воин' })).toBeDefined();
   });
 });
