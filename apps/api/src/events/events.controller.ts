@@ -32,8 +32,75 @@ export class EventsController {
 
   @Get(':id')
   @RequirePermission('members.view_roster')
-  getOne(@Param('id') id: string) {
-    return this.events.getOne(id);
+  getOne(@Param('id') id: string, @Req() req: AuthedRequest) {
+    return this.events.getOne(id, req.session!.user!.memberId);
+  }
+
+  /**
+   * Набор добровольного ивента (#353): самозапись активного участника при
+   * открытом наборе до фактического старта ивента.
+   */
+  @Post(':id/signup')
+  @RequirePermission('members.view_roster')
+  signup(@Param('id') id: string, @Req() req: AuthedRequest) {
+    const user = req.session!.user!;
+    return this.events.signup(id, {
+      memberId: user.memberId,
+      isAdmin: user.isAdmin,
+      rank: user.rank,
+    });
+  }
+
+  /** Отмена своей записи — до старта даже при закрытом наборе (#353). */
+  @Delete(':id/signup')
+  @RequirePermission('members.view_roster')
+  leave(@Param('id') id: string, @Req() req: AuthedRequest) {
+    const user = req.session!.user!;
+    return this.events.leave(id, {
+      memberId: user.memberId,
+      isAdmin: user.isAdmin,
+      rank: user.rank,
+    });
+  }
+
+  /** Открытие/закрытие набора — организатор и офицеры (#353). */
+  @Patch(':id/signup')
+  @RequirePermission('members.view_roster')
+  setSignupOpen(@Param('id') id: string, @Body() body: unknown, @Req() req: AuthedRequest) {
+    const user = req.session!.user!;
+    return this.events.setSignupOpen(id, body, {
+      memberId: user.memberId,
+      isAdmin: user.isAdmin,
+      rank: user.rank,
+    });
+  }
+
+  /** Ручное добавление участника в набор — организатор и офицеры (#353). */
+  @Post(':id/signups')
+  @RequirePermission('members.view_roster')
+  addSignup(@Param('id') id: string, @Body() body: unknown, @Req() req: AuthedRequest) {
+    const user = req.session!.user!;
+    return this.events.addSignup(id, body, {
+      memberId: user.memberId,
+      isAdmin: user.isAdmin,
+      rank: user.rank,
+    });
+  }
+
+  /** Ручное удаление участника из набора — организатор и офицеры (#353). */
+  @Delete(':id/signups/:memberId')
+  @RequirePermission('members.view_roster')
+  removeSignup(
+    @Param('id') id: string,
+    @Param('memberId') memberId: string,
+    @Req() req: AuthedRequest,
+  ) {
+    const user = req.session!.user!;
+    return this.events.removeSignup(id, memberId, {
+      memberId: user.memberId,
+      isAdmin: user.isAdmin,
+      rank: user.rank,
+    });
   }
 
   /**

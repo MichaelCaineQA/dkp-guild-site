@@ -281,6 +281,7 @@ model Member {
   prevPreferredArchbossItem Item? @relation("PrevPreferredArchbossItem", fields: [prevPreferredArchbossItemId], references: [id])
   preferredArchbossItemChangedAt DateTime?
 
+  eventSignups EventSignup[]
   packJoinedAt DateTime?
   packId String?
   pack Pack? @relation("PackMembers", fields: [packId], references: [id])
@@ -352,6 +353,22 @@ model EventType {
   events Event[]
 }
 
+/// Запись на добровольный ивент (#353, план 2.1): отдельно от отметок
+/// посещаемости. Пара (eventId, memberId) уникальна; createdById null —
+/// самозапись игрока, не-null — ручное добавление организатором/офицером.
+model EventSignup {
+  id String @id @default(cuid())
+  eventId String
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  memberId String
+  member Member @relation(fields: [memberId], references: [id])
+  createdById String?
+  createdAt DateTime @default(now())
+
+  @@unique([eventId, memberId])
+  @@index([eventId])
+}
+
 model Event {
   name String @default("")
   id String @id @default(cuid())
@@ -380,9 +397,17 @@ model Event {
 
   /// Плата ДКП за ивент — фиксируется при запуске (раздел 12, решение 1).
   dkpReward Int
+
+  /// Лимит мест набора добровольного ивента (#353): null — без ограничения.
+  /// Самозапись и ручное добавление делят один лимит.
+  signupLimit Int?
+  /// Состояние набора (#353): организатор/офицер закрывает и открывает
+  /// набор до фактического старта ивента.
+  signupOpen Boolean @default(true)
   place String?
   notes String?
 
+  signups EventSignup[]
   summaryBatches EventSummaryBatch[]
   absences Absence[]
   checkInCodes CheckInCode[]

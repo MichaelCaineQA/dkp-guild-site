@@ -40,6 +40,8 @@ const createEventBaseSchema = z.object({
   endsAt: z.coerce.date(),
   dkpReward: z.int32().positive().optional(),
   raidLeadId: z.string().min(1).optional(),
+  /** Лимит мест набора (#353) — только добровольным ивентам, без поля безлимит. */
+  signupLimit: z.int32().positive().optional(),
   place: z.string().max(200).optional(),
   notes: z.string().max(2000).optional(),
 });
@@ -56,6 +58,7 @@ function validateParticipation(
     scope: EventScopeInput['scope'];
     dkpReward?: number;
     raidLeadId?: string;
+    signupLimit?: number;
   },
   ctx: z.RefinementCtx,
 ) {
@@ -73,6 +76,12 @@ function validateParticipation(
         message: 'У добровольного ивента нет платы ДКП',
       });
   } else {
+    if (input.signupLimit !== undefined)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['signupLimit'],
+        message: 'Лимит набора есть только у добровольного ивента',
+      });
     if (input.dkpReward === undefined)
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -109,6 +118,8 @@ export const updateEventSchema = z.object({
   endsAt: z.coerce.date().optional(),
   dkpReward: createEventBaseSchema.shape.dkpReward.optional(),
   raidLeadId: z.string().min(1).optional(),
+  /** Лимит набора добровольного ивента (#353): null — снять ограничение. */
+  signupLimit: z.int32().positive().nullable().optional(),
   place: z.string().max(200).nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
 });
@@ -226,3 +237,30 @@ export function splitIntoPhaseSegments(
 
   return segments;
 }
+
+/** Запись набора добровольного ивента (#353) — отдельно от посещаемости. */
+export interface EventSignupRow {
+  id: string;
+  memberId: string;
+  nickname: string;
+  /** Кто добавил вручную; null — самозапись игрока. */
+  createdById: string | null;
+  createdAt: string;
+}
+
+/** Состояние набора для карточки добровольного ивента (#353). */
+export interface EventSignupState {
+  signups: EventSignupRow[];
+  takenCount: number;
+  limit: number | null;
+  signupOpen: boolean;
+  mySignup: boolean;
+}
+
+/** Открытие/закрытие набора организатором или офицером (#353). */
+export const eventSignupOpenSchema = z.object({ open: z.boolean() });
+export type EventSignupOpenInput = z.infer<typeof eventSignupOpenSchema>;
+
+/** Ручное добавление участника в набор (#353). */
+export const addEventSignupSchema = z.object({ memberId: z.string().min(1) });
+export type AddEventSignupInput = z.infer<typeof addEventSignupSchema>;

@@ -22,7 +22,13 @@ import {
   generateSeriesEvents,
   updateEventSchema,
   eventScopeSchema,
+  eventSignupOpenSchema,
+  addEventSignupSchema,
   type EventScopeInput,
+  type EventSignupOpenInput,
+  type AddEventSignupInput,
+  type EventSignupRow,
+  type EventSignupState,
   type ChangeEventStatusInput,
   type CreateEventApiInput,
   type CreateEventSeriesInput,
@@ -58,7 +64,17 @@ export interface EventRow extends EventScopeInput {
 
 export interface EventDetail extends EventRow {
   seriesId: string | null;
+  signupLimit: number | null;
+  signupOpen: boolean;
+  /** Состояние набора (#353): только у добровольного ивента, иначе null. */
+  signups: EventSignupState | null;
 }
+
+/** Строка ивента, как её отдаёт БД: без вычисляемого состояния набора. */
+type StoredEvent = Omit<EventDetail, 'signups'> & {
+  eventType: { name: string };
+  raidLead: { nickname: string };
+};
 
 /** История чек-ина по одному ивенту либо по всем ивентам серии. */
 type EventHistoryWhere = { eventId?: string; event?: { seriesId: string } };
@@ -75,7 +91,12 @@ export interface EventsDb {
     findUnique(args: { where: { id: string } }): Promise<{ id: string; name: string } | null>;
   };
   member: {
-    findUnique(args: { where: { id: string } }): Promise<{ id: string; nickname: string } | null>;
+    findUnique(args: { where: { id: string } }): Promise<{
+      id: string;
+      nickname: string;
+      /** blockedAt не учитывают фейки тестов — поле опционально. */
+      blockedAt?: Date | null;
+    } | null>;
   };
   event: {
     findMany(args: {
@@ -114,9 +135,7 @@ export interface EventsDb {
     findUnique(args: {
       where: { id: string };
       include: { eventType: { select: { name: true } }; raidLead: { select: { nickname: true } } };
-    }): Promise<
-      (EventDetail & { eventType: { name: string }; raidLead: { nickname: string } }) | null
-    >;
+    }): Promise<StoredEvent | null>;
     create(args: {
       data: {
         id?: string;
@@ -135,6 +154,7 @@ export interface EventsDb {
         place?: string | null;
         notes?: string | null;
         seriesId?: string;
+        signupLimit?: number | null;
       };
     }): Promise<{ id: string; startsAt: Date }>;
     createMany(args: {
@@ -165,6 +185,30 @@ export interface EventsDb {
     findFirst(args: { where: EventHistoryWhere }): Promise<{ id: string } | null>;
   };
   auditLog: AuditWriter;
+  /** Записи набора добровольных ивентов (#353): пара (ивент, игрок) уникальна. */
+  eventSignup: {
+    findMany(args: {
+      where: { eventId: string };
+      orderBy: { createdAt: 'asc' };
+      include: { member: { select: { nickname: true } } };
+    }): Promise<
+      Array<{
+        id: string;
+        memberId: string;
+        createdById: string | null;
+        createdAt: Date;
+        member: { nickname: string };
+      }>
+    >;
+    findFirst(args: {
+      where: { eventId: string; memberId: string };
+    }): Promise<{ id: string } | null>;
+    count(args: { where: { eventId: string } }): Promise<number>;
+    create(args: {
+      data: { eventId: string; memberId: string; createdById: string | null };
+    }): Promise<{ id: string }>;
+    deleteMany(args: { where: { eventId: string; memberId: string } }): Promise<{ count: number }>;
+  };
   $transaction<T>(work: (tx: EventsDbTx) => Promise<T>): Promise<T>;
   $transaction<T>(
     work: (tx: EventsDbTx) => Promise<T>,
@@ -174,7 +218,15 @@ export interface EventsDb {
 
 type EventsDbTx = Pick<
   EventsDb,
-  'event' | 'lootDrop' | 'auditLog' | 'kP' | 'pack' | 'checkInCode' | 'attendance' | 'dkpEntry'
+  | 'event'
+  | 'lootDrop'
+  | 'auditLog'
+  | 'kP'
+  | 'pack'
+  | 'checkInCode'
+  | 'attendance'
+  | 'dkpEntry'
+  | 'eventSignup'
 >;
 
 /** Действующий пользователь сессии — для прав и аудита. */
@@ -229,9 +281,205 @@ export class EventsService {
     return Promise.all(events.map((event) => this.toRow(event)));
   }
 
-  async getOne(id: string): Promise<EventDetail> {
+  /**
+   * Карточка ивента. У добровольного (#353) добавляется состояние набора:
+   * состав, число занятых мест, лимит, открытость набора и участие
+   * просматривающего.
+   */
+  async getOne(id: string, actorMemberId: string | null = null): Promise<EventDetail> {
     const event = await this.mustExist(id);
-    return { ...(await this.toRow(event)), seriesId: event.seriesId };
+    const detail: EventDetail = {
+      ...(await this.toRow(event)),
+      seriesId: event.seriesId,
+      signupLimit: event.signupLimit,
+      signupOpen: event.signupOpen,
+      signups: null,
+    };
+    if (event.participation === 'VOLUNTARY') {
+      detail.signups = await this.signupState(this.db, id, event, actorMemberId);
+    }
+    return detail;
+  }
+
+  /**
+   * Самозапись на добровольный ивент (#353): только при открытом наборе и до
+   * фактического старта (статус PLANNED). Лимит мест общий с ручным составом;
+   * гонка за последнее место разрешается serializable-повтором — место
+   * получает один запрос, остальные видят 409. Пара (ивент, игрок) уникальна,
+   * повторная заявка второго места не занимает.
+   */
+  async signup(id: string, actor: EventsActor): Promise<{ ok: true }> {
+    if (!actor.memberId) throw new ForbiddenException('Записаться может участник гильдии');
+    await serializable(this.db, async (tx) => {
+      const event = await tx.event.findUnique({
+        where: { id },
+        include: {
+          eventType: { select: { name: true } },
+          raidLead: { select: { nickname: true } },
+        },
+      });
+      if (!event) throw new NotFoundException('Ивент не найден');
+      if (event.participation !== 'VOLUNTARY')
+        throw new BadRequestException('Самозапись есть только у добровольного ивента');
+      if (event.status !== 'PLANNED')
+        throw new ConflictException('Ивент уже начался — набор закрыт');
+      if (!event.signupOpen) throw new ConflictException('Набор закрыт организатором');
+      const duplicate = await tx.eventSignup.findFirst({
+        where: { eventId: id, memberId: actor.memberId! },
+      });
+      if (duplicate) throw new ConflictException('Вы уже записаны на ивент');
+      const taken = await tx.eventSignup.count({ where: { eventId: id } });
+      if (event.signupLimit !== null && taken >= event.signupLimit)
+        throw new ConflictException('Места закончились');
+      await tx.eventSignup.create({
+        data: { eventId: id, memberId: actor.memberId!, createdById: null },
+      });
+    });
+    return { ok: true };
+  }
+
+  /**
+   * Отмена своей записи (#353): до фактического старта, даже при закрытом
+   * наборе. Освобождает место и не создаёт заявку на отсутствие.
+   */
+  async leave(id: string, actor: EventsActor): Promise<{ ok: true }> {
+    if (!actor.memberId) throw new ForbiddenException('Отменить запись может участник гильдии');
+    await serializable(this.db, async (tx) => {
+      const event = await tx.event.findUnique({
+        where: { id },
+        include: {
+          eventType: { select: { name: true } },
+          raidLead: { select: { nickname: true } },
+        },
+      });
+      if (!event) throw new NotFoundException('Ивент не найден');
+      if (event.participation !== 'VOLUNTARY')
+        throw new BadRequestException('Запись есть только у добровольного ивента');
+      if (event.status !== 'PLANNED')
+        throw new ConflictException('Ивент уже начался — выйти из набора нельзя');
+      const removed = await tx.eventSignup.deleteMany({
+        where: { eventId: id, memberId: actor.memberId! },
+      });
+      if (removed.count === 0) throw new NotFoundException('Запись на ивент не найдена');
+    });
+    return { ok: true };
+  }
+
+  /**
+   * Открытие/закрытие набора организатором или офицерами (#353) — только до
+   * фактического старта. Закрытый набор блокирует самозапись, но не выход.
+   */
+  async setSignupOpen(id: string, body: unknown, actor: EventsActor): Promise<{ ok: true }> {
+    const parsed = eventSignupOpenSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException('Укажите состояние набора');
+    const input: EventSignupOpenInput = parsed.data;
+    await serializable(this.db, async (tx) => {
+      const event = await tx.event.findUnique({
+        where: { id },
+        include: {
+          eventType: { select: { name: true } },
+          raidLead: { select: { nickname: true } },
+        },
+      });
+      if (!event) throw new NotFoundException('Ивент не найден');
+      if (event.participation !== 'VOLUNTARY')
+        throw new BadRequestException('Набор есть только у добровольного ивента');
+      if (!canManageEvent({ ...actor, rank: actor.rank ?? null }, event))
+        throw new ForbiddenException('Управлять набором могут организатор и офицеры');
+      if (event.status !== 'PLANNED')
+        throw new ConflictException('Ивент уже начался — набор не меняется');
+      await tx.event.update({ where: { id }, data: { signupOpen: input.open } });
+      await this.audit(
+        actor,
+        'EVENT_SIGNUP_STATE',
+        id,
+        `Набор ${input.open ? 'открыт' : 'закрыт'}`,
+        tx.auditLog,
+      );
+    });
+    return { ok: true };
+  }
+
+  /**
+   * Ручное добавление активного участника в набор (#353): организатор или
+   * офицеры до завершения/отмены ивента независимо от состояния набора.
+   * Делит общий лимит с самозаписью; действие пишется в аудит.
+   */
+  async addSignup(id: string, body: unknown, actor: EventsActor): Promise<{ ok: true }> {
+    const parsed = addEventSignupSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException('Укажите участника');
+    const input: AddEventSignupInput = parsed.data;
+    const member = await this.db.member.findUnique({ where: { id: input.memberId } });
+    if (!member) throw new NotFoundException('Участник не найден');
+    if (member.blockedAt) throw new ConflictException('Участник покинул гильдию');
+    await serializable(this.db, async (tx) => {
+      const event = await tx.event.findUnique({
+        where: { id },
+        include: {
+          eventType: { select: { name: true } },
+          raidLead: { select: { nickname: true } },
+        },
+      });
+      if (!event) throw new NotFoundException('Ивент не найден');
+      if (event.participation !== 'VOLUNTARY')
+        throw new BadRequestException('Набор есть только у добровольного ивента');
+      if (!canManageEvent({ ...actor, rank: actor.rank ?? null }, event))
+        throw new ForbiddenException('Менять состав могут организатор и офицеры');
+      if (event.status === 'FINISHED' || event.status === 'CANCELLED')
+        throw new ConflictException('Состав завершённого или отменённого ивента не меняется');
+      const duplicate = await tx.eventSignup.findFirst({
+        where: { eventId: id, memberId: input.memberId },
+      });
+      if (duplicate) throw new ConflictException('Участник уже записан на ивент');
+      const taken = await tx.eventSignup.count({ where: { eventId: id } });
+      if (event.signupLimit !== null && taken >= event.signupLimit)
+        throw new ConflictException('Места закончились');
+      await tx.eventSignup.create({
+        data: { eventId: id, memberId: input.memberId, createdById: actor.memberId },
+      });
+      await this.audit(
+        actor,
+        'EVENT_SIGNUP_ADD',
+        id,
+        `Добавлен участник ${member.nickname}`,
+        tx.auditLog,
+      );
+    });
+    return { ok: true };
+  }
+
+  /**
+   * Ручное удаление участника из набора (#353): организатор или офицеры до
+   * завершения/отмены ивента. Освобождает место; действие пишется в аудит.
+   */
+  async removeSignup(id: string, memberId: string, actor: EventsActor): Promise<{ ok: true }> {
+    const member = await this.db.member.findUnique({ where: { id: memberId } });
+    await serializable(this.db, async (tx) => {
+      const event = await tx.event.findUnique({
+        where: { id },
+        include: {
+          eventType: { select: { name: true } },
+          raidLead: { select: { nickname: true } },
+        },
+      });
+      if (!event) throw new NotFoundException('Ивент не найден');
+      if (event.participation !== 'VOLUNTARY')
+        throw new BadRequestException('Набор есть только у добровольного ивента');
+      if (!canManageEvent({ ...actor, rank: actor.rank ?? null }, event))
+        throw new ForbiddenException('Менять состав могут организатор и офицеры');
+      if (event.status === 'FINISHED' || event.status === 'CANCELLED')
+        throw new ConflictException('Состав завершённого или отменённого ивента не меняется');
+      const removed = await tx.eventSignup.deleteMany({ where: { eventId: id, memberId } });
+      if (removed.count === 0) throw new NotFoundException('Запись участника не найдена');
+      await this.audit(
+        actor,
+        'EVENT_SIGNUP_REMOVE',
+        id,
+        `Убран участник ${member?.nickname ?? memberId}`,
+        tx.auditLog,
+      );
+    });
+    return { ok: true };
   }
 
   /**
@@ -287,6 +535,8 @@ export class EventsService {
           creatorId: actor.memberId,
           place: input.place ?? null,
           notes: input.notes ?? null,
+          // Лимит набора (#353): только добровольному, схема это гарантирует.
+          signupLimit: voluntary ? (input.signupLimit ?? null) : null,
         },
       });
       await this.audit(
@@ -646,7 +896,7 @@ export class EventsService {
 
   /** Право и допустимость перехода — по статусу, перечитанному в транзакции. */
   private assertStatusChange(
-    event: EventDetail,
+    event: Omit<EventDetail, 'signups'>,
     status: ChangeEventStatusInput['status'],
     actor: EventsActor,
   ): void {
@@ -728,7 +978,7 @@ export class EventsService {
     };
   }
 
-  private async mustExist(id: string) {
+  private async mustExist(id: string): Promise<StoredEvent> {
     const event = await this.db.event.findUnique({
       where: { id },
       include: {
@@ -740,6 +990,34 @@ export class EventsService {
       throw new NotFoundException('Ивент не найден');
     }
     return event;
+  }
+
+  /** Снимок набора добровольного ивента (#353) — состав для карточки. */
+  private async signupState(
+    db: Pick<EventsDb, 'eventSignup'>,
+    eventId: string,
+    event: { signupLimit: number | null; signupOpen: boolean },
+    actorMemberId: string | null,
+  ): Promise<EventSignupState> {
+    const rows = await db.eventSignup.findMany({
+      where: { eventId },
+      orderBy: { createdAt: 'asc' },
+      include: { member: { select: { nickname: true } } },
+    });
+    const signups: EventSignupRow[] = rows.map((row) => ({
+      id: row.id,
+      memberId: row.memberId,
+      nickname: row.member.nickname,
+      createdById: row.createdById,
+      createdAt: row.createdAt.toISOString(),
+    }));
+    return {
+      signups,
+      takenCount: signups.length,
+      limit: event.signupLimit,
+      signupOpen: event.signupOpen,
+      mySignup: actorMemberId ? signups.some((row) => row.memberId === actorMemberId) : false,
+    };
   }
 
   /** Ивенты серии одной выборкой — для проверки права и статуса до и внутри транзакции. */
@@ -789,13 +1067,18 @@ export class EventsService {
   /**
    * Добровольный ивент (#351): область всегда «вся гильдия», платы ДКП нет —
    * прямой PATCH не может это обойти. Режим участия в схеме редактирования
-   * отсутствует: он фиксируется при создании.
+   * отсутствует: он фиксируется при создании. Лимит набора (#353) меняется
+   * только у добровольного ивента — зеркало схемы создания.
    */
   private assertVoluntaryUpdate(
     event: { participation: EventParticipation },
     input: UpdateEventInput,
   ): void {
-    if (event.participation !== 'VOLUNTARY') return;
+    if (event.participation !== 'VOLUNTARY') {
+      if (input.signupLimit !== undefined)
+        throw new BadRequestException('Лимит набора есть только у добровольного ивента');
+      return;
+    }
     if (input.dkpReward !== undefined)
       throw new BadRequestException('У добровольного ивента нет платы ДКП');
     if ((input.scope !== undefined && input.scope !== 'GUILD') || input.kpId || input.packId)

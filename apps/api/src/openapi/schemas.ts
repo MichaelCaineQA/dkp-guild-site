@@ -38,6 +38,8 @@ const inputs: Record<string, unknown> = {
   UpdateEvent: shared.updateEventSchema,
   CreateEventSeries: shared.createEventSeriesSchema,
   ChangeEventStatus: shared.changeEventStatusSchema,
+  EventSignupOpen: shared.eventSignupOpenSchema,
+  EventSignupAdd: shared.addEventSignupSchema,
   EventsQuery: shared.eventsQuerySchema,
   WeekQuery: shared.weekQuerySchema,
   StatisticsQuery: shared.statisticsQuerySchema,
@@ -501,7 +503,40 @@ export const schemas: Record<string, SchemaObject> = {
     createdAt: date,
   }),
   Event: object(event),
-  EventDetail: object({ ...event, seriesId: nullable(str) }),
+  EventSignupRow: object({
+    id: str,
+    memberId: str,
+    nickname: str,
+    createdById: {
+      ...nullable(str),
+      description: 'Кто добавил вручную; null — самозапись игрока (#353).',
+    },
+    createdAt: date,
+  }),
+  EventSignupState: object({
+    signups: array(ref('EventSignupRow')),
+    takenCount: num,
+    limit: { ...nullable(num), description: 'Лимит мест набора; null — без ограничения (#353).' },
+    signupOpen: { type: 'boolean' },
+    mySignup: { type: 'boolean' },
+  }),
+  EventDetail: object({
+    ...event,
+    seriesId: nullable(str),
+    signupLimit: {
+      ...nullable(num),
+      description: 'Лимит мест набора добровольного ивента (#353); null — без ограничения.',
+    },
+    signupOpen: {
+      type: 'boolean',
+      description: 'Открытость набора добровольного ивента (#353).',
+    },
+    signups: {
+      ...({ ...ref('EventSignupState'), nullable: true } as SchemaObject),
+      description:
+        'Состояние набора (#353): состав, занятые места, лимит и участие просматривающего; null — обязательный ивент.',
+    },
+  }),
   EventStatus: object({ id: str, status: enumeration(shared.EVENT_STATUSES) }),
   CreatedSeries: object({ seriesId: str, created: num }),
   DeletedSeries: object({ deleted: num }),

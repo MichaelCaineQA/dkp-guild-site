@@ -26,6 +26,17 @@ interface EventRecord {
   place: string | null;
   notes: string | null;
   seriesId: string | null;
+  signupLimit: number | null;
+  signupOpen: boolean;
+}
+
+/** Запись набора добровольного ивента (#353). */
+interface SignupRecord {
+  id: string;
+  eventId: string;
+  memberId: string;
+  createdById: string | null;
+  createdAt: Date;
 }
 
 interface DropRecord {
@@ -69,8 +80,11 @@ function makeDb(seed: Array<Partial<EventRecord> & { id: string }> = []) {
     place: null,
     notes: null,
     seriesId: null,
+    signupLimit: null,
+    signupOpen: true,
     ...e,
   }));
+  const signups: SignupRecord[] = [];
   const drops: DropRecord[] = [];
   const codes: HistoryRow[] = [];
   const marks: HistoryRow[] = [];
@@ -96,12 +110,14 @@ function makeDb(seed: Array<Partial<EventRecord> & { id: string }> = []) {
     $transaction: async (work) => {
       const snapshot = structuredClone(events);
       const snapshotDrops = structuredClone(drops);
+      const snapshotSignups = structuredClone(signups);
       const logs = [...audit];
       try {
         return await work(db);
       } catch (error) {
         events.splice(0, events.length, ...snapshot);
         drops.splice(0, drops.length, ...snapshotDrops);
+        signups.splice(0, signups.length, ...snapshotSignups);
         audit.splice(0, audit.length, ...logs);
         throw error;
       }
@@ -111,10 +127,13 @@ function makeDb(seed: Array<Partial<EventRecord> & { id: string }> = []) {
         where.id === 'et-1' ? { id: 'et-1', name: 'Гильдбосс' } : null,
     },
     member: {
-      findUnique: async ({ where }) =>
-        ['m-rl', 'm-leader', 'm-member', 'm-other'].includes(where.id)
-          ? { id: where.id, nickname: where.id }
-          : null,
+      findUnique: async ({ where }) => {
+        if (['m-rl', 'm-leader', 'm-member', 'm-other'].includes(where.id))
+          return { id: where.id, nickname: where.id };
+        if (where.id === 'm-blocked')
+          return { id: where.id, nickname: where.id, blockedAt: new Date('2026-01-01') };
+        return null;
+      },
     },
     event: {
       findMany: async ({ where, orderBy }) => {
@@ -159,6 +178,8 @@ function makeDb(seed: Array<Partial<EventRecord> & { id: string }> = []) {
           place: data.place ?? null,
           notes: data.notes ?? null,
           seriesId: data.seriesId ?? null,
+          signupLimit: data.signupLimit ?? null,
+          signupOpen: true,
         };
         events.push(created);
         return created;
@@ -236,8 +257,42 @@ function makeDb(seed: Array<Partial<EventRecord> & { id: string }> = []) {
         });
       },
     },
+    eventSignup: {
+      findMany: async ({ where, orderBy }) => {
+        expect(orderBy).toEqual({ createdAt: 'asc' });
+        return signups
+          .filter((row) => row.eventId === where.eventId)
+          .map((row) => ({ ...row, member: { nickname: row.memberId } }));
+      },
+      findFirst: async ({ where }) =>
+        signups.find((row) => row.eventId === where.eventId && row.memberId === where.memberId) ??
+        null,
+      count: async ({ where }) => signups.filter((row) => row.eventId === where.eventId).length,
+      create: async ({ data }) => {
+        const row: SignupRecord = {
+          id: `su-${signups.length + 1}`,
+          eventId: data.eventId,
+          memberId: data.memberId,
+          createdById: data.createdById,
+          createdAt: new Date('2026-03-01T00:00:00Z'),
+        };
+        signups.push(row);
+        return row;
+      },
+      deleteMany: async ({ where }) => {
+        let count = 0;
+        for (let i = signups.length - 1; i >= 0; i -= 1) {
+          const row = signups[i]!;
+          if (row.eventId === where.eventId && row.memberId === where.memberId) {
+            signups.splice(i, 1);
+            count += 1;
+          }
+        }
+        return { count };
+      },
+    },
   };
-  return { db, events, drops, codes, marks, entries, audit };
+  return { db, events, drops, codes, marks, entries, audit, signups };
 }
 
 const ACTOR: EventsActor = { memberId: 'm-leader', isAdmin: false, rank: 'GUILD_LEADER' };
@@ -1134,5 +1189,166 @@ describe('Атомарное создание', () => {
     ).rejects.toThrow('Разбейте серию');
     expect(events).toEqual([]);
     expect(audit).toEqual([]);
+  });
+});
+
+describe('Набор добровольного ивента (#353)', () => {
+  const organizer: EventsActor = { memberId: 'm-rl', isAdmin: false, rank: 'MEMBER' };
+  const officer: EventsActor = { memberId: 'm-leader', isAdmin: false, rank: 'OFFICER' };
+  const player: EventsActor = { memberId: 'm-member', isAdmin: false, rank: 'MEMBER' };
+  const other: EventsActor = { memberId: 'm-other', isAdmin: false, rank: 'MEMBER' };
+  const voluntaryEvent = (overrides: Record<string, unknown> = {}) => ({
+    id: 'ev',
+    participation: 'VOLUNTARY' as const,
+    dkpReward: 0,
+    ...overrides,
+  });
+
+  it('самозапись при открытом наборе попадает в состав карточки', async () => {
+    const { db, signups } = makeDb([voluntaryEvent()]);
+    const service = new EventsService(db);
+    await service.signup('ev', player);
+    expect(signups).toHaveLength(1);
+    const detail = await service.getOne('ev', 'm-member');
+    expect(detail.signups).toMatchObject({
+      takenCount: 1,
+      limit: null,
+      signupOpen: true,
+      mySignup: true,
+    });
+    expect(detail.signups!.signups[0]).toMatchObject({ memberId: 'm-member', createdById: null });
+  });
+
+  it('карточка обязательного ивента не несёт состояния набора', async () => {
+    const { db } = makeDb([{ id: 'ev' }]);
+    expect((await new EventsService(db).getOne('ev')).signups).toBeNull();
+  });
+
+  it('самозапись к обязательному ивенту отклоняется 400', async () => {
+    const { db } = makeDb([{ id: 'ev' }]);
+    await expect(new EventsService(db).signup('ev', player)).rejects.toThrow(BadRequestException);
+  });
+
+  it('закрытый набор блокирует самозапись, но не выход из ручной записи', async () => {
+    const { db, signups } = makeDb([voluntaryEvent({ signupOpen: false })]);
+    const service = new EventsService(db);
+    await expect(service.signup('ev', player)).rejects.toThrow('Набор закрыт');
+    await service.addSignup('ev', { memberId: 'm-member' }, organizer);
+    expect(signups).toHaveLength(1);
+    await service.leave('ev', player);
+    expect(signups).toHaveLength(0);
+  });
+
+  it('фактический старт закрывает самозапись и выход', async () => {
+    const { db, signups } = makeDb([voluntaryEvent()]);
+    const service = new EventsService(db);
+    await service.signup('ev', player);
+    await service.changeStatus('ev', { status: 'RUNNING' }, organizer);
+    await expect(service.signup('ev', other)).rejects.toThrow(ConflictException);
+    await expect(service.leave('ev', player)).rejects.toThrow(ConflictException);
+    expect(signups).toHaveLength(1);
+  });
+
+  it('повторная заявка не занимает второе место', async () => {
+    const { db, signups } = makeDb([voluntaryEvent({ signupLimit: 2 })]);
+    const service = new EventsService(db);
+    await service.signup('ev', player);
+    await expect(service.signup('ev', player)).rejects.toThrow('уже записаны');
+    expect(signups).toHaveLength(1);
+  });
+
+  it('самозапись и ручное добавление делят один лимит мест', async () => {
+    const { db, signups } = makeDb([voluntaryEvent({ signupLimit: 2 })]);
+    const service = new EventsService(db);
+    await service.signup('ev', player);
+    await service.addSignup('ev', { memberId: 'm-other' }, organizer);
+    await expect(service.signup('ev', organizer)).rejects.toThrow('Места закончились');
+    expect(signups).toHaveLength(2);
+  });
+
+  it('выход освобождает место без заявки на отсутствие', async () => {
+    const { db, signups, audit } = makeDb([voluntaryEvent({ signupLimit: 1 })]);
+    const service = new EventsService(db);
+    await service.signup('ev', player);
+    await service.leave('ev', player);
+    expect(signups).toHaveLength(0);
+    await service.signup('ev', other);
+    expect(signups).toHaveLength(1);
+    expect(audit.some((row) => row.action === 'ABSENCE_CREATE')).toBe(false);
+  });
+
+  it('выход без записи — 404', async () => {
+    const { db } = makeDb([voluntaryEvent()]);
+    await expect(new EventsService(db).leave('ev', player)).rejects.toThrow(NotFoundException);
+  });
+
+  it('набор открывают и закрывают организатор и офицер, рядовой — нет', async () => {
+    const { db, events, audit } = makeDb([voluntaryEvent()]);
+    const service = new EventsService(db);
+    await service.setSignupOpen('ev', { open: false }, organizer);
+    expect(events[0].signupOpen).toBe(false);
+    await service.setSignupOpen('ev', { open: true }, officer);
+    expect(events[0].signupOpen).toBe(true);
+    expect(audit.map((row) => row.action)).toEqual(['EVENT_SIGNUP_STATE', 'EVENT_SIGNUP_STATE']);
+    await expect(service.setSignupOpen('ev', { open: false }, other)).rejects.toThrow(
+      ForbiddenException,
+    );
+  });
+
+  it('ручной состав пишет аудит с ником участника', async () => {
+    const { db, signups, audit } = makeDb([voluntaryEvent()]);
+    const service = new EventsService(db);
+    await service.addSignup('ev', { memberId: 'm-member' }, organizer);
+    expect(signups[0]).toMatchObject({ memberId: 'm-member', createdById: 'm-rl' });
+    await service.removeSignup('ev', 'm-member', officer);
+    expect(signups).toHaveLength(0);
+    expect(audit.map((row) => row.action)).toEqual(['EVENT_SIGNUP_ADD', 'EVENT_SIGNUP_REMOVE']);
+    expect(audit[0]!.comment).toContain('m-member');
+  });
+
+  it('рядовой участник не меняет чужой состав', async () => {
+    const { db } = makeDb([voluntaryEvent()]);
+    const service = new EventsService(db);
+    await expect(service.addSignup('ev', { memberId: 'm-member' }, other)).rejects.toThrow(
+      ForbiddenException,
+    );
+    await expect(service.removeSignup('ev', 'm-member', other)).rejects.toThrow(ForbiddenException);
+  });
+
+  it('заблокированного участника нельзя добавить в набор', async () => {
+    const { db } = makeDb([voluntaryEvent()]);
+    await expect(
+      new EventsService(db).addSignup('ev', { memberId: 'm-blocked' }, organizer),
+    ).rejects.toThrow('покинул гильдию');
+  });
+
+  it.each(['FINISHED', 'CANCELLED'])(
+    'состав и набор ивента %s доступны только для чтения',
+    async (status) => {
+      const { db, signups } = makeDb([voluntaryEvent({ status })]);
+      const service = new EventsService(db);
+      await expect(service.addSignup('ev', { memberId: 'm-member' }, organizer)).rejects.toThrow(
+        ConflictException,
+      );
+      await expect(service.removeSignup('ev', 'm-member', organizer)).rejects.toThrow(
+        ConflictException,
+      );
+      await expect(service.setSignupOpen('ev', { open: false }, organizer)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(signups).toHaveLength(0);
+    },
+  );
+
+  it('лимит набора меняется у добровольного и отклоняется у обязательного', async () => {
+    const { db, events } = makeDb([voluntaryEvent(), { id: 'mand' }]);
+    const service = new EventsService(db);
+    await service.update('ev', { signupLimit: 20 }, organizer, 'MEMBER');
+    expect(events.find((row) => row.id === 'ev')!.signupLimit).toBe(20);
+    await service.update('ev', { signupLimit: null }, organizer, 'MEMBER');
+    expect(events.find((row) => row.id === 'ev')!.signupLimit).toBeNull();
+    await expect(
+      service.update('mand', { signupLimit: 20 }, ACTOR, 'GUILD_LEADER'),
+    ).rejects.toThrow(BadRequestException);
   });
 });
