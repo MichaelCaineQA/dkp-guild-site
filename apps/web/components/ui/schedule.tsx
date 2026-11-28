@@ -1,9 +1,14 @@
 import type { ReactNode } from 'react';
 import type { WeekEvent } from '@dkp/shared';
-import { formatEventTimeRange } from '@dkp/shared';
+import { EVENT_PARTICIPATION_LABELS, formatEventTimeRange } from '@dkp/shared';
 import { Button } from './controls';
 import { Badge } from './data';
 import type { DashboardEvent } from '@dkp/shared';
+/** Метка режима участия для добровольных ивентов (#354). */
+export function ParticipationBadge({ event }: { event: DashboardEvent }) {
+  if (event.participation !== 'VOLUNTARY') return null;
+  return <Badge tone="success">{EVENT_PARTICIPATION_LABELS.VOLUNTARY}</Badge>;
+}
 export function MobileCalendarList({
   events,
   onSelect,
@@ -32,7 +37,7 @@ export function MobileCalendarList({
               })}
             </span>
             <span className="block break-words font-medium">
-              {event.name || event.eventTypeName}
+              {event.name || event.eventTypeName} <ParticipationBadge event={event} />
             </span>
             <span className="block text-xs text-secondary">РЛ: {event.raidLeadName}</span>
           </button>
@@ -107,7 +112,13 @@ export function WeekScheduleEventButton({
       <span className="block text-xs text-secondary tabular-nums">
         {formatEventTimeRange(event.startsAt, event.endsAt)}
       </span>
-      <span className="block text-xs tabular-nums">{event.dkpReward} ДКП</span>
+      {event.participation === 'VOLUNTARY' ? (
+        <span className="mt-0.5 block">
+          <ParticipationBadge event={event} />
+        </span>
+      ) : (
+        <span className="block text-xs tabular-nums">{event.dkpReward} ДКП</span>
+      )}
     </button>
   );
 }
@@ -162,16 +173,20 @@ export function WeekEventButton({
               {statusLabel[event.status] ?? event.status}
             </Badge>
             <Badge>{event.mode === 'PVE' ? 'PvE' : 'PvP'}</Badge>
+            <ParticipationBadge event={event} />
           </span>
         </span>
         <span className="mt-1 block font-semibold">{event.name || event.eventTypeName}</span>
         <span className="mt-1 block text-sm text-secondary">
-          РЛ: {event.raidLeadName} · {event.dkpReward} ДКП
+          РЛ: {event.raidLeadName}
+          {event.participation === 'VOLUNTARY' ? '' : ` · ${event.dkpReward} ДКП`}
         </span>
-        <span className="mt-2 block text-sm">
-          <span className="font-semibold text-accent tabular-nums">{event.attendingCount}</span>
-          <span className="text-secondary">/{event.invitedCount} · пойдут / приглашены</span>
-        </span>
+        {event.participation !== 'VOLUNTARY' && (
+          <span className="mt-2 block text-sm">
+            <span className="font-semibold text-accent tabular-nums">{event.attendingCount}</span>
+            <span className="text-secondary">/{event.invitedCount} · пойдут / приглашены</span>
+          </span>
+        )}
       </button>
       {event.canDecline && (
         <Button className="mt-1" onClick={onDecline}>

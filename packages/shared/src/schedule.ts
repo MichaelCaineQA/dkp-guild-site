@@ -42,6 +42,8 @@ const createEventBaseSchema = z.object({
   raidLeadId: z.string().min(1).optional(),
   /** Лимит мест набора (#353) — только добровольным ивентам, без поля безлимит. */
   signupLimit: z.int32().positive().optional(),
+  /** Открытость набора при создании (#354) — только добровольным, без поля набор открыт. */
+  signupOpen: z.boolean().optional(),
   place: z.string().max(200).optional(),
   notes: z.string().max(2000).optional(),
 });
@@ -59,6 +61,7 @@ function validateParticipation(
     dkpReward?: number;
     raidLeadId?: string;
     signupLimit?: number;
+    signupOpen?: boolean;
   },
   ctx: z.RefinementCtx,
 ) {
@@ -81,6 +84,12 @@ function validateParticipation(
         code: z.ZodIssueCode.custom,
         path: ['signupLimit'],
         message: 'Лимит набора есть только у добровольного ивента',
+      });
+    if (input.signupOpen !== undefined)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['signupOpen'],
+        message: 'Открытость набора есть только у добровольного ивента',
       });
     if (input.dkpReward === undefined)
       ctx.addIssue({

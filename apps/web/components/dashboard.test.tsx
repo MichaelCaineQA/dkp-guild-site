@@ -271,3 +271,29 @@ it('кошелёк: ошибка загрузки — предупреждени
   fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
   expect(api).toHaveBeenCalledWith('/dashboard/wallet');
 });
+
+it('добровольный ивент помечен меткой в «Событиях дня» (#354)', async () => {
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === '/dashboard'
+      ? {
+          ...summary,
+          events: [
+            {
+              id: 'e',
+              name: 'Таргон',
+              eventTypeName: 'Гильдбосс',
+              participation: 'VOLUNTARY',
+              startsAt: new Date().toISOString(),
+              endsAt: new Date(Date.now() + 3600000).toISOString(),
+              status: 'PLANNED',
+              raidLeadId: 'rl',
+            },
+          ],
+        }
+      : path === '/dashboard/wallet'
+        ? null
+        : [],
+  );
+  render(<DashboardScreen />);
+  expect(await screen.findByText('Добровольный')).toBeDefined();
+});

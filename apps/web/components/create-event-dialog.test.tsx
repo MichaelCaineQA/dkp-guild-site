@@ -2,11 +2,27 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CreateEventDialog } from './create-event-dialog';
 import { api } from '../lib/api';
+import { useSession } from './session-context';
 
 vi.mock('../lib/api', () => ({ api: vi.fn() }));
+vi.mock('./session-context', () => ({ useSession: vi.fn() }));
+
+const OFFICER = {
+  userId: 'u-officer',
+  username: 'Офицер',
+  memberId: 'm-officer',
+  rank: 'OFFICER' as const,
+  isAdmin: false,
+  blocked: false,
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(useSession).mockReturnValue({
+    user: OFFICER,
+    loading: false,
+    reload: vi.fn(),
+  } as ReturnType<typeof useSession>);
   HTMLDialogElement.prototype.showModal = function () {
     this.setAttribute('open', '');
   };
@@ -128,4 +144,74 @@ it('единая форма создаёт ежедневную серию по 
   const body = JSON.parse(request[1]!.body as string);
   expect(body.repeat).toBe('DAILY');
   expect(body.until).toBe(new Date('2026-11-13T23:59:59.999').toISOString());
+});
+
+describe('режим участия (#354)', () => {
+  it('офицеру по умолчанию выбран обязательный режим', async () => {
+    render(<CreateEventDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    const select = (await screen.findByLabelText('Режим участия')) as HTMLSelectElement;
+    expect(select.value).toBe('MANDATORY');
+    expect(screen.getByRole('option', { name: 'Обязательный' })).toBeDefined();
+    expect(screen.getByRole('option', { name: 'Добровольный' })).toBeDefined();
+  });
+
+  it('для добровольного скрыты плата ДКП, повторы, состав и РЛ; видны лимит и «Открытая запись»', async () => {
+    render(<CreateEventDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    await screen.findByRole('option', { name: 'Гильдбосс' });
+    expect(screen.getByLabelText('Плата ДКП')).toBeDefined();
+    fireEvent.change(screen.getByLabelText('Режим участия'), { target: { value: 'VOLUNTARY' } });
+    expect(screen.queryByLabelText('Плата ДКП')).toBeNull();
+    expect(screen.queryByLabelText('Повторять')).toBeNull();
+    expect(screen.queryByLabelText('Рейд-лид')).toBeNull();
+    expect(screen.queryByLabelText('Состав')).toBeNull();
+    expect(screen.getByLabelText('Лимит мест (необязательно)')).toBeDefined();
+    expect(screen.getByLabelText('Открытая запись')).toBeDefined();
+  });
+
+  it('добровольный отправляется без платы и РЛ, с лимитом и закрытой записью', async () => {
+    const onCreated = vi.fn();
+    render(<CreateEventDialog onClose={vi.fn()} onCreated={onCreated} />);
+    await screen.findByRole('option', { name: 'Гильдбосс' });
+    fireEvent.change(screen.getByLabelText('Название'), { target: { value: 'Таргон' } });
+    fireEvent.change(screen.getByLabelText('Тип ивента'), { target: { value: 'type-1' } });
+    fireEvent.change(screen.getByLabelText('Начало'), { target: { value: '2026-11-10T20:00' } });
+    fireEvent.change(screen.getByLabelText('Режим участия'), { target: { value: 'VOLUNTARY' } });
+    fireEvent.change(screen.getByLabelText('Лимит мест (необязательно)'), {
+      target: { value: '5' },
+    });
+    fireEvent.click(screen.getByLabelText('Открытая запись'));
+    fireEvent.click(screen.getByRole('button', { name: 'Принять' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    const call = vi.mocked(api).mock.calls.find(([path]) => path === '/events')!;
+    const body = JSON.parse(call[1]!.body as string);
+    expect(body).toMatchObject({
+      participation: 'VOLUNTARY',
+      scope: 'GUILD',
+      signupLimit: 5,
+      signupOpen: false,
+    });
+    expect(body.dkpReward).toBeUndefined();
+    expect(body.raidLeadId).toBeUndefined();
+    expect(body.repeat).toBeUndefined();
+  });
+
+  it('рядовому доступен только добровольный режим, выбран по умолчанию', async () => {
+    vi.mocked(useSession).mockReturnValue({
+      user: {
+        userId: 'u-member',
+        username: 'Рядовой',
+        memberId: 'm-member',
+        rank: 'MEMBER' as const,
+        isAdmin: false,
+        blocked: false,
+      },
+      loading: false,
+      reload: vi.fn(),
+    } as ReturnType<typeof useSession>);
+    render(<CreateEventDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    const select = (await screen.findByLabelText('Режим участия')) as HTMLSelectElement;
+    expect(select.value).toBe('VOLUNTARY');
+    expect(screen.queryByRole('option', { name: 'Обязательный' })).toBeNull();
+    expect(screen.queryByLabelText('Плата ДКП')).toBeNull();
+  });
 });

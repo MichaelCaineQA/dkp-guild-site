@@ -11,6 +11,7 @@ import {
 } from '@dkp/shared';
 import { TextLink } from './controls';
 import { Muted } from './layout';
+import { ParticipationBadge } from './schedule';
 import { Avatar } from '../avatar';
 export function DashboardGrid({ children }: { children: ReactNode }) {
   return <div className="grid gap-4 md:grid-cols-2">{children}</div>;
@@ -57,7 +58,9 @@ export function DashboardEventButton({
       </time>
       <span className="min-w-0 flex-1">
         <span className="block break-words font-medium">{event.name || event.eventTypeName}</span>
-        <Muted>{event.eventTypeName}</Muted>
+        <Muted>
+          {event.eventTypeName} <ParticipationBadge event={event} />
+        </Muted>
       </span>
     </button>
   );

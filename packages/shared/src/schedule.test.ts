@@ -214,6 +214,27 @@ describe('лимит набора (issue #353)', () => {
     expect(updateEventSchema.parse({ signupLimit: 20 }).signupLimit).toBe(20);
     expect(updateEventSchema.safeParse({ signupLimit: 0 }).success).toBe(false);
   });
+
+  it('открытость набора при создании (issue #354): только добровольному, без поля — открыт', () => {
+    const voluntary = createEventApiSchema.parse({
+      ...base,
+      participation: 'VOLUNTARY',
+      signupOpen: false,
+    });
+    expect(voluntary.signupOpen).toBe(false);
+    expect(
+      createEventApiSchema.parse({ ...base, participation: 'VOLUNTARY' }).signupOpen,
+    ).toBeUndefined();
+    expect(
+      createEventApiSchema.safeParse({
+        ...base,
+        participation: 'MANDATORY',
+        dkpReward: 10,
+        raidLeadId: 'm-rl',
+        signupOpen: false,
+      }).success,
+    ).toBe(false);
+  });
 });
 
 describe('EVENT_TRANSITIONS', () => {

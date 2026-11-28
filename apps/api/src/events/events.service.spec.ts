@@ -179,7 +179,7 @@ function makeDb(seed: Array<Partial<EventRecord> & { id: string }> = []) {
           notes: data.notes ?? null,
           seriesId: data.seriesId ?? null,
           signupLimit: data.signupLimit ?? null,
-          signupOpen: true,
+          signupOpen: data.signupOpen ?? true,
         };
         events.push(created);
         return created;
@@ -451,6 +451,23 @@ describe('добровольные ивенты (#351)', () => {
     await expect(new EventsService(db).create(createBody(), MEMBER_ACTOR)).rejects.toThrow(
       ForbiddenException,
     );
+    expect(events).toEqual([]);
+  });
+
+  it('добровольный создаётся с закрытым набором по signupOpen: false, без поля — открыт (#354)', async () => {
+    const { db, events } = makeDb();
+    const service = new EventsService(db);
+    await service.create(voluntaryBody({ signupOpen: false }), MEMBER_ACTOR);
+    expect(events[0]!.signupOpen).toBe(false);
+    await service.create(voluntaryBody({ signupLimit: 10 }), MEMBER_ACTOR);
+    expect(events[1]!.signupOpen).toBe(true);
+  });
+
+  it('обязательный ивент с signupOpen — 400 прямым запросом (#354)', async () => {
+    const { db, events } = makeDb();
+    await expect(
+      new EventsService(db).create(createBody({ signupOpen: false }), MEMBER_ACTOR),
+    ).rejects.toThrow(BadRequestException);
     expect(events).toEqual([]);
   });
 

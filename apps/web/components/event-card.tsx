@@ -6,15 +6,22 @@ import {
   can,
   isEventEditable,
   splitIntoPhaseSegments,
+  EVENT_PARTICIPATION_LABELS,
   type EventMode,
   type GamePhaseConfig,
 } from '@dkp/shared';
 import type { DashboardEvent as EventRow } from '@dkp/shared';
 import { api } from '../lib/api';
 import { CheckInPanel, RaidLeadCodePanel } from './checkin-panels';
-import { FINISH_EVENT_COPY, START_EVENT_COPY } from './event-actions';
+import {
+  FINISH_EVENT_COPY,
+  FINISH_VOLUNTARY_COPY,
+  START_EVENT_COPY,
+  START_VOLUNTARY_COPY,
+} from './event-actions';
 import { AbsentMembersPanel } from './absent-members-panel';
 import { EventRoster } from './event-roster';
+import { EventSignups } from './event-signups';
 import { EditEventRewardDialog } from './edit-event-reward-dialog';
 import { EditEventScopeDialog } from './edit-event-scope-dialog';
 import { Badge, Button, Card, ConfirmDialog, ErrorText, Field, Modal, Select } from './ui';
@@ -69,7 +76,16 @@ export function EventCard({
   const [pending, setPending] = useState<'RUNNING' | 'FINISHED' | null>(null);
   const status =
     statusOverride && statusOverride.from === event.status ? statusOverride.to : event.status;
-  const copy = pending === 'RUNNING' ? START_EVENT_COPY : FINISH_EVENT_COPY;
+  // Добровольный ивент (#354): без чек-ина, отсутствий и проведения — набор участников.
+  const voluntary = event.participation === 'VOLUNTARY';
+  const copy =
+    pending === 'RUNNING'
+      ? voluntary
+        ? START_VOLUNTARY_COPY
+        : START_EVENT_COPY
+      : voluntary
+        ? FINISH_VOLUNTARY_COPY
+        : FINISH_EVENT_COPY;
 
   useEffect(() => {
     if (!editingRaidLead || members !== null) return;
@@ -116,11 +132,16 @@ export function EventCard({
       });
       setStatusOverride({ from: event.status, to: action });
       setPending(null);
+      // У добровольного ивента чек-ин коды не создаются (план 2.2).
       setMessage(
         action === 'RUNNING'
-          ? 'Ивент начат — окно стартового кода открыто'
+          ? voluntary
+            ? 'Ивент начат'
+            : 'Ивент начат — окно стартового кода открыто'
           : action === 'FINISHED'
-            ? 'Ивент завершён — окно финального кода открыто'
+            ? voluntary
+              ? 'Ивент завершён'
+              : 'Ивент завершён — окно финального кода открыто'
             : 'Статус изменён',
       );
       // Код появляется в карточке сразу, не дожидаясь опроса.
@@ -156,7 +177,8 @@ export function EventCard({
           <h2 className="text-xl font-semibold">
             {event.name || event.eventTypeName}{' '}
             <Badge tone="accent">{MODE_LABELS[event.mode]}</Badge>{' '}
-            <Badge>{STATUS_LABELS[status]}</Badge>
+            <Badge>{STATUS_LABELS[status]}</Badge>{' '}
+            {voluntary && <Badge tone="success">{EVENT_PARTICIPATION_LABELS.VOLUNTARY}</Badge>}
           </h2>
           <p className="mt-1 text-sm text-secondary">
             {startsAt.toLocaleString('ru-RU', {
@@ -207,20 +229,24 @@ export function EventCard({
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
         <dt>Состав</dt>
         <dd>{event.scopeName}</dd>
-        <dt className="text-secondary">Плата ДКП</dt>
-        <dd>
-          {event.dkpReward}{' '}
-          {canManage && status === 'PLANNED' && (
-            <Button
-              className="ml-1 px-2 py-1 text-xs"
-              aria-label="Изменить плату ДКП"
-              disabled={busy}
-              onClick={() => setEditingReward(true)}
-            >
-              Изменить
-            </Button>
-          )}
-        </dd>
+        {!voluntary && (
+          <>
+            <dt className="text-secondary">Плата ДКП</dt>
+            <dd>
+              {event.dkpReward}{' '}
+              {canManage && status === 'PLANNED' && (
+                <Button
+                  className="ml-1 px-2 py-1 text-xs"
+                  aria-label="Изменить плату ДКП"
+                  disabled={busy}
+                  onClick={() => setEditingReward(true)}
+                >
+                  Изменить
+                </Button>
+              )}
+            </dd>
+          </>
+        )}
         <dt className="text-secondary">Рейд-лид</dt>
         <dd>
           {event.raidLeadName}{' '}
@@ -252,32 +278,43 @@ export function EventCard({
         )}
       </dl>
 
-      {user?.memberId && (
-        <EventParticipation
-          key={event.id}
-          eventId={event.id}
-          onChanged={() => {
-            setRosterVersion((v) => v + 1);
-            onChanged();
-          }}
+      {voluntary ? (
+        <EventSignups
+          key={`signups:${event.id}`}
+          event={event}
+          canManage={canManage}
+          onChanged={onChanged}
         />
-      )}
+      ) : (
+        <>
+          {user?.memberId && (
+            <EventParticipation
+              key={event.id}
+              eventId={event.id}
+              onChanged={() => {
+                setRosterVersion((v) => v + 1);
+                onChanged();
+              }}
+            />
+          )}
 
-      {/* Чек-ин кодами (план 2.2): игрок отмечается, управляющий видит код.
-          Финальное окно открыто и после завершения ивента — его и закрывает «Завершить». */}
-      {status !== 'CANCELLED' && <CheckInPanel eventId={event.id} />}
-      {canConduct && status !== 'CANCELLED' && (
-        <RaidLeadCodePanel key={codesVersion} eventId={event.id} />
-      )}
+          {/* Чек-ин кодами (план 2.2): игрок отмечается, управляющий видит код.
+              Финальное окно открыто и после завершения ивента — его и закрывает «Завершить». */}
+          {status !== 'CANCELLED' && <CheckInPanel eventId={event.id} />}
+          {canConduct && status !== 'CANCELLED' && (
+            <RaidLeadCodePanel key={codesVersion} eventId={event.id} />
+          )}
 
-      {/* Оформленно отсутствующие (план 2.3): всем, авто-отметка при закрытии */}
-      <AbsentMembersPanel
-        key={`absences:${event.id}:${rosterVersion}`}
-        eventId={event.id}
-        eventStartsAt={event.startsAt}
-        eventEndsAt={event.endsAt}
-      />
-      <EventRoster key={`roster:${event.id}:${rosterVersion}`} eventId={event.id} />
+          {/* Оформленно отсутствующие (план 2.3): всем, авто-отметка при закрытии */}
+          <AbsentMembersPanel
+            key={`absences:${event.id}:${rosterVersion}`}
+            eventId={event.id}
+            eventStartsAt={event.startsAt}
+            eventEndsAt={event.endsAt}
+          />
+          <EventRoster key={`roster:${event.id}:${rosterVersion}`} eventId={event.id} />
+        </>
+      )}
 
       {canConduct && (status === 'PLANNED' || status === 'RUNNING') && (
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3 border-t border-line/60 pt-5">
@@ -290,12 +327,14 @@ export function EventCard({
               Завершить ивент
             </Button>
           )}
-          <a
-            href={`/schedule/${event.id}/conduct`}
-            className="inline-flex min-h-11 items-center rounded-xl border border-line bg-surface-elevated px-5 py-2.5 text-sm font-semibold text-primary transition-colors hover:border-line-accent hover:bg-surface-hover md:min-h-0"
-          >
-            Страница проведения
-          </a>
+          {!voluntary && (
+            <a
+              href={`/schedule/${event.id}/conduct`}
+              className="inline-flex min-h-11 items-center rounded-xl border border-line bg-surface-elevated px-5 py-2.5 text-sm font-semibold text-primary transition-colors hover:border-line-accent hover:bg-surface-hover md:min-h-0"
+            >
+              Страница проведения
+            </a>
+          )}
         </div>
       )}
       {pending && (
@@ -309,7 +348,7 @@ export function EventCard({
           <p>{copy.text}</p>
         </ConfirmDialog>
       )}
-      {canManage && status === 'PLANNED' && (
+      {canManage && !voluntary && status === 'PLANNED' && (
         <Button onClick={() => setEditingScope(true)}>Изменить состав</Button>
       )}
       {editingReward && canManage && status === 'PLANNED' && (
