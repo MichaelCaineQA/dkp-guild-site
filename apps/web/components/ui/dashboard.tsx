@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import {
   AUDIT_ACTION_LABELS,
-  AUDIT_ENTITY_LABELS,
   COMBAT_ROLE_LABELS,
   RANK_LABELS,
   formatWeapons,
@@ -13,6 +12,7 @@ import { TextLink } from './controls';
 import { Muted } from './layout';
 import { ParticipationBadge } from './schedule';
 import { Avatar } from '../avatar';
+import { AuditEntity } from './audit';
 export function DashboardGrid({ children }: { children: ReactNode }) {
   return <div className="grid gap-4 md:grid-cols-2">{children}</div>;
 }
@@ -103,12 +103,7 @@ export function AuditPreview({ entries }: { entries: AuditRow[] }) {
             <p>
               <strong>{row.actorName ?? 'Система'}</strong> ·{' '}
               {AUDIT_ACTION_LABELS[row.action] ?? 'Действие'}
-              <span className="text-secondary">
-                {' '}
-                · {AUDIT_ENTITY_LABELS[row.entityType] ?? 'Объект'}:{' '}
-                {row.entityName ??
-                  (row.entityType === 'Member' ? 'Участник недоступен' : row.entityId || '—')}
-              </span>
+              <AuditEntity entry={row} />
             </p>
             {row.comment && (
               <p className="break-words text-secondary">Комментарий: {row.comment}</p>

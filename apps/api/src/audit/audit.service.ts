@@ -350,9 +350,16 @@ export class AuditService {
           !canViewGuildGearScore(actor) &&
           entry.actorMemberId !== actor.memberId &&
           !personalIds?.screenshots.includes(entry.entityId);
+        // У этих действий комментарий описывает параметры и состояние набора без данных игроков.
+        const ownEventDetails =
+          entry.entityType === 'Event' &&
+          !!actor?.memberId &&
+          entry.actorMemberId === actor.memberId &&
+          (entry.action === 'EVENT_CREATE' || entry.action === 'EVENT_SIGNUP_STATE');
         const safeDetails =
           !hideScreenshot &&
           (!personalIds ||
+            ownEventDetails ||
             (entry.entityType === 'Member' && entry.entityId === actor?.memberId) ||
             (entry.entityType === 'Absence' && personalIds.absences.includes(entry.entityId)) ||
             (entry.entityType === 'Screenshot' &&

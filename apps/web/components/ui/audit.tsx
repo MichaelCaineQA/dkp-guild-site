@@ -1,5 +1,25 @@
 import type { AuditRow } from '@dkp/shared';
 import { AUDIT_ACTION_LABELS, AUDIT_ENTITY_LABELS } from '@dkp/shared';
+
+const UNAVAILABLE_ENTITY_NAMES: Record<string, string> = {
+  Member: 'Участник недоступен',
+  Event: 'Событие недоступно',
+};
+
+export function AuditEntity({ entry }: { entry: AuditRow }) {
+  const name =
+    entry.entityName ||
+    (entry.entityId && (UNAVAILABLE_ENTITY_NAMES[entry.entityType] ?? entry.entityId));
+  if (!name) return null;
+  return (
+    <span className="text-secondary">
+      {' '}
+      · {AUDIT_ENTITY_LABELS[entry.entityType] ?? 'Объект'}:{' '}
+      <span className="break-words">{name}</span>
+    </span>
+  );
+}
+
 export function AuditFeed({ entries }: { entries: AuditRow[] }) {
   return (
     <ol aria-label="Записи журнала" className="divide-y divide-line">
@@ -12,14 +32,8 @@ export function AuditFeed({ entries }: { entries: AuditRow[] }) {
             </time>
           </div>
           <p className="mt-1">
-            {AUDIT_ACTION_LABELS[entry.action] ?? 'Другое действие'}{' '}
-            <span className="text-secondary">
-              · {AUDIT_ENTITY_LABELS[entry.entityType] ?? 'Объект'}:{' '}
-              <span className="break-words">
-                {entry.entityName ??
-                  (entry.entityType === 'Member' ? 'Участник недоступен' : entry.entityId || '—')}
-              </span>
-            </span>
+            {AUDIT_ACTION_LABELS[entry.action] ?? 'Другое действие'}
+            <AuditEntity entry={entry} />
           </p>
           {entry.comment && (
             <p className="mt-1 break-words text-sm text-secondary">Комментарий: {entry.comment}</p>
