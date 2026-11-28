@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CreateEventDialog } from './create-event-dialog';
 import { api } from '../lib/api';
 import { useSession } from './session-context';
+import type { SessionUser } from '@dkp/shared';
 
 vi.mock('../lib/api', () => ({ api: vi.fn() }));
 vi.mock('./session-context', () => ({ useSession: vi.fn() }));
@@ -15,9 +16,12 @@ const OFFICER = {
   isAdmin: false,
   blocked: false,
 };
+const MEMBER = { ...OFFICER, rank: 'MEMBER' as const };
+let currentUser: SessionUser;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  currentUser = OFFICER;
   vi.mocked(useSession).mockReturnValue({
     user: OFFICER,
     loading: false,
@@ -27,6 +31,7 @@ beforeEach(() => {
     this.setAttribute('open', '');
   };
   vi.mocked(api).mockImplementation(async (path) => {
+    if (path === '/auth/me') return { user: currentUser };
     if (path === '/event-types') return [{ id: 'type-1', name: 'Гильдбосс' }];
     if (path === '/members') return [{ id: 'member-1', nickname: 'Рейд-лид' }];
     if (path === '/org/roster')
@@ -208,10 +213,21 @@ describe('режим участия (#354)', () => {
       loading: false,
       reload: vi.fn(),
     } as ReturnType<typeof useSession>);
+    currentUser = MEMBER;
     render(<CreateEventDialog onClose={vi.fn()} onCreated={vi.fn()} />);
     const select = (await screen.findByLabelText('Режим участия')) as HTMLSelectElement;
     expect(select.value).toBe('VOLUNTARY');
     expect(screen.queryByRole('option', { name: 'Обязательный' })).toBeNull();
     expect(screen.queryByLabelText('Плата ДКП')).toBeNull();
+  });
+
+  it('после понижения до рядового открывает форму только для добровольного ивента', async () => {
+    // Открытая вкладка ещё хранит офицерскую сессию, сервер уже вернул новый ранг.
+    currentUser = MEMBER;
+    render(<CreateEventDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+
+    await screen.findByRole('option', { name: 'Гильдбосс' });
+    expect(screen.queryByRole('option', { name: 'Обязательный' })).toBeNull();
+    expect(screen.getByLabelText('Режим участия')).toHaveProperty('value', 'VOLUNTARY');
   });
 });

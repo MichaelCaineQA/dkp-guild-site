@@ -8,9 +8,9 @@ import {
   generateSeriesEvents,
   EVENT_PARTICIPATION_LABELS,
   type EventParticipation,
+  type SessionUser,
 } from '@dkp/shared';
 import { api } from '../lib/api';
-import { useSession } from './session-context';
 import { Button, ErrorText, Field, Input, Muted, Select } from './ui';
 import { EventScopeFields, type EventScopeGroup } from './event-scope-fields';
 import type { EventScopeInput } from '@dkp/shared';
@@ -27,12 +27,13 @@ export function CreateEventDialog({
   onCreated: (startsAt: Date, message: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const { user } = useSession();
-  // Рядовой участник может открыть форму только для добровольного ивента (#354).
-  const canMandatory = !!user && canCreateEvent(user, 'MANDATORY');
-  const [participation, setParticipation] = useState<EventParticipation>(
-    canMandatory ? 'MANDATORY' : 'VOLUNTARY',
-  );
+  const [user, setUser] = useState<SessionUser | null>(null);
+  const canMandatory = !!user && !user.blocked && canCreateEvent(user, 'MANDATORY');
+  const canVoluntary = !!user && !user.blocked && canCreateEvent(user, 'VOLUNTARY');
+  const canCreate = canMandatory || canVoluntary;
+  const [selectedMode, setSelectedMode] = useState<EventParticipation>('MANDATORY');
+  const participation =
+    canMandatory && canVoluntary ? selectedMode : canMandatory ? 'MANDATORY' : 'VOLUNTARY';
   const voluntary = participation === 'VOLUNTARY';
   const [signupOpen, setSignupOpen] = useState(true);
   const [types, setTypes] = useState<Array<{ id: string; name: string }>>([]);
@@ -46,19 +47,22 @@ export function CreateEventDialog({
   const [duration, setDuration] = useState('60');
   const [repeat, setRepeat] = useState<'NONE' | 'DAILY' | 'WEEKLY'>(series ? 'WEEKLY' : 'NONE');
   const [until, setUntil] = useState('');
-  const repeating = repeat !== 'NONE';
+  const repeating = !voluntary && repeat !== 'NONE';
   const [weekdays, setWeekdays] = useState<number[]>([]);
 
   useEffect(() => {
     dialog.current?.showModal();
     let active = true;
     Promise.all([
+      // Ранг мог измениться после загрузки сессии в открытой вкладке.
+      api<{ user: SessionUser | null }>('/auth/me', { cache: 'no-store' }),
       api<Array<{ id: string; name: string }>>('/event-types'),
       api<Array<{ id: string; nickname: string }>>('/members'),
       api<{ groups: EventScopeGroup[] }>('/org/roster'),
     ])
-      .then(([eventTypes, roster, org]) => {
+      .then(([session, eventTypes, roster, org]) => {
         if (active) {
+          setUser(session.user);
           setTypes(eventTypes);
           setMembers(roster);
           setGroups(org.groups);
@@ -111,7 +115,7 @@ export function CreateEventDialog({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || loading || !canCreate) return;
     setError('');
     const data = new FormData(event.currentTarget);
     // Добровольный ивент (#351): без платы ДКП, РЛ и повторов — организатором
@@ -137,13 +141,11 @@ export function CreateEventDialog({
       endsAt,
       place: data.get('place'),
       notes: data.get('notes'),
-      ...(repeating && !voluntary
+      ...(repeating
         ? { repeat, until: new Date(`${until}T23:59:59.999`), weekdays: utcWeekdays }
         : {}),
     };
-    const parsed = (
-      repeating && !voluntary ? createEventSeriesSchema : createEventApiSchema
-    ).safeParse(input);
+    const parsed = (repeating ? createEventSeriesSchema : createEventApiSchema).safeParse(input);
     if (!parsed.success || !(endsAt > startsAt) || !!previewError) {
       setError(
         voluntary
@@ -154,18 +156,11 @@ export function CreateEventDialog({
     }
     setBusy(true);
     try {
-      const creatingSeries = repeating && !voluntary;
-      const result = await api<{ created?: number }>(
-        creatingSeries ? '/events/series' : '/events',
-        {
-          method: 'POST',
-          body: JSON.stringify(parsed.data),
-        },
-      );
-      onCreated(
-        startsAt,
-        creatingSeries ? `Создана серия: ${result.created} ивентов` : 'Ивент создан',
-      );
+      const result = await api<{ created?: number }>(repeating ? '/events/series' : '/events', {
+        method: 'POST',
+        body: JSON.stringify(parsed.data),
+      });
+      onCreated(startsAt, repeating ? `Создана серия: ${result.created} ивентов` : 'Ивент создан');
     } catch (err) {
       const status = (err as { status?: number }).status;
       setError(
@@ -205,8 +200,9 @@ export function CreateEventDialog({
         </button>
       </div>
       {loading && <p>Загрузка справочников…</p>}
+      {!loading && !error && !canCreate && <ErrorText>Нет прав на создание ивентов.</ErrorText>}
       <form onSubmit={submit} className="flex flex-col gap-4">
-        <fieldset disabled={busy || loading} className="flex min-w-0 flex-col gap-4">
+        <fieldset disabled={busy || loading || !canCreate} className="flex min-w-0 flex-col gap-4">
           <Field label="Название">
             <Input name="name" required maxLength={120} />
           </Field>
@@ -228,26 +224,31 @@ export function CreateEventDialog({
               <option value="PVP">PvP</option>
             </Select>
           </Field>
-          <Field label="Режим участия">
-            <Select
-              name="participation"
-              value={participation}
-              onChange={(e) => {
-                const value = e.target.value as EventParticipation;
-                setParticipation(value);
-                if (value === 'VOLUNTARY') {
-                  // Добровольный ивент — единичный и для всей гильдии (план 2.1).
-                  setRepeat('NONE');
-                  setScope({ scope: 'GUILD', kpId: null, packId: null });
-                }
-              }}
-            >
-              {canMandatory && (
-                <option value="MANDATORY">{EVENT_PARTICIPATION_LABELS.MANDATORY}</option>
-              )}
-              <option value="VOLUNTARY">{EVENT_PARTICIPATION_LABELS.VOLUNTARY}</option>
-            </Select>
-          </Field>
+          {canCreate && (
+            <Field label="Режим участия">
+              <Select
+                name="participation"
+                value={participation}
+                disabled={!canMandatory || !canVoluntary}
+                onChange={(e) => {
+                  const value = e.target.value as EventParticipation;
+                  setSelectedMode(value);
+                  if (value === 'VOLUNTARY') {
+                    // Добровольный ивент — единичный и для всей гильдии (план 2.1).
+                    setRepeat('NONE');
+                    setScope({ scope: 'GUILD', kpId: null, packId: null });
+                  }
+                }}
+              >
+                {canMandatory && (
+                  <option value="MANDATORY">{EVENT_PARTICIPATION_LABELS.MANDATORY}</option>
+                )}
+                {canVoluntary && (
+                  <option value="VOLUNTARY">{EVENT_PARTICIPATION_LABELS.VOLUNTARY}</option>
+                )}
+              </Select>
+            </Field>
+          )}
           {voluntary && (
             <Muted>
               Открытый набор без обязаловки: без платы ДКП и повторов, для всей гильдии.
@@ -327,7 +328,7 @@ export function CreateEventDialog({
               </Select>
             </Field>
           )}
-          {repeating && !voluntary && (
+          {repeating && (
             <>
               <Field label="Дата окончания серии">
                 <Input
