@@ -29,7 +29,14 @@ test(
     }
     await expect(page.getByRole('heading', { name: 'Расписание' })).toBeVisible();
     await page.getByRole('button', { name: 'Календарь', exact: true }).click();
-    await expect(page.getByRole('button', { name: /Создать ивент/ })).toHaveCount(0);
+    // Рядовой участник может создать добровольный ивент (#354): кнопка видна,
+    // но в форме доступен только добровольный режим участия.
+    await page.getByRole('button', { name: 'Создать ивент' }).click();
+    const createDialog = page.getByRole('dialog', { name: 'Создать ивент' });
+    await expect(createDialog.getByLabel('Режим участия')).toBeVisible();
+    await expect(createDialog.getByRole('option', { name: 'Добровольный' })).toHaveCount(1);
+    await expect(createDialog.getByRole('option', { name: 'Обязательный' })).toHaveCount(0);
+    await createDialog.getByRole('button', { name: 'Закрыть окно' }).click();
     await page.goto(`/profiles/${me.memberId}`);
     await expect(page.getByRole('heading', { name: /Профиль:/ })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Обновить GS' })).toBeVisible();

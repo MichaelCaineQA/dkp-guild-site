@@ -395,11 +395,7 @@ export function CreateEventDialog({
             type="submit"
             variant="primary"
             disabled={
-              busy ||
-              loading ||
-              !types.length ||
-              (!voluntary && !members.length) ||
-              !!previewError
+              busy || loading || !types.length || (!voluntary && !members.length) || !!previewError
             }
           >
             {busy ? 'Сохранение…' : 'Принять'}
