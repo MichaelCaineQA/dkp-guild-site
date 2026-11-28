@@ -68,6 +68,8 @@ export class StatisticsService {
             tx.member.findMany({ include: { packHistory: true } }),
             tx.event.findMany({
               where: {
+                // Добровольные ивенты (#352, решение 26) исключены из статистики.
+                participation: 'MANDATORY',
                 startsAt: { gte: period.start, lt: period.end },
                 eventTypeId: query.eventTypeId,
                 mode: query.mode,
@@ -155,6 +157,8 @@ export class StatisticsService {
             (query.mode && event.mode !== query.mode)
           )
             return;
+          // Факты добровольного ивента в статистику не попадают (#352).
+          if (event.participation === 'VOLUNTARY') return;
           let packId: string | null = null;
           let kpId: string | null = null;
           let teamStatus: Fact['teamStatus'] = 'NO_HISTORICAL_DATA';

@@ -120,6 +120,30 @@ suite('Статистика посещаемости в PostgreSQL', () => {
     await db.attendance.create({
       data: { eventId: ids.events[7]!, memberId: ids.member, checkinStart: 'MANUAL' },
     });
+    // Добровольный завершённый ивент (#352): исключён из отчёта даже с отметкой.
+    const voluntary = await db.event.create({
+      data: {
+        name: `attstats-voluntary-${suffix}`,
+        eventTypeId: ids.type,
+        mode: 'PVE',
+        scope: 'GUILD',
+        status: 'FINISHED',
+        participation: 'VOLUNTARY',
+        raidLeadId: ids.member,
+        startsAt: new Date('2026-03-10T16:00:00Z'),
+        endsAt: new Date('2026-03-10T17:00:00Z'),
+        dkpReward: 0,
+      },
+    });
+    ids.events.push(voluntary.id);
+    await db.attendance.create({
+      data: {
+        eventId: voluntary.id,
+        memberId: ids.member,
+        checkinStart: 'PASSED',
+        checkinEnd: 'PASSED',
+      },
+    });
   });
 
   afterAll(async () => {
@@ -192,6 +216,8 @@ suite('Статистика посещаемости в PostgreSQL', () => {
     expect(report.details.map((row) => row.eventId)).not.toEqual(
       expect.arrayContaining([ids.events[1], ids.events[2]]),
     );
+    // Добровольный ивент (#352) не попадает в выборку и не меняет итоги.
+    expect(report.details.some((row) => row.eventId === ids.events[8])).toBe(false);
     expect(report.overview.totals).toMatchObject({
       checks: 3,
       events: 4,

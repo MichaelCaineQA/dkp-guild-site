@@ -14,6 +14,7 @@ let status = 'PLANNED';
 let deadline = 180;
 let priorEvent = false;
 let outsider = false;
+let voluntary = false;
 let rows: {
   id: string;
   dateFrom: Date;
@@ -32,6 +33,7 @@ const db = {
       scope: outsider ? 'PACK' : 'GUILD',
       packId: outsider ? 'other' : null,
       kpId: null,
+      participation: voluntary ? 'VOLUNTARY' : 'MANDATORY',
     }),
     findMany: async () => [
       { startsAt: start },
@@ -94,6 +96,7 @@ describe('Своё участие через HTTP', () => {
     deadline = 180;
     outsider = false;
     priorEvent = false;
+    voluntary = false;
     jest.clearAllMocks();
   });
   const get = () => fetch(url + '/events/e/participation');
@@ -173,6 +176,25 @@ describe('Своё участие через HTTP', () => {
     const state = (await (await get()).json()) as ParticipationState;
     expect(state.canAttend).toBe(false);
     expect((await post({ attending: true, absenceIds: ['a'] })).status).toBe(409);
+    expect(audit).not.toHaveBeenCalled();
+  });
+  it('добровольный ивент: отказ не оформляется, отсутствия его не покрывают (#352)', async () => {
+    voluntary = true;
+    rows = [
+      {
+        id: 'a',
+        memberId: 'self',
+        status: 'ACTIVE',
+        dateFrom: new Date(+start - 86400000),
+        dateTo: new Date(+start + 86400000),
+        reason: 'Отпуск',
+      },
+    ];
+    const state = (await (await get()).json()) as ParticipationState;
+    expect(state).toMatchObject({ canDecline: false, canAttend: false, absences: [] });
+    expect((await post({ attending: false, reason: 'Не приду' })).status).toBe(409);
+    expect((await post({ attending: true, absenceIds: ['a'] })).status).toBe(409);
+    expect(rows.every((a) => a.status === 'ACTIVE')).toBe(true);
     expect(audit).not.toHaveBeenCalled();
   });
 });

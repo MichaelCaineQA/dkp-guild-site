@@ -80,6 +80,7 @@ export interface CheckInDb {
           raidLeadId: string;
           raidLeadBonusEnabled?: boolean;
           creatorId?: string | null;
+          participation?: 'MANDATORY' | 'VOLUNTARY';
         })
       | null
     >;
@@ -192,6 +193,7 @@ export class CheckInService {
   ): Promise<PlayerCheckInView> {
     if (!memberId) throw new ForbiddenException('Для отметки нужен профиль игрока');
     const event = await this.mustGetEvent(eventId);
+    this.assertMandatory(event);
     await this.assertInvited(event, memberId);
     if (event.status === 'CANCELLED') throw new ConflictException('Чек-ин недоступен');
     const codes = await this.codesOf(event.id);
@@ -226,6 +228,7 @@ export class CheckInService {
     actorRank: string | null,
   ): Promise<RaidLeadCheckInView> {
     const event = await this.mustGetEvent(eventId);
+    this.assertMandatory(event);
     if (event.status === 'CANCELLED') {
       throw new ConflictException('Ивент отменён — чек-ин недоступен');
     }
@@ -279,6 +282,7 @@ export class CheckInService {
     if (!parsed.success) throw new BadRequestException('Некорректный код');
     const input: SubmitCheckInInput = parsed.data;
     const event = await this.mustGetEvent(eventId);
+    this.assertMandatory(event);
     await this.assertInvited(event, memberId);
     if (event.status === 'CANCELLED') {
       throw new ConflictException('Ивент отменён — чек-ин недоступен');
@@ -367,6 +371,12 @@ export class CheckInService {
       return null;
     }
     return decryptCheckInCode(stored.codeEnc, this.encKeyHex);
+  }
+
+  /** Добровольный ивент (#352, решение 26): чек-ин кодов и отметок нет. */
+  private assertMandatory(event: { participation?: 'MANDATORY' | 'VOLUNTARY' }) {
+    if (event.participation === 'VOLUNTARY')
+      throw new ConflictException('Добровольный ивент проводится без чек-ина');
   }
 
   private async assertInvited(event: EventScopeInput, memberId: string) {

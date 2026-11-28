@@ -40,7 +40,7 @@ function makeDb() {
   const attendance = new Map<string, { checkinStart: string; checkinEnd: string }>();
   const dkp: Array<{ memberId: string; amount: number; type: string; eventId: string }> = [];
   const audit: Array<Record<string, string | boolean | null>> = [];
-  const event = { ...EVENT };
+  const event: typeof EVENT & { participation?: 'MANDATORY' | 'VOLUNTARY' } = { ...EVENT };
   let windowSec: number | null = 180;
   const db: CheckInDb & CheckInLaunchDb = {
     member: {
@@ -639,4 +639,28 @@ it('при ошибке начисления самоотметка откаты
   expect(state.attendance.size).toBe(0);
   expect(state.audit.map((a) => a.action)).toEqual(['CHECKIN_CODE_GENERATE']);
   expect(state.audit[0]!.comment).not.toContain(view.code);
+});
+
+describe('Добровольный ивент (#352, решение 26)', () => {
+  it('чек-ин отклоняется во всех ролях: 409, без отметок и записей журнала', async () => {
+    const state = makeDb();
+    state.event.participation = 'VOLUNTARY';
+    const service = new CheckInService(
+      state.db,
+      SETTINGS,
+      () => at('2026-03-03T16:46:00Z'),
+      ENC_KEY,
+    );
+
+    await expect(service.playerView('e-1', 'm-player')).rejects.toThrow(ConflictException);
+    await expect(service.raidLeadView('e-1', ACTOR, 'GUILD_LEADER')).rejects.toThrow(
+      ConflictException,
+    );
+    await expect(service.submit('e-1', 'm-player', { code: '123' })).rejects.toThrow(
+      ConflictException,
+    );
+    expect(state.dkp).toHaveLength(0);
+    expect(state.attendance.size).toBe(0);
+    expect(state.codes.size).toBe(0);
+  });
 });

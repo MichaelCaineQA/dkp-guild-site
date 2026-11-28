@@ -1351,4 +1351,31 @@ describe('Набор добровольного ивента (#353)', () => {
       service.update('mand', { signupLimit: 20 }, ACTOR, 'GUILD_LEADER'),
     ).rejects.toThrow(BadRequestException);
   });
+
+  it('завершение добровольного не вызывает авто-отметки отсутствий (#352)', async () => {
+    const { db, audit } = makeDb([voluntaryEvent()]);
+    const service = new EventsService(db);
+    let finishedCalls = 0;
+    service.onEventFinished = async () => {
+      finishedCalls++;
+      return 1;
+    };
+    await service.changeStatus('ev', { status: 'RUNNING' }, organizer);
+    await service.changeStatus('ev', { status: 'FINISHED' }, organizer);
+    expect(finishedCalls).toBe(0);
+    expect(audit.map((row) => row.action)).not.toContain('ABSENCE_AUTO_MARK');
+  });
+
+  it('завершение обязательного по-прежнему вызывает авто-отметки (#352, регрессия)', async () => {
+    const { db } = makeDb([{ id: 'e-1' }]);
+    const service = new EventsService(db);
+    let finishedCalls = 0;
+    service.onEventFinished = async () => {
+      finishedCalls++;
+      return 0;
+    };
+    await service.changeStatus('e-1', { status: 'RUNNING' }, ACTOR);
+    await service.changeStatus('e-1', { status: 'FINISHED' }, ACTOR);
+    expect(finishedCalls).toBe(1);
+  });
 });

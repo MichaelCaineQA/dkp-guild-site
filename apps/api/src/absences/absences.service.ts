@@ -150,8 +150,15 @@ export interface AbsencesDb {
   event: {
     findUnique(args: {
       where: { id: string };
-      select: { startsAt: true; endsAt: true; scope?: true; kpId?: true; packId?: true };
-    }): Promise<(EventScopeInput & { startsAt: Date; endsAt: Date }) | null>;
+      select: {
+        startsAt: true;
+        endsAt: true;
+        scope?: true;
+        kpId?: true;
+        packId?: true;
+        participation?: true;
+      };
+    }): Promise<(EventScopeInput & { startsAt: Date; endsAt: Date; participation?: string }) | null>;
     findMany(args: {
       where: {
         id?: string;
@@ -400,6 +407,7 @@ export class AbsencesService {
     eventId?: string,
     actor?: AbsencesActor,
     eventEndsAt?: Date,
+    participation?: string,
   ): Promise<
     Array<{
       id: string;
@@ -410,6 +418,8 @@ export class AbsencesService {
       seenBy: string[];
     }>
   > {
+    // Добровольный ивент (#352, решение 26): отсутствия его не покрывают.
+    if (participation === 'VOLUNTARY') return [];
     // Ищем заявки, пересекающие дату ивента: dateFrom <= старт <= dateTo.
     // Prisma не умеет «поле <= значение <= поле» одним where — берём
     // заявки с dateFrom <= старт и фильтруем по dateTo в памяти.
@@ -482,10 +492,10 @@ export class AbsencesService {
   async forEventId(eventId: string, actor: AbsencesActor) {
     const event = await this.db.event.findUnique({
       where: { id: eventId },
-      select: { startsAt: true, endsAt: true },
+      select: { startsAt: true, endsAt: true, participation: true },
     });
     if (!event) throw new NotFoundException('Ивент не найден');
-    return this.forEvent(event.startsAt, eventId, actor, event.endsAt);
+    return this.forEvent(event.startsAt, eventId, actor, event.endsAt, event.participation);
   }
 
   /**

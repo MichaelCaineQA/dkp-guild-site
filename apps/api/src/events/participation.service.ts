@@ -38,6 +38,7 @@ export class ParticipationService {
           scope: true,
           kpId: true,
           packId: true,
+          participation: true,
         },
       }),
       db.member.findUnique({
@@ -73,9 +74,13 @@ export class ParticipationService {
         eligibleFrom: true,
       },
     });
-    const absences = candidates.filter((a) =>
-      a.eventId ? a.eventId === id : absenceCoversEvent(a, event.startsAt, event.endsAt),
-    );
+    // Добровольный ивент (#352): отсутствия его не покрывают — список пуст.
+    const absences =
+      event.participation === 'VOLUNTARY'
+        ? []
+        : candidates.filter((a) =>
+            a.eventId ? a.eventId === id : absenceCoversEvent(a, event.startsAt, event.endsAt),
+          );
     const now = this.clock();
     const deadline = parseSettingValue(
       'absence.deadlineBeforeStartSec',
@@ -120,7 +125,14 @@ export class ParticipationService {
   async roster(id: string, canViewGs: boolean) {
     const event = await this.db.event.findUnique({
       where: { id },
-      select: { startsAt: true, endsAt: true, scope: true, kpId: true, packId: true },
+      select: {
+        startsAt: true,
+        endsAt: true,
+        scope: true,
+        kpId: true,
+        packId: true,
+        participation: true,
+      },
     });
     if (!event) throw new NotFoundException('Ивент не найден');
     const staleDays = canViewGs ? await gearScoreStaleDays(this.db) : 0;
@@ -161,12 +173,17 @@ export class ParticipationService {
         select: { memberId: true, eventId: true, dateFrom: true, dateTo: true, eligibleFrom: true },
       }),
     ]);
+    // Добровольный ивент (#352, решение 26): отсутствия его не покрывают,
+    // «буду» у приглашённых не вычитается.
+    const voluntary = event.participation === 'VOLUNTARY';
     const absent = new Set(
-      absences
-        .filter((a) =>
-          a.eventId ? a.eventId === id : absenceCoversEvent(a, event.startsAt, event.endsAt),
-        )
-        .map((a) => a.memberId),
+      voluntary
+        ? []
+        : absences
+            .filter((a) =>
+              a.eventId ? a.eventId === id : absenceCoversEvent(a, event.startsAt, event.endsAt),
+            )
+            .map((a) => a.memberId),
     );
     return members
       .filter((m) =>
@@ -204,6 +221,10 @@ export class ParticipationService {
         return await this.db.$transaction(
           async (tx) => {
             const { event, state, memberId: self } = await this.context(tx, id, memberId);
+            // Добровольный ивент (#352, решение 26): отказ не оформляется
+            // отсутствием — участие меняется записью набора (#353).
+            if (event.participation === 'VOLUNTARY')
+              throw new ConflictException('Для добровольного ивента отказ не оформляется');
             if (!state.invited) throw new ForbiddenException('Вы не входите в приглашённый состав');
             if (parsed.data.attending === state.attending) return { ok: true as const };
             if (parsed.data.attending ? !state.canAttend : !state.canDecline)

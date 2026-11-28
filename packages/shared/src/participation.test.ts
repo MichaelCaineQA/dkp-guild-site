@@ -17,6 +17,18 @@ describe('Моё участие', () => {
       canAttend: false,
     });
   });
+  it('добровольный ивент не принимает «буду/не буду» — участие идёт записью (#352)', () => {
+    for (const status of ['PLANNED', 'RUNNING'])
+      expect(
+        participationActions(
+          { ...event, status, participation: 'VOLUNTARY' },
+          new Date(+startsAt - 300000),
+          180,
+        ),
+      ).toMatchObject({ canDecline: false, canAttend: false });
+    // Обязательный ивент без поля participation ведёт себя по-прежнему.
+    expect(participationActions(event, new Date(+startsAt - 180000), 180).canDecline).toBe(true);
+  });
   it('использует настройку, завершённые/отменённые/идущие закрыты для изменения', () => {
     expect(participationActions(event, new Date(+startsAt - 300000), 600).canDecline).toBe(false);
     for (const status of ['RUNNING', 'FINISHED', 'CANCELLED'])

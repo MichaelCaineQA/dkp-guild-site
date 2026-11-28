@@ -72,6 +72,7 @@ export interface LootDb extends BidderProfilesDb {
       status: string;
       raidLeadId: string;
       creatorId?: string | null;
+      participation?: 'MANDATORY' | 'VOLUNTARY';
     } | null>;
   };
   item: {
@@ -301,6 +302,9 @@ export class LootService {
     if (!allowed) {
       throw new ForbiddenException('Дроп и лоты — Главе, Админу и управляющим ивента');
     }
+    // Добровольный ивент (#352, решение 26): без ДКП — дроп и лоты не фиксируются.
+    if (forWrite && event.participation === 'VOLUNTARY')
+      throw new ConflictException('На добровольном ивенте дроп и лоты не фиксируются');
     if (forWrite && event.status !== 'PLANNED' && event.status !== 'RUNNING') {
       throw new ConflictException('Дроп и лоты фиксируются на запланированном или идущем ивенте');
     }

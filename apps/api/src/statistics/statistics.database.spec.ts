@@ -19,6 +19,7 @@ suite('Историческая статистика в PostgreSQL', () => {
     event: '',
     item: '',
     drop: '',
+    voluntaryEvent: '',
   };
   let db: PrismaClient;
   let service: StatisticsService;
@@ -90,12 +91,38 @@ suite('Историческая статистика в PostgreSQL', () => {
         createdAt: new Date('2026-02-04T12:00:00Z'),
       },
     });
+    // Добровольный ивент (#352): ни строкой отчёта, ни фактами не участвует.
+    ids.voluntaryEvent = (
+      await db.event.create({
+        data: {
+          name: 'stats-voluntary',
+          eventTypeId: ids.type,
+          mode: 'PVE',
+          scope: 'GUILD',
+          status: 'FINISHED',
+          participation: 'VOLUNTARY',
+          raidLeadId: ids.member,
+          startsAt: new Date('2026-02-04T15:00:00Z'),
+          endsAt: new Date('2026-02-04T16:00:00Z'),
+          dkpReward: 0,
+        },
+      })
+    ).id;
+    await db.dkpEntry.create({
+      data: {
+        memberId: ids.member,
+        type: 'MANUAL_EARN',
+        amount: 5,
+        eventId: ids.voluntaryEvent,
+        createdAt: new Date('2026-02-04T15:30:00Z'),
+      },
+    });
   });
   afterAll(async () => {
     if (!db) return;
     await db.dkpEntry.deleteMany({ where: { memberId: ids.member } });
     await db.lootDrop.deleteMany({ where: { id: ids.drop } });
-    await db.event.deleteMany({ where: { id: ids.event } });
+    await db.event.deleteMany({ where: { id: { in: [ids.event, ids.voluntaryEvent] } } });
     await db.memberPackHistory.deleteMany({ where: { memberId: ids.member } });
     await db.packMembershipHistory.deleteMany({ where: { packId: ids.pack } });
     await db.member.deleteMany({ where: { id: ids.member } });
@@ -177,6 +204,27 @@ suite('Историческая статистика в PostgreSQL', () => {
     );
     expect(report.factsWithoutEvent).toEqual([
       expect.objectContaining({ kind: 'DKP', amount: 3, eventId: null, kpId: null }),
+    ]);
+  });
+
+  it('добровольный ивент исключён из строк и фактов отчёта (#352)', async () => {
+    const report = await service.get({
+      from: '2026-02-04',
+      to: '2026-02-04',
+      eventTypeId: ids.type,
+      mode: 'PVE',
+    });
+    expect(report.events.map((row) => row.id)).not.toContain(ids.voluntaryEvent);
+    expect(report.facts.some((fact) => fact.eventId === ids.voluntaryEvent)).toBe(false);
+    // Факты обязательного ивента и операции без ивента не пострадали.
+    expect(report.facts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'DKP', amount: 7, eventId: ids.event }),
+        expect.objectContaining({ kind: 'DROP', itemId: ids.item, eventId: ids.event }),
+      ]),
+    );
+    expect(report.factsWithoutEvent).toEqual([
+      expect.objectContaining({ kind: 'DKP', amount: 3, eventId: null }),
     ]);
   });
 

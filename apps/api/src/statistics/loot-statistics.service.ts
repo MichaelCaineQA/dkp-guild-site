@@ -92,6 +92,8 @@ export class LootStatisticsService {
             slot: drop.item.slot,
             isArchboss: drop.item.isArchboss,
           };
+          // Дроп добровольного ивента в статистику не попадает (#352).
+          if (event?.participation === 'VOLUNTARY') continue;
           if (!event) {
             // Дроп хранилища: без ивента, типа, режима и команды.
             droppedWithoutEvent.push({
@@ -176,6 +178,8 @@ export class LootStatisticsService {
             discountPct: award.discountPct,
             occurredAt: award.createdAt.toISOString(),
           };
+          // Выдача с добровольного ивента в статистику не попадает (#352).
+          if (event?.participation === 'VOLUNTARY') continue;
           if (!event) {
             // Выдача лота хранилища: без ивента и команды.
             awardWithoutEvent.push({
