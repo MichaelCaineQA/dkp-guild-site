@@ -9,8 +9,11 @@ import {
 import {
   EVENT_TRANSITIONS,
   can,
+  canCreateEvent,
   canManageEvent,
   isEventEditable,
+  isVoluntaryOrganizer,
+  type EventParticipation,
   type Rank,
   changeEventStatusSchema,
   createEventApiSchema,
@@ -41,6 +44,7 @@ export interface EventRow extends EventScopeInput {
   eventTypeId: string;
   eventTypeName: string;
   mode: string;
+  participation: EventParticipation;
   status: string;
   startsAt: Date;
   endsAt: Date;
@@ -93,6 +97,7 @@ export interface EventsDb {
         name: string;
         eventTypeId: string;
         mode: string;
+        participation: EventParticipation;
         status: string;
         startsAt: Date;
         endsAt: Date;
@@ -121,6 +126,7 @@ export interface EventsDb {
         name: string;
         eventTypeId: string;
         mode: string;
+        participation: EventParticipation;
         startsAt: Date;
         endsAt: Date;
         dkpReward: number;
@@ -228,16 +234,41 @@ export class EventsService {
     return { ...(await this.toRow(event)), seriesId: event.seriesId };
   }
 
-  /** Создание ивента (events.manage — офицеры+). */
+  /**
+   * Создание ивента. Обязательный — по-прежнему events.manage (офицеры+).
+   * Добровольный (#351, план 2.1) — любой активный участник, он же
+   * организатор: сервер сам ставит его РЛ и обнуляет плату ДКП; режим
+   * фиксируется при создании. Добровольный — только единичный для всей
+   * гильдии (схема отклоняет область КП/пака и плату).
+   */
   async create(body: unknown, actor: EventsActor): Promise<{ id: string }> {
     const parsed = createEventApiSchema.safeParse(body);
     if (!parsed.success)
       throw new BadRequestException(
-        'Укажите название, тип, время, РЛ и положительную целую плату ДКП',
+        'Укажите название, тип, время, а для обязательного ивента — РЛ и положительную целую плату ДКП',
       );
     const input: CreateEventApiInput = parsed.data;
+    if (!canCreateEvent({ ...actor, rank: actor.rank ?? null }, input.participation)) {
+      throw new ForbiddenException(
+        input.participation === 'VOLUNTARY'
+          ? 'Добровольный ивент создаёт активный участник гильдии'
+          : 'Создавать обязательные ивенты могут Глава, Админ и Офицер',
+      );
+    }
+    if (
+      input.participation === 'VOLUNTARY' &&
+      input.raidLeadId !== undefined &&
+      input.raidLeadId !== actor.memberId
+    ) {
+      throw new BadRequestException('Организатор добровольного ивента — его создатель');
+    }
+    // Для добровольного ивента организатор — создатель; у обязательного
+    // плату и РЛ гарантирует схема (validateParticipation в shared).
+    const voluntary = input.participation === 'VOLUNTARY';
+    const raidLeadId = voluntary ? actor.memberId! : input.raidLeadId!;
+    const dkpReward = voluntary ? 0 : input.dkpReward!;
     await this.mustExistEventType(input.eventTypeId);
-    await this.mustExistMember(input.raidLeadId);
+    await this.mustExistMember(raidLeadId);
     this.assertValidRange(input.startsAt, input.endsAt);
 
     return serializable(this.db, async (tx) => {
@@ -248,16 +279,23 @@ export class EventsService {
           name: input.name,
           eventTypeId: input.eventTypeId,
           mode: input.mode,
+          participation: input.participation,
           startsAt: input.startsAt,
           endsAt: input.endsAt,
-          dkpReward: input.dkpReward,
-          raidLeadId: input.raidLeadId,
+          dkpReward,
+          raidLeadId,
           creatorId: actor.memberId,
           place: input.place ?? null,
           notes: input.notes ?? null,
         },
       });
-      await this.audit(actor, 'EVENT_CREATE', created.id, this.describeCreated(input), tx.auditLog);
+      await this.audit(
+        actor,
+        'EVENT_CREATE',
+        created.id,
+        this.describeCreated(input, dkpReward),
+        tx.auditLog,
+      );
       if (created.startsAt > new Date()) {
         await enqueueEventAnnouncement(
           tx as unknown as Prisma.TransactionClient,
@@ -280,8 +318,12 @@ export class EventsService {
     const parsed = createEventSeriesSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException('Проверьте название и параметры серии');
     const input: CreateEventSeriesInput = parsed.data;
+    // Серия — только обязательные ивенты (#351): схема это гарантирует,
+    // поэтому плата и РЛ присутствуют.
+    const raidLeadId = input.raidLeadId!;
+    const dkpReward = input.dkpReward!;
     await this.mustExistEventType(input.eventTypeId);
-    await this.mustExistMember(input.raidLeadId);
+    await this.mustExistMember(raidLeadId);
     this.assertValidRange(input.startsAt, input.endsAt);
 
     let slots: ReturnType<typeof generateSeriesEvents>;
@@ -301,8 +343,9 @@ export class EventsService {
         name: input.name,
         eventTypeId: input.eventTypeId,
         mode: input.mode,
-        dkpReward: input.dkpReward,
-        raidLeadId: input.raidLeadId,
+        participation: 'MANDATORY' as const,
+        dkpReward,
+        raidLeadId,
         creatorId: actor.memberId,
         place: input.place ?? null,
         notes: input.notes ?? null,
@@ -473,6 +516,7 @@ export class EventsService {
     if (input.raidLeadId) {
       await this.mustExistMember(input.raidLeadId);
     }
+    this.assertVoluntaryUpdate(event, input);
     const startsAt = input.startsAt ?? event.startsAt;
     const endsAt = input.endsAt ?? event.endsAt;
     this.assertValidRange(startsAt, endsAt);
@@ -490,6 +534,7 @@ export class EventsService {
         throw new ForbiddenException('Нет права на редактирование');
       if (!isEventEditable(current.status))
         throw new ConflictException('Ивент доступен только для просмотра');
+      this.assertVoluntaryUpdate(current, input);
       if (input.dkpReward !== undefined && current.status !== 'PLANNED')
         throw new ConflictException('Плату ДКП можно менять только до начала ивента');
       const changingRaidLead =
@@ -552,11 +597,16 @@ export class EventsService {
       if (!current) throw new NotFoundException('Ивент не найден');
       this.assertStatusChange(current, input.status, actor);
       const finishing = input.status === 'FINISHED';
+      // Добровольный ивент (#351): без ДКП и без окон чек-ин кодов.
+      const voluntary = current.participation === 'VOLUNTARY';
       await tx.event.update({
         where: { id },
-        data: { status: input.status, ...(finishing ? { raidLeadBonusEnabled: true } : {}) },
+        data: {
+          status: input.status,
+          ...(finishing && !voluntary ? { raidLeadBonusEnabled: true } : {}),
+        },
       });
-      if (finishing) await awardRaidLeadBonus(tx.dkpEntry, id, current.raidLeadId);
+      if (finishing && !voluntary) await awardRaidLeadBonus(tx.dkpEntry, id, current.raidLeadId);
       await this.audit(
         actor,
         'EVENT_STATUS_CHANGE',
@@ -566,7 +616,7 @@ export class EventsService {
       );
       const phase =
         input.status === 'RUNNING' ? 'START' : input.status === 'FINISHED' ? 'END' : null;
-      if (phase && this.onEventCodeLaunch) {
+      if (phase && !voluntary && this.onEventCodeLaunch) {
         await this.onEventCodeLaunch(
           tx as unknown as CheckInLaunchDb,
           id,
@@ -600,10 +650,12 @@ export class EventsService {
     status: ChangeEventStatusInput['status'],
     actor: EventsActor,
   ): void {
+    // Организатор добровольного ивента (#351) ведёт его независимо от ранга.
     const permitted =
       status === 'CANCELLED'
         ? canManageEvent({ ...actor, rank: actor.rank ?? null }, event)
-        : can({ ...actor, rank: actor.rank ?? null }, 'events.conduct', event);
+        : can({ ...actor, rank: actor.rank ?? null }, 'events.conduct', event) ||
+          isVoluntaryOrganizer({ ...actor, rank: actor.rank ?? null }, event);
     if (!permitted) throw new ForbiddenException('Нет права на изменение статуса ивента');
 
     const allowed = EVENT_TRANSITIONS[event.status] ?? [];
@@ -634,6 +686,7 @@ export class EventsService {
       id: string;
       eventTypeId: string;
       mode: string;
+      participation: EventParticipation;
       status: string;
       startsAt: Date;
       endsAt: Date;
@@ -662,6 +715,7 @@ export class EventsService {
       eventTypeId: event.eventTypeId,
       eventTypeName: event.eventType.name,
       mode: event.mode,
+      participation: event.participation,
       status: event.status,
       startsAt: event.startsAt,
       endsAt: event.endsAt,
@@ -732,6 +786,22 @@ export class EventsService {
     return input;
   }
 
+  /**
+   * Добровольный ивент (#351): область всегда «вся гильдия», платы ДКП нет —
+   * прямой PATCH не может это обойти. Режим участия в схеме редактирования
+   * отсутствует: он фиксируется при создании.
+   */
+  private assertVoluntaryUpdate(
+    event: { participation: EventParticipation },
+    input: UpdateEventInput,
+  ): void {
+    if (event.participation !== 'VOLUNTARY') return;
+    if (input.dkpReward !== undefined)
+      throw new BadRequestException('У добровольного ивента нет платы ДКП');
+    if ((input.scope !== undefined && input.scope !== 'GUILD') || input.kpId || input.packId)
+      throw new BadRequestException('Добровольный ивент — только для всей гильдии');
+  }
+
   private async mustExistEventType(id: string) {
     const type = await this.db.eventType.findUnique({ where: { id } });
     if (!type) {
@@ -777,8 +847,13 @@ export class EventsService {
     return null;
   }
 
-  private describeCreated(input: CreateEventApiInput): string {
-    return `Создан ивент ${input.startsAt.toISOString()}, плата ${input.dkpReward} ДКП, режим ${input.mode}`;
+  private describeCreated(input: CreateEventApiInput, dkpReward: number): string {
+    const voluntary = input.participation === 'VOLUNTARY';
+    return (
+      `Создан ${voluntary ? 'добровольный ' : ''}ивент ${input.startsAt.toISOString()}` +
+      (voluntary ? '' : `, плата ${dkpReward} ДКП`) +
+      `, режим ${input.mode}`
+    );
   }
 
   private async audit(

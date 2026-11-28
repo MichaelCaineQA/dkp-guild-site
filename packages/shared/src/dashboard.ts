@@ -1,6 +1,6 @@
 import type { LotStatus } from './auction';
 import type { AuditRow } from './audit';
-import type { CombatRole, EventMode, Rank } from './domain';
+import type { CombatRole, EventMode, EventParticipation, Rank } from './domain';
 import type { Weapon } from './weapons';
 /** Календарный день виджета общий для гильдии: Москва, без зависимости от TZ процесса. */
 export function getMoscowDayBounds(now: Date) {
@@ -46,6 +46,8 @@ export interface DashboardEvent {
   eventTypeId: string;
   eventTypeName: string;
   mode: EventMode;
+  /** Режим участия (#351): MANDATORY — обязательный, VOLUNTARY — добровольный. */
+  participation: EventParticipation;
   status: string;
   startsAt: string;
   endsAt: string;

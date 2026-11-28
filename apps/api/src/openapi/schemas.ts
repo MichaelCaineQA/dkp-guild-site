@@ -128,6 +128,11 @@ const event = {
   eventTypeId: str,
   eventTypeName: str,
   mode: enumeration(shared.EVENT_MODES),
+  participation: {
+    ...enumeration(shared.EVENT_PARTICIPATIONS),
+    description:
+      'Режим участия (#351): MANDATORY — обязательный (посещаемость и ДКП), VOLUNTARY — добровольный с открытым набором. Фиксируется при создании.',
+  },
   status: enumeration(shared.EVENT_STATUSES),
   startsAt: date,
   endsAt: date,

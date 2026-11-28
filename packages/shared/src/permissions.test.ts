@@ -3,9 +3,11 @@ import {
   PERMISSIONS,
   RAID_LEAD_ACTIONS,
   can,
+  canCreateEvent,
   canDecideLotOutcome,
   canManageEvent,
   isEventEditable,
+  isVoluntaryOrganizer,
   permissionsOf,
   rankAtLeast,
   type Permission,
@@ -151,6 +153,58 @@ describe('права существующего ивента и финальны
   });
   it.each(['PLANNED', 'RUNNING'])('%s допускает редактирование', (status) => {
     expect(isEventEditable(status)).toBe(true);
+  });
+});
+
+describe('добровольные ивенты: организатор и создание (#351)', () => {
+  const voluntary = {
+    participation: 'VOLUNTARY' as const,
+    creatorId: 'm-self',
+    raidLeadId: 'm-self',
+  };
+
+  it('организатор (создатель) с рангом Рядовой управляет своим добровольным ивентом', () => {
+    expect(canManageEvent(actor({ rank: 'MEMBER' }), voluntary)).toBe(true);
+    expect(can(actor({ rank: 'MEMBER' }), 'events.conduct', voluntary)).toBe(true); // как РЛ
+  });
+
+  it('право организатора привязано к creatorId и не теряется при смене РЛ', () => {
+    expect(canManageEvent(actor({ rank: 'MEMBER' }), { ...voluntary, raidLeadId: 'other' })).toBe(
+      true,
+    );
+  });
+
+  it('чужой добровольный ивент рядовому не подчиняется', () => {
+    expect(
+      canManageEvent(actor({ rank: 'MEMBER' }), {
+        ...voluntary,
+        creatorId: 'other',
+        raidLeadId: 'other',
+      }),
+    ).toBe(false);
+    expect(
+      isVoluntaryOrganizer(actor({ rank: 'MEMBER' }), { ...voluntary, creatorId: 'other' }),
+    ).toBe(false);
+  });
+
+  it('режим MANDATORY организаторского права не даёт: автор без назначения РЛ не управляет', () => {
+    expect(
+      canManageEvent(actor({ rank: 'MEMBER' }), {
+        participation: 'MANDATORY',
+        creatorId: 'm-self',
+        raidLeadId: 'other',
+      }),
+    ).toBe(false);
+  });
+
+  it('создание: обязательный — офицерам+, добровольный — любому активному участнику', () => {
+    expect(canCreateEvent(actor({ rank: 'OFFICER' }), 'MANDATORY')).toBe(true);
+    expect(canCreateEvent(actor({ rank: 'MEMBER' }), 'MANDATORY')).toBe(false);
+    expect(canCreateEvent(actor({ rank: 'MEMBER' }), 'VOLUNTARY')).toBe(true);
+    // резервный админ без Member не может быть организатором
+    expect(canCreateEvent(actor({ rank: null, memberId: null, isAdmin: true }), 'VOLUNTARY')).toBe(
+      false,
+    );
   });
 });
 

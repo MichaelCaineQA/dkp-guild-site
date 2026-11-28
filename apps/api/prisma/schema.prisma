@@ -91,6 +91,14 @@ enum EventScope {
   PACK
 }
 
+/// Режим участия (issue #351, план 2.1): MANDATORY — обязательный ивент
+/// с посещаемостью и ДКП; VOLUNTARY — добровольный с открытым набором,
+/// без ДКП, отсутствий и посещаемости. Фиксируется при создании.
+enum EventParticipation {
+  MANDATORY
+  VOLUNTARY
+}
+
 enum AttendanceStatus {
   PRESENT // был
   LATE // опоздал
@@ -351,6 +359,8 @@ model Event {
   eventType EventType @relation(fields: [eventTypeId], references: [id])
   mode EventMode
   status EventStatus @default(PLANNED)
+  /// Режим участия (#351): миграция оставляет все существующие ивенты обязательными.
+  participation EventParticipation @default(MANDATORY)
   scope EventScope @default(GUILD)
   packId String?
   pack Pack? @relation("EventPack", fields: [packId], references: [id])
