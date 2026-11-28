@@ -42,6 +42,7 @@ function eventFixture({
     eventTypeName: 'Гильдбосс',
     mode: 'PVE',
     status: 'PLANNED',
+    participation: 'MANDATORY',
     startsAt,
     endsAt: new Date(+new Date(startsAt) + 2 * 60 * 60 * 1000).toISOString(),
     dkpReward: 10,

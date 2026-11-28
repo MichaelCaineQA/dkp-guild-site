@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { EVENT_MODES, EVENT_STATUSES } from './domain';
+import { EVENT_MODES, EVENT_PARTICIPATIONS, EVENT_STATUSES } from './domain';
 import { getGamePhase, type GamePhase, type GamePhaseConfig } from './game-time';
 
 /**
@@ -34,14 +34,63 @@ const createEventBaseSchema = z.object({
   name: z.string().trim().min(1).max(120),
   eventTypeId: z.string().min(1),
   mode: z.enum(EVENT_MODES),
+  /** Режим участия (#351): без поля — обязательный ивент, как раньше. */
+  participation: z.enum(EVENT_PARTICIPATIONS).default('MANDATORY'),
   startsAt: z.coerce.date(),
   endsAt: z.coerce.date(),
-  dkpReward: z.int32().positive(),
-  raidLeadId: z.string().min(1),
+  dkpReward: z.int32().positive().optional(),
+  raidLeadId: z.string().min(1).optional(),
   place: z.string().max(200).optional(),
   notes: z.string().max(2000).optional(),
 });
-export const createEventApiSchema = createEventBaseSchema.superRefine(validateEventScope);
+
+/**
+ * Правила режима участия (issue #351): добровольный ивент — только единичный
+ * для всей гильдии, без платы ДКП; организатором становится создатель
+ * (сервис подставляет его в raidLeadId). Обязательный ивент требует плату
+ * и РЛ, как раньше.
+ */
+function validateParticipation(
+  input: {
+    participation: 'MANDATORY' | 'VOLUNTARY';
+    scope: EventScopeInput['scope'];
+    dkpReward?: number;
+    raidLeadId?: string;
+  },
+  ctx: z.RefinementCtx,
+) {
+  if (input.participation === 'VOLUNTARY') {
+    if (input.scope !== 'GUILD')
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['scope'],
+        message: 'Добровольный ивент — только для всей гильдии',
+      });
+    if (input.dkpReward !== undefined)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['dkpReward'],
+        message: 'У добровольного ивента нет платы ДКП',
+      });
+  } else {
+    if (input.dkpReward === undefined)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['dkpReward'],
+        message: 'Укажите положительную целую плату ДКП',
+      });
+    if (!input.raidLeadId)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['raidLeadId'],
+        message: 'Укажите рейд-лида',
+      });
+  }
+}
+
+export const createEventApiSchema = createEventBaseSchema
+  .superRefine(validateEventScope)
+  .superRefine(validateParticipation);
 export type CreateEventApiInput = z.infer<typeof createEventApiSchema>;
 
 /**
@@ -101,6 +150,11 @@ export const createEventSeriesSchema = createEventBaseSchema
     weekdays: z.array(z.number().int().min(0).max(6)).max(7).default([]),
   })
   .superRefine(validateEventScope)
+  .superRefine(validateParticipation)
+  .refine((input) => input.participation === 'MANDATORY', {
+    message: 'Серия доступна только обязательным ивентам',
+    path: ['participation'],
+  })
   .refine((input) => input.until >= input.startsAt, {
     message: 'Дата окончания серии раньше первого ивента',
     path: ['until'],

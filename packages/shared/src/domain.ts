@@ -31,6 +31,20 @@ export type EventStatus = (typeof EVENT_STATUSES)[number];
 export const EVENT_SCOPES = ['GUILD', 'KP', 'PACK'] as const;
 export type EventScope = (typeof EVENT_SCOPES)[number];
 
+/**
+ * Режим участия (issue #351, план 2.1): обязательный ивент — с отметками
+ * посещения и ДКП; добровольный — открытый набор без ДКП и посещаемости.
+ * Режим фиксируется при создании и дальше не меняется.
+ */
+export const EVENT_PARTICIPATIONS = ['MANDATORY', 'VOLUNTARY'] as const;
+export type EventParticipation = (typeof EVENT_PARTICIPATIONS)[number];
+
+/** Русские подписи режима участия — единый источник для UI. */
+export const EVENT_PARTICIPATION_LABELS: Record<EventParticipation, string> = {
+  MANDATORY: 'Обязательный',
+  VOLUNTARY: 'Добровольный',
+};
+
 export const ATTENDANCE_STATUSES = [
   'PRESENT',
   'LATE',

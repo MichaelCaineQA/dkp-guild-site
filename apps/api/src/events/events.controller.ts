@@ -36,11 +36,19 @@ export class EventsController {
     return this.events.getOne(id);
   }
 
+  /**
+   * Создание: обязательный ивент — офицерам+ (events.manage), добровольный —
+   * любому активному участнику (#351); точная проверка режима в сервисе.
+   */
   @Post()
-  @RequirePermission('events.manage')
+  @RequirePermission('members.view_roster')
   create(@Body() body: unknown, @Req() req: AuthedRequest) {
     const user = req.session!.user!;
-    return this.events.create(body, { memberId: user.memberId, isAdmin: user.isAdmin });
+    return this.events.create(body, {
+      memberId: user.memberId,
+      isAdmin: user.isAdmin,
+      rank: user.rank,
+    });
   }
 
   /** Серия по шаблону: «вт/чт 20:00 × N недель» одним действием. */

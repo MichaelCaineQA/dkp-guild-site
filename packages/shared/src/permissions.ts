@@ -1,4 +1,4 @@
-import { RANKS, type Rank } from './domain';
+import { RANKS, type EventParticipation, type Rank } from './domain';
 
 /**
  * Матрица прав из docs/PLAN.md, раздел 2.6. Рангов четыре: Глава, Админ,
@@ -91,6 +91,8 @@ export const RAID_LEAD_ACTIONS: ReadonlySet<Permission> = new Set([
 export interface PermissionTarget {
   raidLeadId?: string;
   creatorId?: string | null;
+  /** Режим участия ивента (#351): у добровольного организатор — создатель. */
+  participation?: EventParticipation;
 }
 
 export function rankAtLeast(rank: Rank, min: Rank): boolean {
@@ -132,9 +134,36 @@ export function canEditOwnProfile(actor: PermissionActor, memberId: string): boo
   return actor.memberId === memberId && can(actor, 'profile.edit_own');
 }
 
+/**
+ * Организатор добровольного ивента (issue #351, план 2.1): им становится
+ * создатель, он управляет своим ивентом независимо от ранга — как РЛ своего
+ * ивента, но право привязано к creatorId и не теряется при смене РЛ.
+ * На обязательные ивенты организаторское право не распространяется.
+ */
+export function isVoluntaryOrganizer(actor: PermissionActor, target: PermissionTarget): boolean {
+  return (
+    target.participation === 'VOLUNTARY' && !!actor.memberId && target.creatorId === actor.memberId
+  );
+}
+
+/**
+ * Право на создание ивента (issue #351): обязательные — по-прежнему
+ * Глава/Админ/Офицер (events.manage); добровольный может открыть любой
+ * активный участник гильдии, организатором становится он сам — поэтому без
+ * привязанного Member (резервный админ) добровольный ивент создать нельзя.
+ */
+export function canCreateEvent(actor: PermissionActor, participation: EventParticipation): boolean {
+  if (participation === 'VOLUNTARY') return !!actor.memberId;
+  return can(actor, 'events.manage');
+}
+
 /** Управление существующим ивентом не даёт РЛ права создавать новые. */
 export function canManageEvent(actor: PermissionActor, event: PermissionTarget): boolean {
-  return can(actor, 'events.manage') || can(actor, 'events.conduct', event);
+  return (
+    can(actor, 'events.manage') ||
+    isVoluntaryOrganizer(actor, event) ||
+    can(actor, 'events.conduct', event)
+  );
 }
 
 /**

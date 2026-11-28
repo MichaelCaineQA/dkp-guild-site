@@ -118,6 +118,66 @@ describe('createEventApiSchema', () => {
   });
 });
 
+describe('режим участия (issue #351)', () => {
+  const base = {
+    name: 'Фарм подземелий',
+    eventTypeId: 'et-1',
+    mode: 'PVE' as const,
+    startsAt: '2026-03-03T17:00:00Z',
+    endsAt: '2026-03-03T19:00:00Z',
+  };
+
+  it('старый запрос без поля participation создаёт обязательный ивент', () => {
+    const parsed = createEventApiSchema.parse({ ...base, dkpReward: 10, raidLeadId: 'm-rl' });
+    expect(parsed.participation).toBe('MANDATORY');
+  });
+
+  it('обязательный ивент требует плату ДКП и РЛ', () => {
+    expect(
+      createEventApiSchema.safeParse({ ...base, participation: 'MANDATORY', raidLeadId: 'm-rl' })
+        .success,
+    ).toBe(false);
+    expect(
+      createEventApiSchema.safeParse({ ...base, participation: 'MANDATORY', dkpReward: 10 })
+        .success,
+    ).toBe(false);
+  });
+
+  it('добровольный ивент — без платы ДКП и РЛ, организатора подставит сервер', () => {
+    const parsed = createEventApiSchema.parse({ ...base, participation: 'VOLUNTARY' });
+    expect(parsed.scope).toBe('GUILD');
+    expect(parsed.dkpReward).toBeUndefined();
+    expect(parsed.raidLeadId).toBeUndefined();
+  });
+
+  it('добровольный ивент с платой ДКП отвергается', () => {
+    expect(
+      createEventApiSchema.safeParse({ ...base, participation: 'VOLUNTARY', dkpReward: 10 })
+        .success,
+    ).toBe(false);
+  });
+
+  it.each([
+    { scope: 'KP' as const, kpId: 'kp-1', packId: null },
+    { scope: 'PACK' as const, kpId: 'kp-1', packId: 'pack-1' },
+  ])('добровольный ивент не сужается до КП/пака (%o)', (scope) => {
+    expect(
+      createEventApiSchema.safeParse({ ...base, participation: 'VOLUNTARY', ...scope }).success,
+    ).toBe(false);
+  });
+
+  it('серия добровольных ивентов отвергается', () => {
+    expect(
+      createEventSeriesSchema.safeParse({
+        ...base,
+        participation: 'VOLUNTARY',
+        repeat: 'WEEKLY',
+        until: '2026-03-31T17:00:00Z',
+      }).success,
+    ).toBe(false);
+  });
+});
+
 describe('EVENT_TRANSITIONS', () => {
   it('план 2.1: planned→running→finished; отменить можно из planned и running', () => {
     expect(EVENT_TRANSITIONS['PLANNED']).toContain('RUNNING');

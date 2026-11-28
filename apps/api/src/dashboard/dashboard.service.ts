@@ -81,6 +81,7 @@ export class DashboardService {
           eventType: { select: { name: true } },
           mode: true,
           status: true,
+          participation: true,
           startsAt: true,
           endsAt: true,
           dkpReward: true,

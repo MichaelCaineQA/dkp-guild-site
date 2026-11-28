@@ -16,6 +16,7 @@ interface EventRecord {
   name: string;
   eventTypeId: string;
   mode: string;
+  participation: 'MANDATORY' | 'VOLUNTARY';
   status: string;
   startsAt: Date;
   endsAt: Date;
@@ -59,6 +60,7 @@ function makeDb(seed: Array<Partial<EventRecord> & { id: string }> = []) {
     name: 'Сбор гильдии',
     eventTypeId: 'et-1',
     mode: 'PVE',
+    participation: 'MANDATORY',
     status: 'PLANNED',
     startsAt: new Date('2026-03-03T17:00:00Z'),
     endsAt: new Date('2026-03-03T19:00:00Z'),
@@ -110,7 +112,9 @@ function makeDb(seed: Array<Partial<EventRecord> & { id: string }> = []) {
     },
     member: {
       findUnique: async ({ where }) =>
-        where.id === 'm-rl' ? { id: 'm-rl', nickname: 'РЛ' } : null,
+        ['m-rl', 'm-leader', 'm-member', 'm-other'].includes(where.id)
+          ? { id: where.id, nickname: where.id }
+          : null,
     },
     event: {
       findMany: async ({ where, orderBy }) => {
@@ -145,6 +149,7 @@ function makeDb(seed: Array<Partial<EventRecord> & { id: string }> = []) {
           name: data.name,
           eventTypeId: data.eventTypeId,
           mode: data.mode,
+          participation: data.participation,
           status: 'PLANNED',
           startsAt: data.startsAt,
           endsAt: data.endsAt,
@@ -351,6 +356,163 @@ describe('EventsService.create', () => {
     await expect(
       service.create(createBody({ endsAt: '2026-03-03T16:00:00Z' }), ACTOR),
     ).rejects.toThrow(ConflictException);
+  });
+});
+
+describe('добровольные ивенты (#351)', () => {
+  const MEMBER_ACTOR: EventsActor = { memberId: 'm-member', isAdmin: false, rank: 'MEMBER' };
+  const voluntaryBody = (overrides: Record<string, unknown> = {}) => ({
+    name: 'Фарм подземелий',
+    eventTypeId: 'et-1',
+    mode: 'PVE',
+    participation: 'VOLUNTARY',
+    startsAt: '2026-03-03T17:00:00Z',
+    endsAt: '2026-03-03T19:00:00Z',
+    ...overrides,
+  });
+
+  it('активный участник создаёт добровольный ивент и становится его организатором', async () => {
+    const { db, events, audit } = makeDb();
+    const service = new EventsService(db);
+
+    const { id } = await service.create(voluntaryBody(), MEMBER_ACTOR);
+    expect(events[0]).toMatchObject({
+      participation: 'VOLUNTARY',
+      scope: 'GUILD',
+      kpId: null,
+      packId: null,
+      dkpReward: 0,
+      raidLeadId: 'm-member',
+      creatorId: 'm-member',
+    });
+    const row = await service.getOne(id);
+    expect(row.participation).toBe('VOLUNTARY');
+    expect(audit[0]).toMatchObject({ action: 'EVENT_CREATE', actorMemberId: 'm-member' });
+    expect(audit[0]!.comment).toContain('добровольный');
+  });
+
+  it('рядовой не может создать обязательный ивент — 403, права прежние', async () => {
+    const { db, events } = makeDb();
+    await expect(new EventsService(db).create(createBody(), MEMBER_ACTOR)).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(events).toEqual([]);
+  });
+
+  it('резервный админ без Member не может быть организатором добровольного', async () => {
+    const { db, events } = makeDb();
+    await expect(
+      new EventsService(db).create(voluntaryBody(), {
+        memberId: null,
+        isAdmin: true,
+        rank: null,
+      }),
+    ).rejects.toThrow(ForbiddenException);
+    expect(events).toEqual([]);
+  });
+
+  it('добровольный с чужим РЛ — 400: организатор только создатель', async () => {
+    const { db } = makeDb();
+    await expect(
+      new EventsService(db).create(voluntaryBody({ raidLeadId: 'm-rl' }), MEMBER_ACTOR),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('добровольный с областью КП/пака или платой ДКП — 400 прямым запросом', async () => {
+    const { db } = makeDb();
+    const service = new EventsService(db);
+    await expect(
+      service.create(voluntaryBody({ scope: 'KP', kpId: 'kp-1' }), MEMBER_ACTOR),
+    ).rejects.toThrow(BadRequestException);
+    await expect(service.create(voluntaryBody({ dkpReward: 5 }), MEMBER_ACTOR)).rejects.toThrow(
+      BadRequestException,
+    );
+  });
+
+  it('серия добровольных ивентов — 400 прямым запросом', async () => {
+    const { db, events } = makeDb();
+    await expect(
+      new EventsService(db).createSeries(
+        {
+          ...voluntaryBody(),
+          repeat: 'WEEKLY',
+          until: '2026-03-30T23:59:59Z',
+        },
+        ACTOR,
+      ),
+    ).rejects.toThrow(BadRequestException);
+    expect(events).toEqual([]);
+  });
+
+  it('организатор управляет своим добровольным ивентом, чужой рядовой — 403', async () => {
+    const { db } = makeDb([{ id: 'e-1', participation: 'VOLUNTARY', creatorId: 'm-member' }]);
+    const service = new EventsService(db);
+
+    await service.update('e-1', { place: 'Вход в подземелье' }, MEMBER_ACTOR, 'MEMBER');
+    expect((await service.getOne('e-1')).place).toBe('Вход в подземелье');
+
+    await expect(
+      service.update(
+        'e-1',
+        { place: 'Чужое место' },
+        { memberId: 'm-other', isAdmin: false },
+        'MEMBER',
+      ),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('Глава/Админ/Офицер управляют любым добровольным ивентом', async () => {
+    const { db } = makeDb([{ id: 'e-1', participation: 'VOLUNTARY', creatorId: 'm-member' }]);
+    const service = new EventsService(db);
+
+    await service.update('e-1', { place: 'Площадь' }, ACTOR, 'OFFICER');
+    expect((await service.getOne('e-1')).place).toBe('Площадь');
+  });
+
+  it('старт и завершение добровольного не создают чек-ин кодов и бонуса РЛ', async () => {
+    const { db, events } = makeDb([
+      { id: 'e-1', participation: 'VOLUNTARY', creatorId: 'm-member', raidLeadId: 'm-member' },
+    ]);
+    const service = new EventsService(db);
+    const launch = jest.fn();
+    service.onEventCodeLaunch = launch;
+    const createEntry = jest.fn();
+    db.dkpEntry.create = createEntry;
+
+    await service.changeStatus('e-1', { status: 'RUNNING' }, MEMBER_ACTOR);
+    await service.changeStatus('e-1', { status: 'FINISHED' }, MEMBER_ACTOR);
+
+    expect(events[0]!.status).toBe('FINISHED');
+    expect(launch).not.toHaveBeenCalled();
+    expect(createEntry).not.toHaveBeenCalled();
+  });
+
+  it('старт чужого добровольного ивента рядовым — 403', async () => {
+    const { db } = makeDb([
+      { id: 'e-1', participation: 'VOLUNTARY', creatorId: 'm-member', raidLeadId: 'm-member' },
+    ]);
+    await expect(
+      new EventsService(db).changeStatus(
+        'e-1',
+        { status: 'RUNNING' },
+        { memberId: 'm-other', isAdmin: false, rank: 'MEMBER' },
+      ),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('добровольному нельзя сменить область или плату через PATCH', async () => {
+    const { db, events } = makeDb([
+      { id: 'e-1', participation: 'VOLUNTARY', creatorId: 'm-member', dkpReward: 0 },
+    ]);
+    const service = new EventsService(db);
+
+    await expect(service.update('e-1', { dkpReward: 10 }, ACTOR, 'OFFICER')).rejects.toThrow(
+      'нет платы ДКП',
+    );
+    await expect(
+      service.update('e-1', { scope: 'KP', kpId: 'kp-1' }, ACTOR, 'OFFICER'),
+    ).rejects.toThrow('только для всей гильдии');
+    expect(events[0]).toMatchObject({ dkpReward: 0, scope: 'GUILD' });
   });
 });
 
