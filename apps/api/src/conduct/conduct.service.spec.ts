@@ -85,7 +85,8 @@ function makeDb(eventOverrides: { participation?: 'MANDATORY' | 'VOLUNTARY' } = 
       }
     },
     event: {
-      findUnique: async ({ where }) => (where.id === 'e-1' ? { ...EVENT, ...eventOverrides } : null),
+      findUnique: async ({ where }) =>
+        where.id === 'e-1' ? { ...EVENT, ...eventOverrides } : null,
     },
     member: {
       findMany: async () => [...members],

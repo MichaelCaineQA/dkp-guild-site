@@ -158,7 +158,9 @@ export interface AbsencesDb {
         packId?: true;
         participation?: true;
       };
-    }): Promise<(EventScopeInput & { startsAt: Date; endsAt: Date; participation?: string }) | null>;
+    }): Promise<
+      (EventScopeInput & { startsAt: Date; endsAt: Date; participation?: string }) | null
+    >;
     findMany(args: {
       where: {
         id?: string;

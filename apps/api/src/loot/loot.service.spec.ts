@@ -347,9 +347,9 @@ describe('Добровольный ивент (#352, решение 26)', () => 
     const { db, drops, auctions, audit } = makeDb({ event: VOLUNTARY });
     const service = new LootService(db);
 
-    await expect(
-      service.createDrop('e-1', { itemId: 'i-1' }, RL, 'MEMBER'),
-    ).rejects.toThrow(ConflictException);
+    await expect(service.createDrop('e-1', { itemId: 'i-1' }, RL, 'MEMBER')).rejects.toThrow(
+      ConflictException,
+    );
     await expect(
       service.createLot('e-1', 'd-1', LIVE_INPUT, LEADER, 'GUILD_LEADER'),
     ).rejects.toThrow(ConflictException);
