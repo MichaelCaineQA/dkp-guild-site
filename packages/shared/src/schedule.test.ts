@@ -4,6 +4,7 @@ import {
   createEventApiSchema,
   createEventSeriesSchema,
   eventsQuerySchema,
+  updateEventSchema,
   generateSeriesEvents,
   splitIntoPhaseSegments,
 } from './schedule';
@@ -175,6 +176,43 @@ describe('режим участия (issue #351)', () => {
         until: '2026-03-31T17:00:00Z',
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('лимит набора (issue #353)', () => {
+  const base = {
+    name: 'Фарм подземелий',
+    eventTypeId: 'et-1',
+    mode: 'PVE' as const,
+    startsAt: '2026-03-03T17:00:00Z',
+    endsAt: '2026-03-03T19:00:00Z',
+  };
+
+  it('добровольный ивент принимает положительный лимит мест', () => {
+    const parsed = createEventApiSchema.parse({
+      ...base,
+      participation: 'VOLUNTARY',
+      signupLimit: 20,
+    });
+    expect(parsed.signupLimit).toBe(20);
+  });
+
+  it('обязательный ивент с лимитом набора отвергается', () => {
+    expect(
+      createEventApiSchema.safeParse({
+        ...base,
+        participation: 'MANDATORY',
+        dkpReward: 10,
+        raidLeadId: 'm-rl',
+        signupLimit: 20,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('редактирование: null снимает лимит, ноль отвергается', () => {
+    expect(updateEventSchema.parse({ signupLimit: null }).signupLimit).toBeNull();
+    expect(updateEventSchema.parse({ signupLimit: 20 }).signupLimit).toBe(20);
+    expect(updateEventSchema.safeParse({ signupLimit: 0 }).success).toBe(false);
   });
 });
 

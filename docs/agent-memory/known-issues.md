@@ -46,6 +46,17 @@
   или выполнять `wsl --shutdown`, учти другие контейнеры и работающие задачи.
 - В этой ревизии не воспроизводилось.
 
+## Git Bash: `docker compose` недоступен, работает `docker-compose.exe`
+
+- Источник: локальная проработка issue #351, 2026-11-28, подтверждено опытом.
+- Симптом: в Git Bash `docker` не найден, а после добавления
+  `/c/Program Files/Docker/Docker/resources/bin` и `.../cli-plugins` в PATH
+  `docker.exe compose` отвечает `unknown command: docker compose`.
+- Обход: использовать `docker-compose.exe` (compose v1 из того же каталога) —
+  `docker-compose.exe up -d`, `docker-compose.exe ps` работают.
+- Повторная проверка: `docker-compose.exe ps` показывает поднятые db/redis.
+
+
 ## OAuth не возвращает на сайт
 
 - Источник: README.md, «Вход через Discord (OAuth2)».
@@ -66,7 +77,26 @@
   комментарий workflow указывает, что Turbo strict env не пропускает
   произвольные переменные. Для этих тестов используется
   `ONBOARDING_TEST_DATABASE_URL` тестовой БД.
+- database-спеки принимают только локальный URL с именем БД на `*_test`
+  (см. общий guard в `*.database.spec.ts`): `ONBOARDING_TEST_DATABASE_URL`
+  вида `postgresql://dkp:dkp@127.0.0.1:5432/dkp_test?schema=public`.
+  Если в compose поднята только база `dkp`, создай `dkp_test`
+  (`docker exec dkp-guild-site-db-1 psql -U dkp -d dkp -c "CREATE DATABASE dkp_test"`)
+  и применяй миграции `prisma migrate deploy` с этим URL.
 - Проверка этой записи — чтение README/workflow; сами тесты не запускались.
+
+## Turbo typecheck может дать ложный зелёный при устаревшем shared/dist
+
+- Источник: локальная проработка issue #351, 2026-11-28, подтверждено опытом.
+- Симптом: после правок `packages/shared` прогон `pnpm typecheck --force`
+  через turbo отчитывается успехом, хотя `apps/web` собран против старого
+  `packages/shared/dist`, и CI падает на `tsc --noEmit` в `apps/web`.
+- Обход: после любых правок shared сначала `pnpm --filter @dkp/shared build`,
+  затем для надёжности прямой прогон `pnpm --filter @dkp/web run typecheck`,
+  а не только корневой turbo typecheck.
+- Повторная проверка: прямой прогон typecheck в `apps/web` воспроизводит
+  ошибки CI (фикстуры `WeekEvent` без нового обязательного поля).
+
 
 ## Повторная установка поверх остановленного стенда (issue #75)
 
