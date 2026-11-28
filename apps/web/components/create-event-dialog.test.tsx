@@ -7,7 +7,14 @@ import { useSession } from './session-context';
 vi.mock('../lib/api', () => ({ api: vi.fn() }));
 vi.mock('./session-context', () => ({ useSession: vi.fn() }));
 
-const OFFICER = { memberId: 'm-officer', rank: 'OFFICER', isAdmin: false };
+const OFFICER = {
+  userId: 'u-officer',
+  username: 'Офицер',
+  memberId: 'm-officer',
+  rank: 'OFFICER' as const,
+  isAdmin: false,
+  blocked: false,
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -190,7 +197,14 @@ describe('режим участия (#354)', () => {
 
   it('рядовому доступен только добровольный режим, выбран по умолчанию', async () => {
     vi.mocked(useSession).mockReturnValue({
-      user: { memberId: 'm-member', rank: 'MEMBER', isAdmin: false },
+      user: {
+        userId: 'u-member',
+        username: 'Рядовой',
+        memberId: 'm-member',
+        rank: 'MEMBER' as const,
+        isAdmin: false,
+        blocked: false,
+      },
       loading: false,
       reload: vi.fn(),
     } as ReturnType<typeof useSession>);
