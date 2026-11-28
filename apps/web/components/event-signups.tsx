@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { DashboardEvent, EventSignupState } from '@dkp/shared';
 import { api } from '../lib/api';
 import { useSession } from './session-context';
-import { Badge, Button, ErrorText, Field, Muted, SectionTitle, Select } from './ui';
+import { Badge, Button, ErrorText, Field, Input, Muted, SectionTitle } from './ui';
 
 type EventDetail = DashboardEvent & { signups: EventSignupState | null };
 
@@ -35,7 +35,8 @@ export function EventSignups({
   const [busy, setBusy] = useState(false);
   const [members, setMembers] = useState<Array<{ id: string; nickname: string }> | null>(null);
   const [adding, setAdding] = useState(false);
-  const [memberId, setMemberId] = useState('');
+  const [search, setSearch] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     try {
@@ -87,10 +88,52 @@ export function EventSignups({
   const status = detail?.status ?? event.status;
   const editable = status === 'PLANNED' || status === 'RUNNING';
   const beforeStart = status === 'PLANNED';
-  const full = !!signups && signups.limit !== null && signups.takenCount >= signups.limit;
+  const freePlaces =
+    signups?.limit == null ? null : Math.max(0, signups.limit - signups.takenCount);
+  const full = freePlaces === 0;
   const candidates = (members ?? []).filter(
     (member) => !signups?.signups.some((row) => row.memberId === member.id),
   );
+  const query = search.trim().toLocaleLowerCase('ru');
+  const matches = candidates.filter((member) =>
+    member.nickname.toLocaleLowerCase('ru').includes(query),
+  );
+  const selected = candidates.filter((member) => selectedIds.includes(member.id));
+  const limitReached = freePlaces !== null && selected.length >= freePlaces;
+  const canAdd = selected.length > 0 && (freePlaces === null || selected.length <= freePlaces);
+
+  function closePicker() {
+    setAdding(false);
+    setSearch('');
+    setSelectedIds([]);
+  }
+
+  async function addSelected() {
+    if (busy || !canAdd) return;
+    setBusy(true);
+    setFailure('');
+    const added = new Set<string>();
+    try {
+      // Последовательные запросы используют общий лимит и аудит одиночного добавления.
+      for (const member of selected) {
+        await api(`/events/${event.id}/signups`, {
+          method: 'POST',
+          body: JSON.stringify({ memberId: member.id }),
+        });
+        added.add(member.id);
+      }
+      await load();
+      closePicker();
+      onChanged();
+    } catch (err) {
+      const message = serverMessage(err, 'Не удалось добавить выбранных игроков.');
+      setFailure(added.size ? `Добавлено игроков: ${added.size}. ${message}` : message);
+      setSelectedIds((ids) => ids.filter((id) => !added.has(id)));
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <section className="mt-4 border-t border-line pt-3" aria-label="Набор участников">
@@ -204,56 +247,76 @@ export function EventSignups({
               )}
               {adding ? (
                 <form
-                  className="flex flex-wrap items-end gap-2"
+                  className="flex flex-col gap-2"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    if (!memberId) return;
-                    void run(
-                      () =>
-                        api(`/events/${event.id}/signups`, {
-                          method: 'POST',
-                          body: JSON.stringify({ memberId }),
-                        }),
-                      'Не удалось добавить участника.',
-                    ).then(() => {
-                      setMemberId('');
-                      setAdding(false);
-                    });
+                    void addSelected();
                   }}
                 >
-                  <Field label="Участник">
-                    <Select
-                      aria-label="Участник"
-                      value={memberId}
-                      onChange={(e) => setMemberId(e.target.value)}
+                  <Field label="Поиск по нику">
+                    <Input
+                      type="search"
+                      className="w-full"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      disabled={busy}
+                      autoFocus
+                    />
+                  </Field>
+                  {matches.length ? (
+                    <fieldset
+                      className="max-h-48 min-w-0 overflow-y-auto rounded-xl border border-line"
                       disabled={busy}
                     >
-                      <option value="">Выберите участника</option>
-                      {candidates.map((member) => (
-                        <option key={member.id} value={member.id}>
-                          {member.nickname}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  <Button type="submit" variant="primary" disabled={busy || !memberId}>
-                    Добавить
-                  </Button>
-                  <Button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      setAdding(false);
-                      setMemberId('');
-                    }}
-                  >
-                    Отмена
-                  </Button>
+                      <legend className="sr-only">Доступные игроки</legend>
+                      {matches.map((member) => {
+                        const checked = selectedIds.includes(member.id);
+                        return (
+                          <label
+                            key={member.id}
+                            className="flex min-h-11 items-center gap-2 px-3 text-sm hover:bg-surface-hover"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={!checked && limitReached}
+                              onChange={(e) => {
+                                const nextChecked = e.target.checked;
+                                setSelectedIds((ids) =>
+                                  nextChecked
+                                    ? [...ids, member.id]
+                                    : ids.filter((id) => id !== member.id),
+                                );
+                              }}
+                            />
+                            <span className="min-w-0 break-words">{member.nickname}</span>
+                          </label>
+                        );
+                      })}
+                    </fieldset>
+                  ) : (
+                    <Muted>{query ? 'Игроки не найдены.' : 'Нет доступных игроков.'}</Muted>
+                  )}
+                  <p className="text-sm text-secondary" aria-live="polite">
+                    Выбрано: {selected.length}
+                    {freePlaces !== null && ` · Свободно мест: ${freePlaces}`}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="submit" variant="primary" disabled={busy || !canAdd}>
+                      {busy ? 'Добавление…' : 'Добавить выбранных'}
+                    </Button>
+                    <Button type="button" disabled={busy} onClick={closePicker}>
+                      Отмена
+                    </Button>
+                  </div>
                 </form>
               ) : (
                 <div>
-                  <Button disabled={busy || members === null} onClick={() => setAdding(true)}>
-                    Добавить участника
+                  <Button
+                    disabled={busy || full || members === null}
+                    onClick={() => setAdding(true)}
+                  >
+                    Добавить участников
                   </Button>
                 </div>
               )}
