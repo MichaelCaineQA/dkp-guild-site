@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import {
   EVENT_MODES,
   can,
+  canCreateEvent,
   canManageEvent,
   getLocalWeekBounds,
   groupEventsByLocalDay,
@@ -79,7 +80,9 @@ export default function SchedulePage() {
   const [typeFilter, setTypeFilter] = useState('');
   const [modeFilter, setModeFilter] = useState('');
   const generation = useRef(0);
-  const canManage = !!user && can(user, 'events.manage');
+  // Добровольный ивент создаёт любой активный участник (#354, план 2.1).
+  const canCreate =
+    !!user && (canCreateEvent(user, 'MANDATORY') || canCreateEvent(user, 'VOLUNTARY'));
   const load = useCallback(async () => {
     const request = ++generation.current;
     setPending(true);
@@ -200,14 +203,14 @@ export default function SchedulePage() {
             </button>
           ))}
         </div>
-        {canManage && (
+        {canCreate && (
           <Button variant="primary" onClick={() => setCreating(true)}>
             Создать ивент
           </Button>
         )}
       </div>
       {createdMessage && <p role="status">{createdMessage}</p>}
-      {canManage && creating && (
+      {canCreate && creating && (
         <CreateEventDialog
           onClose={() => setCreating(false)}
           onCreated={(date, message) => {
@@ -470,7 +473,9 @@ function MonthGrid({
  */
 function EventPhaseBar({ event, gameTime }: { event: EventRow; gameTime: GamePhaseConfig | null }) {
   const startsAt = new Date(event.startsAt);
-  const label = `${startsAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })} ${event.name || event.eventTypeName}`;
+  // Метка режима участия прямо в полоске (#354): у добровольного суффикс «· добровольный».
+  const voluntarySuffix = event.participation === 'VOLUNTARY' ? ' · добровольный' : '';
+  const label = `${startsAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })} ${event.name || event.eventTypeName}${voluntarySuffix}`;
 
   if (!gameTime) {
     return (

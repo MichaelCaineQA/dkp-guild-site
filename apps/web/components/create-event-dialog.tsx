@@ -1,8 +1,16 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { createEventApiSchema, createEventSeriesSchema, generateSeriesEvents } from '@dkp/shared';
+import {
+  canCreateEvent,
+  createEventApiSchema,
+  createEventSeriesSchema,
+  generateSeriesEvents,
+  EVENT_PARTICIPATION_LABELS,
+  type EventParticipation,
+} from '@dkp/shared';
 import { api } from '../lib/api';
+import { useSession } from './session-context';
 import { Button, ErrorText, Field, Input, Muted, Select } from './ui';
 import { EventScopeFields, type EventScopeGroup } from './event-scope-fields';
 import type { EventScopeInput } from '@dkp/shared';
@@ -19,6 +27,14 @@ export function CreateEventDialog({
   onCreated: (startsAt: Date, message: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const { user } = useSession();
+  // Рядовой участник может открыть форму только для добровольного ивента (#354).
+  const canMandatory = !!user && canCreateEvent(user, 'MANDATORY');
+  const [participation, setParticipation] = useState<EventParticipation>(
+    canMandatory ? 'MANDATORY' : 'VOLUNTARY',
+  );
+  const voluntary = participation === 'VOLUNTARY';
+  const [signupOpen, setSignupOpen] = useState(true);
   const [types, setTypes] = useState<Array<{ id: string; name: string }>>([]);
   const [members, setMembers] = useState<Array<{ id: string; nickname: string }>>([]);
   const [loading, setLoading] = useState(true);
@@ -98,33 +114,58 @@ export function CreateEventDialog({
     if (busy) return;
     setError('');
     const data = new FormData(event.currentTarget);
+    // Добровольный ивент (#351): без платы ДКП, РЛ и повторов — организатором
+    // становится создатель, серия запрещена; есть лимит мест и «Открытая запись».
     const input = {
-      ...scope,
+      ...(voluntary ? { scope: 'GUILD', kpId: null, packId: null } : scope),
       name: data.get('name'),
       eventTypeId: data.get('eventTypeId'),
       mode: data.get('mode'),
-      raidLeadId: data.get('raidLeadId'),
-      dkpReward: Number(data.get('dkpReward')),
+      participation,
+      ...(voluntary
+        ? {
+            ...(Number(data.get('signupLimit')) > 0
+              ? { signupLimit: Number(data.get('signupLimit')) }
+              : {}),
+            signupOpen,
+          }
+        : {
+            raidLeadId: data.get('raidLeadId'),
+            dkpReward: Number(data.get('dkpReward')),
+          }),
       startsAt,
       endsAt,
       place: data.get('place'),
       notes: data.get('notes'),
-      ...(repeating
+      ...(repeating && !voluntary
         ? { repeat, until: new Date(`${until}T23:59:59.999`), weekdays: utcWeekdays }
         : {}),
     };
-    const parsed = (repeating ? createEventSeriesSchema : createEventApiSchema).safeParse(input);
+    const parsed = (
+      repeating && !voluntary ? createEventSeriesSchema : createEventApiSchema
+    ).safeParse(input);
     if (!parsed.success || !(endsAt > startsAt) || !!previewError) {
-      setError('Проверьте обязательные поля, дату, длительность и целую положительную плату ДКП.');
+      setError(
+        voluntary
+          ? 'Проверьте обязательные поля, дату, длительность и лимит мест.'
+          : 'Проверьте обязательные поля, дату, длительность и целую положительную плату ДКП.',
+      );
       return;
     }
     setBusy(true);
     try {
-      const result = await api<{ created?: number }>(repeating ? '/events/series' : '/events', {
-        method: 'POST',
-        body: JSON.stringify(parsed.data),
-      });
-      onCreated(startsAt, repeating ? `Создана серия: ${result.created} ивентов` : 'Ивент создан');
+      const creatingSeries = repeating && !voluntary;
+      const result = await api<{ created?: number }>(
+        creatingSeries ? '/events/series' : '/events',
+        {
+          method: 'POST',
+          body: JSON.stringify(parsed.data),
+        },
+      );
+      onCreated(
+        startsAt,
+        creatingSeries ? `Создана серия: ${result.created} ивентов` : 'Ивент создан',
+      );
     } catch (err) {
       const status = (err as { status?: number }).status;
       setError(
@@ -187,6 +228,32 @@ export function CreateEventDialog({
               <option value="PVP">PvP</option>
             </Select>
           </Field>
+          <Field label="Режим участия">
+            <Select
+              name="participation"
+              value={participation}
+              onChange={(e) => {
+                const value = e.target.value as EventParticipation;
+                setParticipation(value);
+                if (value === 'VOLUNTARY') {
+                  // Добровольный ивент — единичный и для всей гильдии (план 2.1).
+                  setRepeat('NONE');
+                  setScope({ scope: 'GUILD', kpId: null, packId: null });
+                }
+              }}
+            >
+              {canMandatory && (
+                <option value="MANDATORY">{EVENT_PARTICIPATION_LABELS.MANDATORY}</option>
+              )}
+              <option value="VOLUNTARY">{EVENT_PARTICIPATION_LABELS.VOLUNTARY}</option>
+            </Select>
+          </Field>
+          {voluntary && (
+            <Muted>
+              Открытый набор без обязаловки: без платы ДКП и повторов, для всей гильдии.
+              Организатором станете вы.
+            </Muted>
+          )}
           <Field label="Начало">
             <Input
               type="datetime-local"
@@ -209,36 +276,58 @@ export function CreateEventDialog({
               onChange={(e) => setDuration(e.target.value)}
             />
           </Field>
-          <Field label="Плата ДКП">
-            <Input name="dkpReward" type="number" required min="1" step="1" />
-          </Field>
-          <Field label="Рейд-лид">
-            <Select name="raidLeadId" required defaultValue="">
-              <option value="" disabled>
-                Выберите участника
-              </option>
-              {members.map((member) => (
-                <option key={member.id} value={member.id}>
-                  {member.nickname}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <EventScopeFields value={scope} groups={groups} onChange={setScope} />
+          {!voluntary && (
+            <>
+              <Field label="Плата ДКП">
+                <Input name="dkpReward" type="number" required min="1" step="1" />
+              </Field>
+              <Field label="Рейд-лид">
+                <Select name="raidLeadId" required defaultValue="">
+                  <option value="" disabled>
+                    Выберите участника
+                  </option>
+                  {members.map((member) => (
+                    <option key={member.id} value={member.id}>
+                      {member.nickname}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <EventScopeFields value={scope} groups={groups} onChange={setScope} />
+            </>
+          )}
+          {voluntary && (
+            <>
+              <Field label="Лимит мест (необязательно)">
+                <Input name="signupLimit" type="number" min="1" step="1" />
+              </Field>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  name="signupOpen"
+                  checked={signupOpen}
+                  onChange={(e) => setSignupOpen(e.target.checked)}
+                />
+                Открытая запись
+              </label>
+            </>
+          )}
           <Field label="Место сбора">
             <Input name="place" maxLength={200} />
           </Field>
           <Field label="Заметки">
             <Input name="notes" maxLength={2000} />
           </Field>
-          <Field label="Повторять">
-            <Select value={repeat} onChange={(e) => setRepeat(e.target.value as typeof repeat)}>
-              <option value="NONE">Нет</option>
-              <option value="DAILY">Ежедневно</option>
-              <option value="WEEKLY">Еженедельно</option>
-            </Select>
-          </Field>
-          {repeating && (
+          {!voluntary && (
+            <Field label="Повторять">
+              <Select value={repeat} onChange={(e) => setRepeat(e.target.value as typeof repeat)}>
+                <option value="NONE">Нет</option>
+                <option value="DAILY">Ежедневно</option>
+                <option value="WEEKLY">Еженедельно</option>
+              </Select>
+            </Field>
+          )}
+          {repeating && !voluntary && (
             <>
               <Field label="Дата окончания серии">
                 <Input
@@ -293,7 +382,7 @@ export function CreateEventDialog({
             </>
           )}
         </fieldset>
-        {!loading && (!types.length || !members.length) && (
+        {!loading && (!types.length || (!voluntary && !members.length)) && (
           <Muted>Для создания нужны тип ивента и хотя бы один участник гильдии.</Muted>
         )}
         {error && (
@@ -305,7 +394,13 @@ export function CreateEventDialog({
           <Button
             type="submit"
             variant="primary"
-            disabled={busy || loading || !types.length || !members.length || !!previewError}
+            disabled={
+              busy ||
+              loading ||
+              !types.length ||
+              (!voluntary && !members.length) ||
+              !!previewError
+            }
           >
             {busy ? 'Сохранение…' : 'Принять'}
           </Button>

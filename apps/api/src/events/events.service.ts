@@ -155,6 +155,7 @@ export interface EventsDb {
         notes?: string | null;
         seriesId?: string;
         signupLimit?: number | null;
+        signupOpen?: boolean;
       };
     }): Promise<{ id: string; startsAt: Date }>;
     createMany(args: {
@@ -537,6 +538,8 @@ export class EventsService {
           notes: input.notes ?? null,
           // Лимит набора (#353): только добровольному, схема это гарантирует.
           signupLimit: voluntary ? (input.signupLimit ?? null) : null,
+          // Открытость набора при создании (#354): без поля набор открыт.
+          signupOpen: voluntary ? (input.signupOpen ?? true) : true,
         },
       });
       await this.audit(

@@ -371,3 +371,14 @@ describe('Итоги ивента', () => {
     expect(screen.queryByRole('button', { name: 'ДКП: Второй' })).toBeNull();
   });
 });
+
+it('добровольный ивент: страница проведения недоступна, чек-лист не запрашивается (#354)', async () => {
+  session();
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path === '/events/e-1') return { ...EVENT, participation: 'VOLUNTARY' };
+    throw new Error(`unexpected path ${String(path)}`);
+  });
+  render(<ConductPage />);
+  expect(await screen.findByText(/нет проведения/)).toBeDefined();
+  expect(api).toHaveBeenCalledTimes(1);
+});

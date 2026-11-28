@@ -230,3 +230,12 @@ it('смена reloadSignal перезагружает выбранную нед
   const range = requestedRange(vi.mocked(api).mock.calls.at(-1));
   expect(localDayKey(range.from)).toBe(localDayKey(getLocalWeekBounds(NOW).start));
 });
+
+it('добровольный ивент помечен меткой вместо платы ДКП (#354)', async () => {
+  vi.mocked(api).mockResolvedValue([
+    makeEvent({ id: 'v1', name: 'Таргон', participation: 'VOLUNTARY', dkpReward: 0 }),
+  ]);
+  render(<DashboardWeekSchedule now={NOW} onSelect={() => {}} reloadSignal={0} />);
+  expect(await screen.findByText('Добровольный')).toBeDefined();
+  expect(screen.queryByText(/ДКП/)).toBeNull();
+});

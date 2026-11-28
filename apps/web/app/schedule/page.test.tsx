@@ -134,8 +134,38 @@ describe('SchedulePage', () => {
     expect(screen.getAllByText('→').length).toBeGreaterThan(0);
     expect(screen.queryByText('Начать ивент')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Отменить' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Создать ивент' })).toBeNull();
+    // Рядовой может открыть форму создания добровольного ивента (#354).
+    expect(screen.getByRole('button', { name: 'Создать ивент' })).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Создать серию' })).toBeNull();
+  });
+
+  it('добровольный ивент помечен в списке недели, без платы и счётчика приглашённых', async () => {
+    mockSession({
+      userId: 'u3',
+      username: 'test-member',
+      memberId: 'm3',
+      rank: 'MEMBER',
+      isAdmin: false,
+      blocked: false,
+    });
+    const mockApi = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (!path.startsWith('/schedule/week')) return mockApi(path);
+      return [
+        eventFixture({
+          id: 'vol-1',
+          name: 'Таргон',
+          participation: 'VOLUNTARY',
+          dkpReward: 0,
+        }),
+      ];
+    });
+
+    render(<SchedulePage />);
+
+    expect(await screen.findByText('Добровольный')).toBeDefined();
+    expect(screen.queryByText(/ДКП/)).toBeNull();
+    expect(screen.queryByText(/пойдут \/ приглашены/)).toBeNull();
   });
 
   it('офицер без назначения РЛ видит управление и чек-ин в карточке ивента', async () => {
@@ -253,8 +283,8 @@ describe('SchedulePage', () => {
       mentions[mentions.length - 1]!.click();
       expect(await screen.findByText('Начать ивент')).toBeDefined();
       await waitFor(() => expect(api).toHaveBeenCalledWith('/events/e-1/checkin/code'));
-      if (rank === 'MEMBER')
-        expect(screen.queryByRole('button', { name: 'Создать ивент' })).toBeNull();
+      // Форма создания доступна любому активному участнику — для добровольного (#354).
+      expect(screen.getByRole('button', { name: 'Создать ивент' })).toBeDefined();
     },
   );
   it('переключает неделю и календарь, очищает выбранную карточку и показывает пустую неделю', async () => {

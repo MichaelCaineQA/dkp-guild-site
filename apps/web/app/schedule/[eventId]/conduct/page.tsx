@@ -43,6 +43,7 @@ interface EventRow {
   raidLeadId: string;
   creatorId?: string | null;
   raidLeadName: string;
+  participation?: 'MANDATORY' | 'VOLUNTARY';
 }
 const STATUS_LABELS: Record<string, string> = {
   PLANNED: 'Запланирован',
@@ -71,10 +72,12 @@ export default function ConductPage() {
   const inFlight = useRef(false);
   const load = useCallback(async () => {
     try {
-      const [value, checklist] = await Promise.all([
-        api<EventRow>(`/events/${eventId}`),
-        api<EventSummaryRow[]>(`/events/${eventId}/conduct/checklist`),
-      ]);
+      const value = await api<EventRow>(`/events/${eventId}`);
+      // Добровольный ивент (#354, план 2.2): проведения нет, чек-лист не запрашиваем.
+      const checklist =
+        value.participation === 'VOLUNTARY'
+          ? []
+          : await api<EventSummaryRow[]>(`/events/${eventId}/conduct/checklist`);
       setEvent(value);
       setRows(checklist);
       setError('');
@@ -97,6 +100,15 @@ export default function ConductPage() {
       </Page>
     );
   if (!event) return <Page>{error ? <ErrorText>{error}</ErrorText> : 'Загрузка…'}</Page>;
+  if (event.participation === 'VOLUNTARY')
+    return (
+      <Page>
+        <PageHeader
+          title={`Проведение: ${event.name || event.eventTypeName}`}
+          subtitle="У добровольного ивента нет проведения: состав ведётся открытой записью в карточке ивента."
+        />
+      </Page>
+    );
   const allowed = can(user, 'events.conduct', event);
   const canEdit = allowed && event.status !== 'CANCELLED';
   const locked = busy || attempt !== null;
