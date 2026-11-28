@@ -880,7 +880,12 @@ export class EventsService {
     // Закрытие ивента: отсутствующим по уважительной — авто-отметка
     // EXCUSED_ABSENCE (план 2.3, issue #11). Хук опционален: без него
     // (старые вызовы/тесты) завершение работает как раньше.
-    if (input.status === 'FINISHED' && this.onEventFinished) {
+    // Добровольный ивент (#352, решение 26): отсутствий и отметок нет.
+    if (
+      input.status === 'FINISHED' &&
+      event.participation !== 'VOLUNTARY' &&
+      this.onEventFinished
+    ) {
       const marked = await this.onEventFinished(id, event.startsAt, event.endsAt);
       if (marked > 0) {
         await this.audit(

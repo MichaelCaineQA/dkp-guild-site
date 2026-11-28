@@ -42,7 +42,13 @@ interface DropSeed {
 }
 
 function makeDb(options: {
-  event?: { id: string; status: string; raidLeadId: string; creatorId?: string | null } | null;
+  event?: {
+    id: string;
+    status: string;
+    raidLeadId: string;
+    creatorId?: string | null;
+    participation?: 'MANDATORY' | 'VOLUNTARY';
+  } | null;
   items?: (typeof ITEM)[];
   drops?: DropSeed[];
 }) {
@@ -325,5 +331,32 @@ describe('LootService (issue #93)', () => {
     const defaults = await service.defaultsForActor('e-1', 'i-1', RL, 'MEMBER');
     expect(defaults.startPrice).toBe(120);
     expect(defaults.live.noBidTimeoutSec).toBe(120);
+  });
+});
+
+describe('Добровольный ивент (#352, решение 26)', () => {
+  const VOLUNTARY = {
+    id: 'e-1',
+    status: 'RUNNING',
+    raidLeadId: 'm-rl',
+    creatorId: null,
+    participation: 'VOLUNTARY' as const,
+  };
+
+  it('дроп и лот не фиксируются — 409 даже управляющему, список остаётся доступным', async () => {
+    const { db, drops, auctions, audit } = makeDb({ event: VOLUNTARY });
+    const service = new LootService(db);
+
+    await expect(service.createDrop('e-1', { itemId: 'i-1' }, RL, 'MEMBER')).rejects.toThrow(
+      ConflictException,
+    );
+    await expect(
+      service.createLot('e-1', 'd-1', LIVE_INPUT, LEADER, 'GUILD_LEADER'),
+    ).rejects.toThrow(ConflictException);
+    await expect(service.listForActor('e-1', RL, 'MEMBER')).resolves.toEqual([]);
+
+    expect(drops).toHaveLength(0);
+    expect(auctions).toHaveLength(0);
+    expect(audit).toHaveLength(0);
   });
 });

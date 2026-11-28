@@ -418,6 +418,36 @@ describe('AbsencesService.forEvent / markExcusedForFinishedEvent', () => {
       await service.forEventId('event', { memberId: 'm-1', isAdmin: false, rank: 'MEMBER' }),
     ).toHaveLength(1);
   });
+  it('добровольный ивент не покрывается отсутствиями — список пуст (#352)', async () => {
+    const { db } = makeDb([
+      {
+        id: 'a',
+        dateFrom: new Date('2026-03-20T17:30:00Z'),
+        dateTo: new Date('2026-03-20T18:30:00Z'),
+      },
+    ]);
+    db.event.findUnique = async () => ({
+      scope: 'GUILD',
+      kpId: null,
+      packId: null,
+      startsAt: new Date('2026-03-20T17:00:00Z'),
+      endsAt: new Date('2026-03-20T18:00:00Z'),
+      participation: 'VOLUNTARY',
+    });
+    const service = new AbsencesService(db, SETTINGS, clock);
+    expect(
+      await service.forEventId('event', { memberId: 'm-1', isAdmin: false, rank: 'MEMBER' }),
+    ).toEqual([]);
+    expect(
+      await service.forEvent(
+        new Date('2026-03-20T17:00:00Z'),
+        'event',
+        { memberId: 'm-1', isAdmin: false, rank: 'MEMBER' },
+        new Date('2026-03-20T18:00:00Z'),
+        'VOLUNTARY',
+      ),
+    ).toEqual([]);
+  });
   it('не раскрывает причину чужой заявки рядовому, но показывает автору и руководству', async () => {
     const { db } = makeDb([{ id: 'a-1', memberId: 'm-1', reason: 'Личная причина' }]);
     const service = new AbsencesService(db, SETTINGS, clock);

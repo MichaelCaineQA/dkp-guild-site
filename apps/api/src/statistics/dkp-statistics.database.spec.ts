@@ -392,3 +392,72 @@ suite('ДКП-статистика в PostgreSQL', () => {
     await expect(service.get({ ...june, kpId: 'missing' })).rejects.toThrow('Неизвестный фильтр');
   });
 });
+
+suite('ДКП-статистика: добровольный ивент (#352)', () => {
+  const suffix = randomUUID().slice(0, 8);
+  const ids = { member: '', type: '', event: '', entry: '' };
+  let db: PrismaClient;
+  let service: DkpStatisticsService;
+
+  beforeAll(async () => {
+    const parsed = new URL(url!);
+    if (!['localhost', '127.0.0.1'].includes(parsed.hostname) || !parsed.pathname.endsWith('_test'))
+      throw new Error('Только локальная *_test');
+    db = new PrismaClient({ datasourceUrl: url });
+    service = new DkpStatisticsService(db as PrismaService);
+    // createdAt до границы баланса — иначе игрок не входит в состав на срез.
+    ids.member = (
+      await db.member.create({
+        data: { nickname: `dkpstats-vol-${suffix}`, createdAt: new Date('2025-01-01T00:00:00Z') },
+      })
+    ).id;
+    ids.type = (await db.eventType.create({ data: { name: `dkpstats-vol-${suffix}` } })).id;
+    ids.event = (
+      await db.event.create({
+        data: {
+          name: `dkpstats-vol-${suffix}`,
+          eventTypeId: ids.type,
+          mode: 'PVE',
+          scope: 'GUILD',
+          status: 'FINISHED',
+          participation: 'VOLUNTARY',
+          raidLeadId: ids.member,
+          startsAt: new Date('2026-06-10T16:00:00Z'),
+          endsAt: new Date('2026-06-10T17:00:00Z'),
+          dkpReward: 0,
+        },
+      })
+    ).id;
+    // Запись журнала, привязанная к добровольному ивенту (обход запретов API):
+    // в движения отчёта не попадает, полный баланс отражает журнал как есть.
+    ids.entry = (
+      await db.dkpEntry.create({
+        data: {
+          memberId: ids.member,
+          type: 'CHECKIN_EARN',
+          amount: 999,
+          eventId: ids.event,
+          createdAt: new Date('2026-06-10T17:30:00Z'),
+        },
+      })
+    ).id;
+  });
+
+  afterAll(async () => {
+    if (!db) return;
+    await db.dkpEntry.deleteMany({ where: { id: ids.entry } });
+    await db.event.deleteMany({ where: { id: ids.event } });
+    await db.member.deleteMany({ where: { id: ids.member } });
+    await db.eventType.deleteMany({ where: { id: ids.type } });
+    await db.$disconnect();
+  });
+
+  it('движения добровольного ивента исключены из показателей, баланс следует журналу', async () => {
+    const report = await service.get({ from: '2026-06-01', to: '2026-06-30' });
+    expect(report.totals).toEqual({ earned: 0, spent: 0, adjustments: 0, net: 0 });
+    const row = report.members.find((member) => member.id === ids.member)!;
+    expect(row.details).toEqual([]);
+    expect(row.balance).toBe(999);
+    expect(report.weeks.every((week) => week.totals.net === 0)).toBe(true);
+  });
+});

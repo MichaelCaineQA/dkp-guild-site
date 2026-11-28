@@ -87,6 +87,7 @@ export interface ConductDb {
       scope?: 'GUILD' | 'KP' | 'PACK';
       packId?: string | null;
       kpId?: string | null;
+      participation?: 'MANDATORY' | 'VOLUNTARY';
     } | null>;
   };
   member: {
@@ -542,6 +543,10 @@ export class ConductService {
     allowReceiptRead = false,
   ) {
     const event = await this.mustGetEvent(eventId);
+    // Добровольный ивент (#352, решение 26): проведения нет — ни отметок,
+    // ни ручных ДКП, ни итогов; состав смотрят в записях набора (#353).
+    if (event.participation === 'VOLUNTARY')
+      throw new ConflictException('Добровольный ивент не проводится');
     const allowed = can(
       { rank: actorRank as never, isAdmin: actor.isAdmin, memberId: actor.memberId },
       'events.conduct',

@@ -16,14 +16,17 @@ export interface ParticipationState {
   absences: { id: string; dateFrom: string; dateTo: string; reason: string }[];
 }
 export function participationActions(
-  event: { startsAt: Date; status: string },
+  event: { startsAt: Date; status: string; participation?: string | null },
   now: Date,
   deadlineSec: number,
 ) {
   const deadline = new Date(+event.startsAt - deadlineSec * 1000);
+  // Добровольный ивент (#352, решение 26): отказ не оформляется отсутствием,
+  // «буду/не буду» не применяется — участие идёт открытой записью (#353).
+  const voluntary = event.participation === 'VOLUNTARY';
   return {
     deadlineAt: deadline.toISOString(),
-    canDecline: event.status === 'PLANNED' && +now <= +deadline,
-    canAttend: event.status === 'PLANNED' && +now < +event.startsAt,
+    canDecline: !voluntary && event.status === 'PLANNED' && +now <= +deadline,
+    canAttend: !voluntary && event.status === 'PLANNED' && +now < +event.startsAt,
   };
 }

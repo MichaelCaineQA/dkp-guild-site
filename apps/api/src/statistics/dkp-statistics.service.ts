@@ -99,6 +99,8 @@ export class DkpStatisticsService {
             (query.mode && event.mode !== query.mode)
           )
             continue;
+          // Движения добровольного ивента в статистику не попадают (#352).
+          if (event.participation === 'VOLUNTARY') continue;
           let packId: string | null = null;
           let kpId: string | null = null;
           let teamStatus: DkpMovement['teamStatus'] = 'NO_HISTORICAL_DATA';

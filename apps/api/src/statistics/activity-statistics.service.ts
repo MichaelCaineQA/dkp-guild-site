@@ -34,6 +34,8 @@ export class ActivityStatisticsService {
           tx.event.findMany({
             where: {
               status: 'FINISHED',
+              // Добровольные ивенты (#352, решение 26) в активность не входят.
+              participation: 'MANDATORY',
               startsAt: { gte: period.start, lt: period.end, lte: generatedAt },
               eventTypeId: query.eventTypeId,
               mode: query.mode,

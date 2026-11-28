@@ -130,6 +130,30 @@ suite('Статистика активности в PostgreSQL', () => {
         checkinEnd: 'PASSED',
       },
     });
+    // Добровольный завершённый ивент (#352): исключён из активности даже с отметкой.
+    const voluntary = await db.event.create({
+      data: {
+        name: `actstats-voluntary-${suffix}`,
+        eventTypeId: ids.types[0]!,
+        mode: 'PVE',
+        scope: 'GUILD',
+        status: 'FINISHED',
+        participation: 'VOLUNTARY',
+        raidLeadId: ids.members[0]!,
+        startsAt: new Date('2026-06-12T16:00:00Z'),
+        endsAt: new Date('2026-06-12T17:00:00Z'),
+        dkpReward: 0,
+      },
+    });
+    ids.events.push(voluntary.id);
+    await db.attendance.create({
+      data: {
+        eventId: voluntary.id,
+        memberId: ids.members[0]!,
+        checkinStart: 'PASSED',
+        checkinEnd: 'PASSED',
+      },
+    });
     const packEvent = await db.event.findUniqueOrThrow({ where: { id: ids.events[2]! } });
     ids.absences.push(
       (
@@ -180,6 +204,8 @@ suite('Статистика активности в PostgreSQL', () => {
       },
     });
     const byId = new Map(report.events.map((row) => [row.id, row]));
+    // Добровольный ивент (#352) не попадает в отчёт активности.
+    expect(byId.has(ids.events[4]!)).toBe(false);
     expect(byId.get(ids.events[0]!)).toMatchObject({
       scope: 'GUILD',
       scopeName: 'Вся гильдия',

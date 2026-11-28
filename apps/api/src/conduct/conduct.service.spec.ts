@@ -18,7 +18,7 @@ const LEADER = { memberId: 'm-off', isAdmin: false };
 const RL = { memberId: 'm-rl', isAdmin: false };
 const MEMBER = { memberId: 'm-3', isAdmin: false };
 
-function makeDb() {
+function makeDb(eventOverrides: { participation?: 'MANDATORY' | 'VOLUNTARY' } = {}) {
   const members = [
     { id: 'm-1', nickname: 'Первый' },
     { id: 'm-2', nickname: 'Второй' },
@@ -85,7 +85,8 @@ function makeDb() {
       }
     },
     event: {
-      findUnique: async ({ where }) => (where.id === 'e-1' ? { ...EVENT } : null),
+      findUnique: async ({ where }) =>
+        where.id === 'e-1' ? { ...EVENT, ...eventOverrides } : null,
     },
     member: {
       findMany: async () => [...members],
@@ -473,5 +474,68 @@ describe('Пакет итогов', () => {
         'MEMBER',
       ),
     ).rejects.toThrow('Участник не входит');
+  });
+});
+
+describe('Добровольный ивент (#352, решение 26)', () => {
+  it('отклоняет отметки, ручной чек-ин, ручные ДКП, пакет итогов и чек-лист — без записей', async () => {
+    const { db, attendance, dkp, audit, receipts, absences } = makeDb({
+      participation: 'VOLUNTARY',
+    });
+    const service = new ConductService(db, SETTINGS);
+
+    await expect(
+      service.setAttendance(
+        'e-1',
+        { memberId: 'm-1', status: 'PRESENT', comment: 'Был' },
+        RL,
+        'MEMBER',
+      ),
+    ).rejects.toThrow(ConflictException);
+    await expect(
+      service.manualCheckIn(
+        'e-1',
+        { memberId: 'm-1', phase: 'START', comment: 'Был' },
+        RL,
+        'MEMBER',
+      ),
+    ).rejects.toThrow(ConflictException);
+    await expect(
+      service.manualDkp(
+        'e-1',
+        { memberId: 'm-1', type: 'MANUAL_EARN', amount: 5, comment: 'Бонус' },
+        LEADER,
+        'GUILD_LEADER',
+      ),
+    ).rejects.toThrow(ConflictException);
+    await expect(
+      service.applySummary(
+        'e-1',
+        {
+          requestId: '00000000-0000-4000-8000-0000000000ff',
+          actions: [{ kind: 'DKP', memberId: 'm-1', amount: 5, comment: 'Бонус' }],
+        },
+        LEADER,
+        'GUILD_LEADER',
+      ),
+    ).rejects.toThrow(ConflictException);
+    await expect(service.checklistForActor('e-1', LEADER, 'GUILD_LEADER')).rejects.toThrow(
+      ConflictException,
+    );
+    // Даже Глава и организатор добровольного ивента проведение не открывают.
+    await expect(
+      service.manualDkp(
+        'e-1',
+        { memberId: 'm-1', type: 'ADJUSTMENT', amount: -5, comment: 'Списание' },
+        { memberId: 'm-1', isAdmin: true },
+        null,
+      ),
+    ).rejects.toThrow(ConflictException);
+
+    expect(attendance.size).toBe(0);
+    expect(dkp).toHaveLength(0);
+    expect(audit).toHaveLength(0);
+    expect(receipts.size).toBe(0);
+    expect(absences).toHaveLength(0);
   });
 });
