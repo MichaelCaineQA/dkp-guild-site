@@ -21,6 +21,7 @@ function makeEvent(overrides: Partial<WeekEvent>): WeekEvent {
     eventTypeName: 'Гильдбосс',
     mode: 'PVE',
     status: 'PLANNED',
+    participation: 'MANDATORY',
     startsAt: new Date(2026, 10, 16, 20, 0).toISOString(),
     endsAt: new Date(2026, 10, 16, 21, 30).toISOString(),
     dkpReward: 50,
