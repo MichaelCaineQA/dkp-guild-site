@@ -6,7 +6,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   checks:
@@ -65,8 +64,65 @@ jobs:
           python3 -m unittest discover -s installer -p 'test_*.py' -v
           python3 -m unittest discover -s scripts -p 'test_release_archive.py' -v
 
-  publish:
+  images:
+    name: Build images (${{ matrix.arch }})
     needs: checks
+    # Native runners avoid SIGILL in Next.js workers under ARM64 emulation.
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set image names
+        id: names
+        run: echo "prefix=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dkp-guild" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push API image
+        id: api
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ steps.names.outputs.prefix }}-api,push-by-digest=true,name-canonical=true,push=true
+      - name: Build and push web image
+        id: web
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ steps.names.outputs.prefix }}-web,push-by-digest=true,name-canonical=true,push=true
+      - name: Save image digests
+        env:
+          API_DIGEST: ${{ steps.api.outputs.digest }}
+          WEB_DIGEST: ${{ steps.web.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-digests"
+          printf '%s\n' "$API_DIGEST" > "$RUNNER_TEMP/release-digests/api"
+          printf '%s\n' "$WEB_DIGEST" > "$RUNNER_TEMP/release-digests/web"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/release-digests/
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: images
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -75,49 +131,48 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Set image names
-        id: names
-        run: echo "owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Extract version
-        id: version
-        run: echo "value=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
-      - name: Build and push API image
-        id: api
-        uses: docker/build-push-action@v6
+      - uses: actions/download-artifact@v4
         with:
-          context: .
-          file: apps/api/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/${{ steps.names.outputs.owner }}/dkp-guild-api:${{ github.ref_name }}
-            ghcr.io/${{ steps.names.outputs.owner }}/dkp-guild-api:latest
-      - name: Build and push web image
-        id: web
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: apps/web/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/${{ steps.names.outputs.owner }}/dkp-guild-web:${{ github.ref_name }}
-            ghcr.io/${{ steps.names.outputs.owner }}/dkp-guild-web:latest
+          pattern: release-digests-*
+          path: ${{ runner.temp }}/release-digests/
+      - name: Publish and verify multi-platform image indexes
+        id: indexes
+        shell: bash
+        run: |
+          for component in api web; do
+            image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dkp-guild-$component"
+            amd64=$(cat "$RUNNER_TEMP/release-digests/release-digests-amd64/$component")
+            arm64=$(cat "$RUNNER_TEMP/release-digests/release-digests-arm64/$component")
+            for digest in "$amd64" "$arm64"; do
+              [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            done
+            metadata="$RUNNER_TEMP/$component-image-index.json"
+            docker buildx imagetools create --metadata-file "$metadata" \
+              --tag "$image:$GITHUB_REF_NAME" "$image@$amd64" "$image@$arm64"
+            index=$(jq -er '."containerimage.descriptor".digest' "$metadata")
+            docker buildx imagetools inspect --raw "$image@$index" | jq -e '
+              [.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64", "arm64"]
+            '
+            printf '%s_digest=%s\n' "$component" "$index" >> "$GITHUB_OUTPUT"
+          done
+          for component in api web; do
+            image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dkp-guild-$component"
+            index=$(jq -er '."containerimage.descriptor".digest' "$RUNNER_TEMP/$component-image-index.json")
+            docker buildx imagetools create --tag "$image:latest" "$image@$index"
+          done
       - name: Package release archive
         env:
-          API_DIGEST: ${{ steps.api.outputs.digest }}
-          WEB_DIGEST: ${{ steps.web.outputs.digest }}
-          VERSION: ${{ steps.version.outputs.value }}
+          API_DIGEST: ${{ steps.indexes.outputs.api_digest }}
+          WEB_DIGEST: ${{ steps.indexes.outputs.web_digest }}
         run: |
           RELEASE_OUTPUT_DIR="$RUNNER_TEMP/release" bash scripts/release/package.sh \
-            "$VERSION" "$API_DIGEST" "$WEB_DIGEST"
+            "$GITHUB_REF_NAME" "$API_DIGEST" "$WEB_DIGEST"
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
