@@ -235,6 +235,14 @@ Production/staging и резервное копирование описаны �
   dispatches` с телом `{"ref":"main"}` (контрольный запуск 45876890891
   success).
 
+- Мониторинг ошибок (#306, этап 7): GlitchTip 6.2.6 развёрнут отдельными
+  Compose-проектами. Staging — `/opt/dkp-glitchtip` и
+  `errors.stage.suneclipse.ru`. Production — `/opt/dkp-glitchtip-production`,
+  overlay `docker-compose.glitchtip.production.yml` и `errors.suneclipse.ru`.
+  У каждого проекта собственные БД, секреты, DSN и ретранслятор Discord.
+  Production edge подключён к внешней сети `dkp-glitchtip-production_proxy`.
+  При восстановлении пользуйся README, «Мониторинг ошибок (GlitchTip)».
+
 ## Жизненный цикл задачи (поручение владельца 2026-11-09)
 
 «Сделать задачу» — это полный цикл, а не только код:

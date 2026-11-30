@@ -608,7 +608,9 @@ Actions → Uptime probe → Run workflow.
 
 ### Мониторинг ошибок (GlitchTip)
 
-Панель стенда находится на `https://errors.stage.suneclipse.ru`. События API,
+Панель стенда находится на `https://errors.stage.suneclipse.ru`, production —
+на `https://errors.suneclipse.ru`. У каждого окружения своя база, проекты и
+DSN. События API,
 Next.js и браузера помечаются окружением и SHA из `/api/health`. SDK отправляет
 координаты кода без сообщений исключений, данных запросов, cookie, данных
 пользователя и адресов страниц. Edge не передаёт IP клиента на маршруты приёма
@@ -632,6 +634,22 @@ docker compose --env-file .env.glitchtip -f docker-compose.glitchtip.yml exec gl
 `SENTRY_ENVIRONMENT=staging`. Пустой DSN отключает отправку в соответствующем
 компоненте. Перед включением на production проведите приёмку на стенде и
 получите подтверждение владельца.
+
+Для production скопируйте те же файлы и `docker-compose.glitchtip.production.yml`
+в `/opt/dkp-glitchtip-production`. Создайте там отдельный `.env.glitchtip` и
+сеть `dkp-glitchtip-production_proxy` до обновления edge. Запускайте Compose
+с обоими файлами и именем проекта `dkp-glitchtip-production`:
+
+```sh
+docker compose -p dkp-glitchtip-production --env-file .env.glitchtip \
+  -f docker-compose.glitchtip.yml -f docker-compose.glitchtip.production.yml --profile alerts up -d
+```
+
+Создайте аккаунт, проекты и ключи на production-инстансе до открытия панели.
+Для уже работающего edge подключите новую сеть через `docker network connect`,
+проверьте конфиг и выполните `caddy reload`. Сохраните обновлённый
+`docker-compose.edge.yml` для последующих перезапусков. В приложении
+production укажите только production-ключи и `SENTRY_ENVIRONMENT=production`.
 
 Для оповещений в личные сообщения Discord добавьте в `.env.glitchtip`
 `GLITCHTIP_RELAY_TOKEN` (случайная hex-строка), `ALERT_BOT_TOKEN` и

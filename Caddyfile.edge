@@ -26,19 +26,35 @@ status.suneclipse.ru {
     reverse_proxy uptime-kuma:3001
 }
 
+(glitchtip-ingest-privacy) {
+    # GlitchTip сам добавляет IP из сетевого запроса после очистки SDK.
+    header_up X-Forwarded-For 127.0.0.1
+    header_up -X-Real-IP
+    header_up -Forwarded
+    header_up -CF-Connecting-IP
+    header_up -True-Client-IP
+}
+
 errors.stage.suneclipse.ru {
     @events path_regexp ^/api/[0-9]+/(envelope|store)/?$
     handle @events {
-        reverse_proxy glitchtip-web:8000 {
-            # GlitchTip сам добавляет IP из сетевого запроса после очистки SDK.
-            header_up X-Forwarded-For 127.0.0.1
-            header_up -X-Real-IP
-            header_up -Forwarded
-            header_up -CF-Connecting-IP
-            header_up -True-Client-IP
+        reverse_proxy dkp-glitchtip-glitchtip-web-1:8000 {
+            import glitchtip-ingest-privacy
         }
     }
     handle {
-        reverse_proxy glitchtip-web:8000
+        reverse_proxy dkp-glitchtip-glitchtip-web-1:8000
+    }
+}
+
+errors.suneclipse.ru {
+    @events path_regexp ^/api/[0-9]+/(envelope|store)/?$
+    handle @events {
+        reverse_proxy glitchtip-production-web:8000 {
+            import glitchtip-ingest-privacy
+        }
+    }
+    handle {
+        reverse_proxy glitchtip-production-web:8000
     }
 }

@@ -1,0 +1,21 @@
+# Использовать вместе с docker-compose.glitchtip.yml и -p dkp-glitchtip-production.
+x-production-environment: &production-environment
+  GLITCHTIP_DOMAIN: https://errors.suneclipse.ru
+  ALLOWED_HOSTS: errors.suneclipse.ru,glitchtip-production-web,localhost
+services:
+  migrate:
+    environment: *production-environment
+  glitchtip-web:
+    environment: *production-environment
+    networks:
+      default: {}
+      monitoring:
+        aliases: [glitchtip-production-web]
+  glitchtip-worker:
+    environment: *production-environment
+  glitchtip-relay:
+    environment:
+      ALERT_GLITCHTIP_URL: https://errors.suneclipse.ru
+networks:
+  monitoring:
+    name: dkp-glitchtip-production_proxy
