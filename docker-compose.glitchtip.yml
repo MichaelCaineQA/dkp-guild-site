@@ -1,0 +1,96 @@
+# Отдельный проект. Caddy подключается к сети мониторинга, чтобы открыть панель.
+name: dkp-glitchtip
+x-environment: &glitchtip-environment
+  DATABASE_URL: postgres://glitchtip:${GLITCHTIP_DB_PASSWORD:?Укажите GLITCHTIP_DB_PASSWORD}@postgres:5432/glitchtip
+  VALKEY_URL: redis://redis:6379
+  SECRET_KEY: ${GLITCHTIP_SECRET_KEY:?Укажите GLITCHTIP_SECRET_KEY}
+  GLITCHTIP_DOMAIN: https://errors.stage.suneclipse.ru
+  ALLOWED_HOSTS: errors.stage.suneclipse.ru,glitchtip-web,localhost
+  EMAIL_URL: consolemail://
+  ENABLE_USER_REGISTRATION: 'False'
+  GLITCHTIP_ENABLE_UPTIME: 'False'
+  GLITCHTIP_ENABLE_LOGS: 'False'
+  GLITCHTIP_RETENTION_DAYS: '30'
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    command: ['postgres', '-c', 'max_locks_per_transaction=512']
+    environment:
+      POSTGRES_USER: glitchtip
+      POSTGRES_DB: glitchtip
+      POSTGRES_PASSWORD: ${GLITCHTIP_DB_PASSWORD:?Укажите GLITCHTIP_DB_PASSWORD}
+    volumes:
+      - glitchtip-db:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'glitchtip', '-d', 'glitchtip']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+  migrate:
+    image: glitchtip/glitchtip:6.2.6
+    entrypoint: ['./bin/run-migrate.sh']
+    environment: *glitchtip-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+  glitchtip-web:
+    image: glitchtip/glitchtip:6.2.6
+    restart: unless-stopped
+    environment:
+      <<: *glitchtip-environment
+      SERVER_ROLE: web
+      SKIP_INIT: 'True'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [default, monitoring]
+    volumes:
+      - glitchtip-uploads:/code/uploads
+    healthcheck:
+      test: ['CMD', 'python', 'healthcheck.py']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+  glitchtip-worker:
+    image: glitchtip/glitchtip:6.2.6
+    restart: unless-stopped
+    environment:
+      <<: *glitchtip-environment
+      SERVER_ROLE: worker
+      SKIP_INIT: 'True'
+      # Внутренний вебхук Discord задаётся при установке владельцем.
+      GLITCHTIP_ALLOW_PRIVATE_IPS: 'True'
+    depends_on:
+      glitchtip-web:
+        condition: service_healthy
+    volumes:
+      - glitchtip-uploads:/code/uploads
+  glitchtip-relay:
+    profiles: [alerts]
+    image: node:22-alpine
+    restart: unless-stopped
+    user: node
+    command: [node, /relay/alert-relay.mjs]
+    environment:
+      ALERT_RELAY_TOKEN: ${GLITCHTIP_RELAY_TOKEN:-}
+      ALERT_BOT_TOKEN: ${ALERT_BOT_TOKEN:-}
+      ALERT_DISCORD_USER_IDS: ${ALERT_DISCORD_USER_IDS:-}
+      ALERT_GLITCHTIP_URL: https://errors.stage.suneclipse.ru
+    volumes:
+      - ./scripts/monitoring/alert-relay.mjs:/relay/alert-relay.mjs:ro
+
+networks:
+  monitoring:
+    external: true
+    name: dkp-monitoring_default
+
+volumes:
+  glitchtip-db:
+  glitchtip-uploads:

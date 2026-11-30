@@ -12,6 +12,8 @@ coverage/
 .env.production
 .env.*.local
 .env.monitoring
+.env.glitchtip
+.env.glitchtip-sourcemaps
 
 # misc
 *.log

@@ -23,3 +23,9 @@ compose run --rm --no-deps api ./node_modules/.bin/prisma migrate deploy
 compose run --rm --no-deps api node dist-seed/prisma/seed.js
 # Запускаем только активные профили: общий edge обновляется отдельно от приложения.
 compose up -d --wait
+
+if [ -f .env.glitchtip-sourcemaps ]; then
+  if ! sh scripts/monitoring/upload-sourcemaps.sh .env.glitchtip-sourcemaps "$(compose ps -q web)" "$GIT_SHA"; then
+    echo 'GlitchTip: карты исходников не загружены. Сайт запущен, загрузку можно повторить отдельно.' >&2
+  fi
+fi

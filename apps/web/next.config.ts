@@ -7,6 +7,14 @@ const nextConfig: NextConfig = {
   // локальная сборка на Windows без прав на симлинки падает на трейсинге
   output: process.env.DOCKER_BUILD ? 'standalone' : undefined,
   transpilePackages: ['@dkp/shared'],
+  // Карты браузера копируются отдельно от публичной статики в Dockerfile.
+  productionBrowserSourceMaps: Boolean(process.env.DOCKER_BUILD),
+  webpack(config, { dev, isServer, nextRuntime }) {
+    if (process.env.DOCKER_BUILD && !dev && isServer && nextRuntime === 'nodejs') {
+      config.devtool = 'source-map';
+    }
+    return config;
+  },
   // В dev нет Caddy: сохраняем same-origin /api через прокси Next.
   // В production этот маршрут обслуживает Caddy напрямую, в том числе WebSocket.
   // DEV_API_ORIGIN — адрес API для прокси, когда он поднят не на :3001

@@ -29,6 +29,7 @@ jobs:
           docker compose -f docker-compose.edge.yml config --quiet
           docker compose -f docker-compose.monitoring.yml config --quiet
           docker compose --profile alerts -f docker-compose.monitoring.yml config --quiet
+          GLITCHTIP_DB_PASSWORD=test GLITCHTIP_SECRET_KEY=test docker compose -f docker-compose.glitchtip.yml config --quiet
           docker run --rm -v "$PWD/Caddyfile.edge:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy adapt --config /etc/caddy/Caddyfile --validate
           sh -n scripts/deploy-prod.sh
           sh -n scripts/backup-prod.sh
@@ -36,6 +37,7 @@ jobs:
           sh -n scripts/select-production-tag.sh
           sh -n scripts/monitoring/kuma-setup.sh
           sh -n scripts/monitoring/smoke-kuma.sh
+          sh -n scripts/monitoring/upload-sourcemaps.sh
           # Стенд скриншотов работает только на Windows — здесь проверяется лишь синтаксис.
           bash -n scripts/dev-screenshot.sh
           python3 -m unittest discover -s scripts -p 'test_*.py' -v

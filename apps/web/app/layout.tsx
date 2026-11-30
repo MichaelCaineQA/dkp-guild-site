@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { SessionProvider } from '../components/session-context';
 import { AppShell } from '../components/app-shell';
+import { ErrorMonitoring } from '../components/error-monitoring';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -19,6 +20,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: themeInit }} />
       </head>
       <body>
+        <ErrorMonitoring />
         <SessionProvider>
           <AppShell>{children}</AppShell>
         </SessionProvider>
