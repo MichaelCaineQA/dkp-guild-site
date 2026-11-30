@@ -27,6 +27,8 @@ services:
       NODE_ENV: production
       # Короткий SHA сборки — виден в /api/health (deploy-prod.sh экспортирует)
       GIT_SHA: ${GIT_SHA:-unknown}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
       DATABASE_URL: ${DATABASE_URL:?Укажите DATABASE_URL}
       REDIS_URL: redis://redis:6379
       SESSION_SECRET: ${SESSION_SECRET:?Укажите SESSION_SECRET}
@@ -56,6 +58,11 @@ services:
       context: .
       dockerfile: apps/web/Dockerfile
     restart: unless-stopped
+    environment:
+      GIT_SHA: ${GIT_SHA:-unknown}
+      SENTRY_DSN: ${SENTRY_WEB_DSN:-}
+      SENTRY_BROWSER_DSN: ${SENTRY_BROWSER_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
     depends_on:
       - api
     networks:

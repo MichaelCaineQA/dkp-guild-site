@@ -606,6 +606,62 @@ Kuma при запуске новой версии мигрирует свою �
 используется без токента, с лимитами для анонимных запросов. Вне расписания:
 Actions → Uptime probe → Run workflow.
 
+### Мониторинг ошибок (GlitchTip)
+
+Панель стенда находится на `https://errors.stage.suneclipse.ru`. События API,
+Next.js и браузера помечаются окружением и SHA из `/api/health`. SDK отправляет
+координаты кода без сообщений исключений, данных запросов, cookie, данных
+пользователя и адресов страниц. Edge не передаёт IP клиента на маршруты приёма
+событий. GlitchTip хранит события 30 дней.
+
+**Установка на VPS.** Скопируйте `docker-compose.glitchtip.yml` и
+`scripts/monitoring/alert-relay.mjs` с сохранением пути в `/opt/dkp-glitchtip`.
+В отдельном файле `.env.glitchtip` с правами `0600` задайте
+`GLITCHTIP_DB_PASSWORD` и `GLITCHTIP_SECRET_KEY` случайными hex-строками.
+Поднимите сервисы и создайте аккаунт владельца перед публикацией через Caddy:
+
+```sh
+cd /opt/dkp-glitchtip
+docker compose --env-file .env.glitchtip -f docker-compose.glitchtip.yml up -d
+docker compose --env-file .env.glitchtip -f docker-compose.glitchtip.yml exec glitchtip-web ./manage.py createsuperuser
+```
+
+Создайте проекты API и Web, затем задайте в файле окружения сайта
+`SENTRY_DSN` для API, `SENTRY_WEB_DSN` для Next.js,
+`SENTRY_BROWSER_DSN` с публичным ключом проекта Web для браузера и
+`SENTRY_ENVIRONMENT=staging`. Пустой DSN отключает отправку в соответствующем
+компоненте. Перед включением на production проведите приёмку на стенде и
+получите подтверждение владельца.
+
+Для оповещений в личные сообщения Discord добавьте в `.env.glitchtip`
+`GLITCHTIP_RELAY_TOKEN` (случайная hex-строка), `ALERT_BOT_TOKEN` и
+`ALERT_DISCORD_USER_IDS`. Запустите Compose с профилем `alerts`. Служебный
+вебхук проекта направляется на `http://glitchtip-relay:8080/glitchtip/<секрет>`.
+URL с секретом храните только в настройках GlitchTip. Воркера, который
+доставляет оповещения, разрешено направлять на этот внутренний сервис.
+Discord получает ссылку на панель и краткое сообщение.
+
+**Карты исходников.** Для автоматической загрузки карт браузера при деплое
+задайте в защищённом файле `.env.glitchtip-sourcemaps` рядом с Compose сайта
+`SENTRY_URL`, `SENTRY_ORG` (slug организации из адресной строки),
+`SENTRY_PROJECT` и `SENTRY_AUTH_TOKEN` с правами на релизы проекта Web.
+При необходимости загрузку можно повторить:
+
+```sh
+sh scripts/monitoring/upload-sourcemaps.sh .env.glitchtip-sourcemaps <контейнер-web> <SHA-из-health>
+```
+
+Карты серверных сборок API и Next.js читаются локально внутри контейнеров.
+Публичные статические файлы веб-приложения не содержат карт исходников.
+
+**Сбой или потеря VPS.** Проверьте здоровье сайта через `/api/health`,
+затем состояние web, worker и relay через `docker compose ps` и их журналы.
+Сбой GlitchTip не требует отката сайта. Для восстановления истории отдельно
+сохраните дамп PostgreSQL GlitchTip, том `glitchtip-uploads` и защищённый
+файл окружения. Восстановите их перед запуском стека. При установке с чистой
+БД создайте проекты и обновите DSN и токен загрузки карт. Резервные копии
+сайта работают по своему расписанию.
+
 ### Проверка инфраструктуры без сервера
 
 Проверка выполняется workflow `Infrastructure` при PR, push в `main`

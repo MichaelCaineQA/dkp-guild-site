@@ -24,6 +24,7 @@ import { OrgModule } from './org/org.module';
 import { StatisticsModule } from './statistics/statistics.module';
 import { APP_FILTER } from '@nestjs/core';
 import { ValidationFilter } from './validation.filter';
+import { ErrorMonitoringFilter } from './error-monitoring.filter';
 import { DiscordNotificationsModule } from './discord-notifications/discord-notifications.module';
 
 @Module({
@@ -53,6 +54,9 @@ import { DiscordNotificationsModule } from './discord-notifications/discord-noti
     DiscordNotificationsModule,
   ],
   controllers: [AppController],
-  providers: [{ provide: APP_FILTER, useClass: ValidationFilter }],
+  providers: [
+    { provide: APP_FILTER, useClass: ErrorMonitoringFilter },
+    { provide: APP_FILTER, useClass: ValidationFilter },
+  ],
 })
 export class AppModule {}

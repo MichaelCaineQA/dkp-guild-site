@@ -66,6 +66,7 @@ export function readConfig(env) {
       .filter(Boolean),
     port: Number(value('PORT') || 8080),
     apiBase: value('DISCORD_API_BASE') || 'https://discord.com/api/v10',
+    glitchtipUrl: value('ALERT_GLITCHTIP_URL'),
   };
   const problems = [];
   if (config.token.length < 16) {
@@ -309,17 +310,26 @@ export function createRelay(config, { fetchImpl = fetch, log = console.log, paus
     try {
       const { pathname } = new URL(request.url ?? '/', 'http://relay');
       if (request.method === 'GET' && pathname === '/healthz') return reply(200, { ok: true });
-      if (request.method !== 'POST' || pathname !== '/alert') return reply(404, { ok: false });
+      const glitchtip = config.glitchtipUrl && pathname.startsWith('/glitchtip/');
+      if (request.method !== 'POST' || (!glitchtip && pathname !== '/alert')) {
+        return reply(404, { ok: false });
+      }
       const header = request.headers.authorization ?? '';
-      if (!header.startsWith('Bearer ') || !sameSecret(header.slice(7), config.token)) {
+      const token = glitchtip
+        ? pathname.slice('/glitchtip/'.length)
+        : header.replace(/^Bearer /, '');
+      if ((!glitchtip && !header.startsWith('Bearer ')) || !sameSecret(token, config.token)) {
         return reply(401, { ok: false });
       }
       const payload = JSON.parse(await readBody(request, MAX_BODY_BYTES));
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
         return reply(400, { ok: false });
       }
-      const content = formatAlert(payload);
-      const title = payload.monitor?.name ?? 'проверка канала';
+      // Содержимое события остаётся в закрытой панели, включая название ошибки.
+      const content = glitchtip
+        ? `⚠️ GlitchTip: новая ошибка\n${config.glitchtipUrl}`
+        : formatAlert(payload);
+      const title = glitchtip ? 'GlitchTip' : (payload.monitor?.name ?? 'проверка канала');
       const delivered = await enqueue(async () => {
         let sent = 0;
         let failure = '';

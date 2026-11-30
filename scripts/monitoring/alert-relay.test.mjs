@@ -122,6 +122,46 @@ test('formatDowntime и moscowTime: читаемый простой и врем�
   assert.equal(moscowTime('not a date'), '');
 });
 
+test('GlitchTip отправляет владельцу ссылку без содержимого события', async () => {
+  const glitchtipUrl = 'https://errors.stage.suneclipse.ru';
+  const relay = await startRelay({}, { env: { ...ENV, ALERT_GLITCHTIP_URL: glitchtipUrl } });
+  try {
+    const response = await fetch(`${relay.base}/glitchtip/${TOKEN}`, {
+      method: 'POST',
+      body: JSON.stringify({ title: 'данные пользователя' }),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      relay.discord.calls
+        .filter(({ path }) => path.endsWith('/messages'))
+        .map(({ body }) => body.content),
+      [
+        `⚠️ GlitchTip: новая ошибка\n${glitchtipUrl}`,
+        `⚠️ GlitchTip: новая ошибка\n${glitchtipUrl}`,
+      ],
+    );
+  } finally {
+    await relay.stop();
+  }
+});
+
+test('GlitchTip отклоняет оповещение с неверным секретом', async () => {
+  const relay = await startRelay(
+    {},
+    { env: { ...ENV, ALERT_GLITCHTIP_URL: 'https://errors.stage.suneclipse.ru' } },
+  );
+  try {
+    const response = await fetch(`${relay.base}/glitchtip/wrong-token`, {
+      method: 'POST',
+      body: '{}',
+    });
+    assert.equal(response.status, 401);
+    assert.deepEqual(relay.discord.calls, []);
+  } finally {
+    await relay.stop();
+  }
+});
+
 test('formatAlert: авария, восстановление, обслуживание', () => {
   assert.equal(
     formatAlert(DOWN),
