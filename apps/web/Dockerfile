@@ -2,6 +2,8 @@
 # Web (Next.js standalone) — сборка монорепо внутри контейнера,
 # рантайм — только server.js со статикой (~150 МБ).
 
+FROM getsentry/sentry-cli:2.58.5 AS sentry-cli
+
 FROM node:22-alpine AS build
 RUN apk add --no-cache libc6-compat
 RUN corepack enable
@@ -25,6 +27,8 @@ ENV DOCKER_BUILD=1
 COPY packages/shared packages/shared
 COPY apps/web apps/web
 RUN pnpm --filter @dkp/shared build && pnpm --filter @dkp/web build
+COPY --from=sentry-cli /bin/sentry-cli /usr/local/bin/sentry-cli
+RUN sentry-cli sourcemaps inject apps/web/.next/static/chunks
 RUN cd apps/web/.next/static \
  && find chunks -type f -name '*.js.map' -exec sh -c 'for map do dir="/source-maps/${map%/*}"; mkdir -p "$dir"; mv "$map" "$dir/"; done' sh {} +
 RUN cd apps/web/.next \

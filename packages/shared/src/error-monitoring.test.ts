@@ -65,4 +65,34 @@ describe('cleanErrorEvent', () => {
       },
     ]);
   });
+
+  it('links only debug IDs of the sanitized stack frames', () => {
+    const event = {
+      exception: {
+        values: [{ stacktrace: { frames: [{ filename: '/_next/static/chunks/main.js' }] } }],
+      },
+      debug_meta: {
+        images: [
+          {
+            type: 'sourcemap',
+            code_file: 'https://stage.suneclipse.ru/_next/static/chunks/main.js?token=secret',
+            debug_id: '119d4fb9-d42a-5a19-b207-47cf88fde175',
+          },
+          {
+            type: 'sourcemap',
+            code_file: '/_next/static/chunks/unrelated.js',
+            debug_id: '33b8e165-0428-5461-8830-eb3035235037',
+          },
+        ],
+      },
+    };
+
+    expect(cleanErrorEvent(event, 'sha', 'staging').debug_meta?.images).toEqual([
+      {
+        type: 'sourcemap',
+        code_file: '~/_next/static/chunks/main.js',
+        debug_id: '119d4fb9-d42a-5a19-b207-47cf88fde175',
+      },
+    ]);
+  });
 });

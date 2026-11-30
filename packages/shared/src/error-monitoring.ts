@@ -9,6 +9,7 @@ type ErrorEvent = {
   event_id?: string;
   timestamp?: number;
   exception?: { values?: { stacktrace?: { frames?: Frame[] } }[] };
+  debug_meta?: { images?: { type: string; code_file?: string; debug_id: string }[] };
 };
 
 function cleanFrame(frame: Frame): Frame | undefined {
@@ -33,6 +34,21 @@ export function cleanErrorEvent(event: ErrorEvent, release: string, environment:
         .filter((frame) => frame !== undefined),
     },
   }));
+  const files = new Set(
+    values.flatMap(({ stacktrace }) => stacktrace.frames.map((frame) => frame.filename)),
+  );
+  const images = (event.debug_meta?.images ?? []).flatMap((image) => {
+    const file = cleanFrame({ filename: image.code_file })?.filename;
+    if (
+      image.type !== 'sourcemap' ||
+      !file ||
+      !files.has(file) ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(image.debug_id)
+    ) {
+      return [];
+    }
+    return [{ type: 'sourcemap' as const, code_file: file, debug_id: image.debug_id }];
+  });
   return {
     type: undefined,
     event_id: event.event_id,
@@ -42,5 +58,6 @@ export function cleanErrorEvent(event: ErrorEvent, release: string, environment:
     platform: 'javascript',
     level: 'error' as const,
     exception: { values },
+    ...(images.length > 0 && { debug_meta: { images } }),
   };
 }
