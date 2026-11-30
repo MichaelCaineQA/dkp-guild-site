@@ -11,7 +11,7 @@ services:
       - ./Caddyfile.edge:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
-    networks: [staging, production, monitoring]
+    networks: [staging, production, monitoring, glitchtip_production]
 networks:
   staging:
     external: true
@@ -24,6 +24,9 @@ networks:
   monitoring:
     external: true
     name: dkp-monitoring_default
+  glitchtip_production:
+    external: true
+    name: dkp-glitchtip-production_proxy
 volumes:
   caddy-data:
   caddy-config:
