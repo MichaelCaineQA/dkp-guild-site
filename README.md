@@ -611,7 +611,8 @@ Actions → Uptime probe → Run workflow.
 Панель стенда находится на `https://errors.stage.suneclipse.ru`. События API,
 Next.js и браузера помечаются окружением и SHA из `/api/health`. SDK отправляет
 координаты кода без сообщений исключений, данных запросов, cookie, данных
-пользователя и адресов страниц. GlitchTip хранит события 30 дней.
+пользователя и адресов страниц. Edge не передаёт IP клиента на маршруты приёма
+событий. GlitchTip хранит события 30 дней.
 
 **Установка на VPS.** Скопируйте `docker-compose.glitchtip.yml` и
 `scripts/monitoring/alert-relay.mjs` с сохранением пути в `/opt/dkp-glitchtip`.
@@ -642,8 +643,9 @@ Discord получает ссылку на панель и краткое соо
 
 **Карты исходников.** Для автоматической загрузки карт браузера при деплое
 задайте в защищённом файле `.env.glitchtip-sourcemaps` рядом с Compose сайта
-`SENTRY_URL`, `SENTRY_ORG`, `SENTRY_PROJECT` и `SENTRY_AUTH_TOKEN` с правами
-на релизы проекта Web. При необходимости загрузку можно повторить:
+`SENTRY_URL`, `SENTRY_ORG` (slug организации из адресной строки),
+`SENTRY_PROJECT` и `SENTRY_AUTH_TOKEN` с правами на релизы проекта Web.
+При необходимости загрузку можно повторить:
 
 ```sh
 sh scripts/monitoring/upload-sourcemaps.sh .env.glitchtip-sourcemaps <контейнер-web> <SHA-из-health>

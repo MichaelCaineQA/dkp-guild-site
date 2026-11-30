@@ -27,5 +27,18 @@ status.suneclipse.ru {
 }
 
 errors.stage.suneclipse.ru {
-    reverse_proxy glitchtip-web:8000
+    @events path_regexp ^/api/[0-9]+/(envelope|store)/?$
+    handle @events {
+        reverse_proxy glitchtip-web:8000 {
+            # GlitchTip сам добавляет IP из сетевого запроса после очистки SDK.
+            header_up X-Forwarded-For 127.0.0.1
+            header_up -X-Real-IP
+            header_up -Forwarded
+            header_up -CF-Connecting-IP
+            header_up -True-Client-IP
+        }
+    }
+    handle {
+        reverse_proxy glitchtip-web:8000
+    }
 }
