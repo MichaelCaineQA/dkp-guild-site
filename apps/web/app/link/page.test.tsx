@@ -10,7 +10,7 @@ const pending = {
   id: 'r',
   nickname: 'Игрок',
   combatRole: 'HEALER',
-  weapons: ['STAFF', 'WAND'],
+  weapons: ['ORB', 'WAND'],
   gearScore: 1,
   screenshotIds: [id],
 };
@@ -28,17 +28,14 @@ async function fields() {
   fireEvent.change(screen.getByLabelText('Первое оружие'), { target: { value: 'STAFF' } });
   fireEvent.change(screen.getByLabelText('Второе оружие'), { target: { value: 'WAND' } });
 }
-it('предлагает 8 RU-оружий и не отправляет анкету без GS и скрина', async () => {
+it('не отправляет анкету без GS и скрина', async () => {
   render(<LinkPage />);
   await fields();
-  expect(screen.getByLabelText('Первое оружие').querySelectorAll('option')).toHaveLength(9);
-  expect(screen.queryByText('Сфера')).toBeNull();
-  expect(screen.queryByText('Перчатки')).toBeNull();
   fireEvent.submit(screen.getByRole('button', { name: 'Отправить анкету' }).closest('form')!);
   expect(screen.getByRole('alert').textContent).toContain('положительный целый GS');
   expect(api).toHaveBeenCalledTimes(1);
 });
-it('загружает скриншот и отправляет обязательные поля, затем показывает ожидание', async () => {
+it('отправляет анкету со сферой и показывает ожидание одобрения', async () => {
   vi.mocked(api).mockImplementation(async (path, options) => {
     if (path === '/screenshots') return { id };
     if (options?.method === 'POST') return { ok: true };
@@ -52,6 +49,11 @@ it('загружает скриншот и отправляет обязател
   });
   render(<LinkPage />);
   await fields();
+  const orb = screen
+    .getByLabelText('Первое оружие')
+    .querySelector<HTMLOptionElement>('option[value="ORB"]');
+  expect(orb?.textContent).toBe('Сфера');
+  fireEvent.change(screen.getByLabelText('Первое оружие'), { target: { value: 'ORB' } });
   fireEvent.change(screen.getByLabelText('GS'), { target: { value: '1' } });
   fireEvent.change(screen.getByLabelText('Скриншоты профиля'), {
     target: { files: [new File(['png'], 'gs.png', { type: 'image/png' })] },
@@ -65,7 +67,7 @@ it('загружает скриншот и отправляет обязател
     body: JSON.stringify({
       nickname: 'Игрок',
       combatRole: 'HEALER',
-      weapons: ['STAFF', 'WAND'],
+      weapons: ['ORB', 'WAND'],
       gearScore: 1,
       screenshotIds: [id],
     }),

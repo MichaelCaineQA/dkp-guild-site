@@ -467,20 +467,20 @@ describe('профили через HTTP', () => {
     expect(audit).toHaveLength(0);
   });
 
-  it('смена только пары оружий сохраняется и журналируется', async () => {
+  it('смена пары оружий на сферу и кинжалы сохраняется и журналируется', async () => {
     expect(
       (
         await patch('m1', {
           combatRole: 'DPS',
-          weapons: ['SPEAR', 'DAGGERS'],
+          weapons: ['ORB', 'DAGGERS'],
           comment: 'Новая пара оружий',
         })
       ).status,
     ).toBe(200);
-    expect(weapons).toEqual(['SPEAR', 'DAGGERS']);
+    expect(weapons).toEqual(['ORB', 'DAGGERS']);
     expect(role).toBe('DPS');
     expect(audit).toHaveLength(1);
-    expect(audit[0]).toMatchObject({ comment: expect.stringContaining('Копьё / Кинжалы') });
+    expect(audit[0]).toMatchObject({ comment: expect.stringContaining('Сфера / Кинжалы') });
   });
 
   it('смена аватара сохраняется с аудитом и отклоняет неизвестные значения', async () => {
@@ -531,7 +531,7 @@ describe('профили через HTTP', () => {
       { weapons: ['STAFF', 'WAND'], combatRole: 'TANK', comment: 'Новая роль', rank: 'ADMIN' },
       { weapons: ['STAFF', 'WAND'], combatRole: null, comment: 'Новая роль' },
       { weapons: ['STAFF', 'STAFF'], combatRole: 'DPS', comment: 'Дубли' },
-      { weapons: ['ORB', 'STAFF'], combatRole: 'DPS', comment: 'Не RU оружие' },
+      { weapons: ['GAUNTLETS', 'STAFF'], combatRole: 'DPS', comment: 'Не RU оружие' },
       { combatRole: 'DPS', comment: 'Оружие не выбрано' },
     ]) {
       expect((await patch('m1', body)).status).toBe(400);

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-/** Оружие RU-сервера: сфера и перчатки пока не доступны. */
+/** Оружие RU-сервера. */
 export const WEAPONS = [
   'SWORD_SHIELD',
   'GREATSWORD',
@@ -10,6 +10,7 @@ export const WEAPONS = [
   'STAFF',
   'WAND',
   'SPEAR',
+  'ORB',
 ] as const;
 export type Weapon = (typeof WEAPONS)[number];
 export const WEAPON_LABELS: Record<Weapon, string> = {
@@ -21,6 +22,7 @@ export const WEAPON_LABELS: Record<Weapon, string> = {
   STAFF: 'Посох',
   WAND: 'Жезл и книга',
   SPEAR: 'Копьё',
+  ORB: 'Сфера',
 };
 export const weaponPairSchema = z
   .array(z.enum(WEAPONS))
