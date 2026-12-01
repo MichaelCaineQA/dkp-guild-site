@@ -71,6 +71,7 @@ enum Weapon {
   STAFF
   WAND
   SPEAR
+  ORB
 }
 
 enum EventMode {

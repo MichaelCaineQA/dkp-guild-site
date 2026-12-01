@@ -1,29 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import { weaponPairSchema, WEAPONS } from './weapons';
+import { weaponPairSchema } from './weapons';
 import { updateOwnProfileSchema } from './profile';
 import { createLinkRequestSchema } from './auth';
-import { createMemberSchema } from './members';
+import { createMemberSchema, rosterQuerySchema } from './members';
 
 describe('оружия RU-сервера', () => {
-  it('ровно восемь оружий; сферы и перчаток нет', () => {
-    expect(WEAPONS).toHaveLength(8);
-    expect(weaponPairSchema.safeParse(['STAFF', 'WAND']).success).toBe(true);
-    for (const pair of [
-      [],
-      ['STAFF'],
-      ['STAFF', 'STAFF'],
-      ['STAFF', 'WAND', 'SPEAR'],
-      ['ORB', 'STAFF'],
-      ['GAUNTLETS', 'STAFF'],
-    ]) {
-      expect(weaponPairSchema.safeParse(pair).success).toBe(false);
-    }
+  it('принимает пару из двух разных оружий', () => {
+    expect(weaponPairSchema.parse(['STAFF', 'WAND'])).toEqual(['STAFF', 'WAND']);
+  });
+  it.each([
+    { pair: [] },
+    { pair: ['STAFF'] },
+    { pair: ['ORB', 'ORB'] },
+    { pair: ['STAFF', 'WAND', 'SPEAR'] },
+    { pair: ['GAUNTLETS', 'STAFF'] },
+  ])('отклоняет недопустимую пару $pair', ({ pair }) => {
+    expect(weaponPairSchema.safeParse(pair).success).toBe(false);
+  });
+  it('разрешает выбрать сферу в фильтре состава', () => {
+    expect(rosterQuerySchema.parse({ weapon: 'ORB' })).toEqual({ weapon: 'ORB' });
   });
   it('во всех формах нужны роль и пара оружий', () => {
     const input = {
       nickname: 'Игрок',
       combatRole: 'DPS',
-      weapons: ['LONGBOW', 'DAGGERS'],
+      weapons: ['ORB', 'DAGGERS'],
       comment: 'Меняю специализацию',
       gearScore: 1,
       screenshotIds: ['11111111-1111-4111-8111-111111111111'],
