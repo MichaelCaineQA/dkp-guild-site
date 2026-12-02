@@ -149,20 +149,42 @@ it('без предмета создать нельзя: кнопка задиз
   );
 });
 
-it('созданный в форме предмет выбирается для нового лота', async () => {
+it('не предлагает слот «Плечи» при добавлении предмета к лоту', () => {
   mockApi();
-  vi.mocked(api).mockImplementation(async (path: string, init?: RequestInit) => {
-    if (path === '/items' && init?.method === 'POST') return ITEMS[0];
-    if (path === '/items') return [];
-    if (path === '/auctions/lot-defaults/i-1') return DEFAULTS;
-    throw new Error(`unexpected ${path}`);
-  });
   render(<CreateLotDialog onClose={() => undefined} onCreated={() => undefined} />);
+
   fireEvent.click(screen.getByRole('button', { name: 'Добавить новый предмет' }));
-  fireEvent.change(screen.getByLabelText('Название предмета'), {
-    target: { value: 'Клинок рассвета' },
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'Сохранить предмет' }));
-  await formReady();
-  expect((screen.getByLabelText('Предмет из справочника') as HTMLSelectElement).value).toBe('i-1');
+
+  expect(screen.queryByRole('option', { name: 'Плечи' })).toBeNull();
 });
+
+it.each(['Поножи', 'Прочее'])(
+  'создаёт предмет со слотом «%s» и выбирает его для лота',
+  async (slot) => {
+    mockApi();
+    vi.mocked(api).mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/items' && init?.method === 'POST') return ITEMS[0];
+      if (path === '/items') return [];
+      if (path === '/auctions/lot-defaults/i-1') return DEFAULTS;
+      throw new Error(`unexpected ${path}`);
+    });
+    render(<CreateLotDialog onClose={() => undefined} onCreated={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить новый предмет' }));
+    fireEvent.change(screen.getByLabelText('Название предмета'), {
+      target: { value: 'Клинок рассвета' },
+    });
+    fireEvent.change(screen.getByLabelText('Слот'), { target: { value: slot } });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить предмет' }));
+    await formReady();
+    expect(api).toHaveBeenCalledWith(
+      '/items',
+      expect.objectContaining({
+        method: 'POST',
+        body: expect.stringContaining(`"slot":${JSON.stringify(slot)}`),
+      }),
+    );
+    expect((screen.getByLabelText('Предмет из справочника') as HTMLSelectElement).value).toBe(
+      'i-1',
+    );
+  },
+);

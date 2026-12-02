@@ -133,6 +133,16 @@ describe('AuctionPage (issue #92)', () => {
     });
   });
 
+  it('показывает старый слот при редактировании записанного предмета', async () => {
+    mockSession(OFFICER);
+    vi.mocked(api).mockResolvedValue([{ ...ITEMS[0], slot: 'Плечи' }]);
+    render(<AuctionPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Справочник предметов' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Изменить' }));
+
+    expect(screen.getByRole('combobox', { name: 'Слот' })).toHaveProperty('value', 'Плечи');
+  });
+
   it('помечает предмет «Архибосс» при создании и показывает бейдж в таблице (#208)', async () => {
     mockSession(OFFICER);
     render(<AuctionPage />);
