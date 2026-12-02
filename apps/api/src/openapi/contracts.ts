@@ -695,14 +695,15 @@ export const contracts: Record<string, Contract> = {
   }),
   Items_update: c('Изменить предмет', 'Item', {
     access: officer,
-    body: 'ItemInput',
+    body: 'UpdateItemInput',
     errors: [400, 404, 409],
   }),
   Items_remove: c('Удалить предмет', 'Ok', {
     access: officer,
-    errors: [404, 409],
+    body: 'RemoveItemInput',
+    errors: [400, 404, 409],
     description:
-      'Предмет, использованный хотя бы в одном лоте, не удаляется (409) — история лотов сохраняется.',
+      'Предмет, связанный с дропом, не удаляется (409). После удаления предмет исчезает из желаемых предметов игроков.',
   }),
   Loot_list: c('Получить дроп и лоты ивента', list('LootDrop'), {
     access: eventManagers,

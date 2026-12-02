@@ -35,8 +35,8 @@ export class ItemsController {
 
   @Delete(':id')
   @RequirePermission('items.manage')
-  remove(@Param('id') id: string, @Req() req: AuthedRequest) {
+  remove(@Param('id') id: string, @Body() body: unknown, @Req() req: AuthedRequest) {
     const user = req.session!.user!;
-    return this.items.remove(id, { memberId: user.memberId, isAdmin: user.isAdmin });
+    return this.items.remove(id, body, { memberId: user.memberId, isAdmin: user.isAdmin });
   }
 }

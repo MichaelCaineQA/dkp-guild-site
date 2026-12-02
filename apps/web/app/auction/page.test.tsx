@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AuctionPage from './page';
 
@@ -86,22 +86,126 @@ describe('AuctionPage (issue #92)', () => {
     expect(screen.getByText('Все')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Добавить предмет' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Изменить' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Удалить' })).toBeNull();
   });
 
-  it('офицеру доступны добавление и изменение; занятый предмет не удаляется', async () => {
+  it.each(['OFFICER', 'GUILD_LEADER', 'ADMIN'])(
+    'рангу %s доступны действия; у предмета с лотами видна причина запрета',
+    async (rank) => {
+      mockSession({ ...OFFICER, rank });
+      render(<AuctionPage />);
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Справочник предметов' }));
+      expect(await screen.findByRole('button', { name: 'Добавить предмет' })).toBeTruthy();
+      expect(screen.getAllByRole('button', { name: 'Изменить' })).toHaveLength(3);
+
+      const linked = screen.getByRole('row', { name: /Клинок рассвета/ });
+      expect(within(linked).getByText('Удаление недоступно из-за связи с лотами')).toBeTruthy();
+      expect(within(linked).queryByRole('button', { name: 'Удалить' })).toBeNull();
+      expect(screen.getAllByRole('button', { name: 'Удалить' })).toHaveLength(2);
+    },
+  );
+
+  it('открывает редактирование с текущими полями и сохраняет очищенный слот с причиной', async () => {
     mockSession(OFFICER);
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      if (path === '/items/i-3' && init?.method === 'PUT') return {};
+      if (path === '/items') return ITEMS;
+      throw new Error(`unexpected path ${path}`);
+    });
     render(<AuctionPage />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Справочник предметов' }));
-    expect(await screen.findByRole('button', { name: 'Добавить предмет' })).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: 'Изменить' })).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Справочник предметов' }));
+    const row = await screen.findByRole('row', { name: /Боевой клинок Тевента/ });
+    fireEvent.click(within(row).getByRole('button', { name: 'Изменить' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Изменить предмет' }));
+    expect(dialog.getByLabelText('Название')).toHaveProperty('value', 'Боевой клинок Тевента');
+    expect(dialog.getByLabelText('Редкость')).toHaveProperty('value', 'Эпический 2');
+    expect(dialog.getByLabelText('Слот')).toHaveProperty('value', 'Оружие');
+    expect(dialog.getByLabelText('Рекомендованная стартовая цена')).toHaveProperty('value', '300');
+    expect(dialog.getByLabelText(/Оружие Архибоссов/)).toHaveProperty('checked', true);
+    expect(dialog.getByLabelText('ДД')).toHaveProperty('checked', true);
+    fireEvent.change(dialog.getByLabelText('Слот'), { target: { value: '' } });
+    fireEvent.change(dialog.getByLabelText('Причина изменения'), {
+      target: { value: 'Уточнение слота' },
+    });
+    fireEvent.click(dialog.getByRole('button', { name: 'Сохранить' }));
 
-    const deleteButtons = screen.getAllByRole('button', {
-      name: 'Удалить',
-    }) as HTMLButtonElement[];
-    expect(deleteButtons[0]!.disabled).toBe(true); // 2 лота — история сохраняется
-    expect(deleteButtons[1]!.disabled).toBe(false);
-    expect(deleteButtons[2]!.disabled).toBe(false);
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith('/items/i-3', {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: 'Боевой клинок Тевента',
+          rarity: 'Эпический 2',
+          slot: null,
+          isArchboss: true,
+          targetRoles: ['DPS'],
+          defaultStartPrice: 300,
+          comment: 'Уточнение слота',
+        }),
+      }),
+    );
+  });
+
+  async function openRemoveDialog() {
+    mockSession(OFFICER);
+    render(<AuctionPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Справочник предметов' }));
+    const row = await screen.findByRole('row', { name: /Плащ тени/ });
+    fireEvent.click(within(row).getByRole('button', { name: 'Удалить' }));
+    return within(screen.getByRole('dialog', { name: 'Удалить предмет?' }));
+  }
+
+  it('показывает название предмета и отменяет удаление без запроса', async () => {
+    const dialog = await openRemoveDialog();
+    expect(dialog.getByText(/«Плащ тени»/)).toBeTruthy();
+    expect(dialog.getByRole('button', { name: 'Удалить предмет' })).toHaveProperty(
+      'disabled',
+      true,
+    );
+
+    fireEvent.click(dialog.getByRole('button', { name: 'Отмена' }));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api).not.toHaveBeenCalledWith('/items/i-2', expect.anything());
+  });
+
+  it('после подтверждения удаляет предмет из списка', async () => {
+    let remaining = ITEMS;
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      if (path === '/items') return remaining;
+      if (path === '/items/i-2' && init?.method === 'DELETE') {
+        remaining = ITEMS.filter(({ id }) => id !== 'i-2');
+        return { ok: true };
+      }
+      throw new Error(`unexpected path ${path}`);
+    });
+    const dialog = await openRemoveDialog();
+    fireEvent.change(dialog.getByLabelText('Причина удаления'), { target: { value: 'Дубликат' } });
+
+    fireEvent.click(dialog.getByRole('button', { name: 'Удалить предмет' }));
+
+    await waitFor(() => expect(screen.queryByText('Плащ тени')).toBeNull());
+    expect(api).toHaveBeenCalledWith('/items/i-2', {
+      method: 'DELETE',
+      body: JSON.stringify({ comment: 'Дубликат' }),
+    });
+  });
+
+  it('показывает серверный конфликт в диалоге удаления', async () => {
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === '/items') return ITEMS;
+      throw { body: { message: 'Предмет связан с лотом' } };
+    });
+    const dialog = await openRemoveDialog();
+    fireEvent.change(dialog.getByLabelText('Причина удаления'), { target: { value: 'Дубликат' } });
+
+    fireEvent.click(dialog.getByRole('button', { name: 'Удалить предмет' }));
+
+    expect(await dialog.findByRole('alert')).toHaveProperty(
+      'textContent',
+      'Предмет связан с лотом',
+    );
   });
 
   it('создаёт предмет через форму и перечитывает список', async () => {

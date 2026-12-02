@@ -57,6 +57,7 @@ const optionalLabel = (max: number) =>
     .string()
     .trim()
     .max(max, `Не длиннее ${max} символов`)
+    .nullable()
     .optional()
     .transform((value) => (value ? value : null));
 
@@ -81,6 +82,15 @@ export const itemInputSchema = z.object({
     .transform((value) => (value === undefined ? null : value)),
 });
 export type ItemInput = z.infer<typeof itemInputSchema>;
+
+const itemChangeComment = z
+  .string({ error: 'Укажите причину изменения' })
+  .trim()
+  .min(3, 'Причина должна содержать не менее 3 символов')
+  .max(500, 'Причина должна содержать не более 500 символов');
+
+export const itemUpdateInputSchema = itemInputSchema.extend({ comment: itemChangeComment });
+export const itemRemoveInputSchema = z.object({ comment: itemChangeComment });
 
 /**
  * Нормализация мультивыбора «кому нужна»: «Все» несовместимо с конкретными
