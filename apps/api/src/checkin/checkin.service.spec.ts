@@ -16,6 +16,7 @@ const EVENT = {
   startsAt: new Date('2026-03-03T17:00:00Z'),
   endsAt: new Date('2026-03-03T19:00:00Z'),
   dkpReward: 10,
+  raidLeadBonusPercent: 10,
   raidLeadId: 'm-rl',
 };
 

@@ -83,6 +83,7 @@ export interface ConductDb {
       dkpReward: number;
       raidLeadId: string;
       raidLeadBonusEnabled?: boolean;
+      raidLeadBonusPercent: number;
       creatorId?: string | null;
       scope?: 'GUILD' | 'KP' | 'PACK';
       packId?: string | null;
@@ -467,7 +468,12 @@ export class ConductService {
         },
       });
       if (event.raidLeadBonusEnabled && event.raidLeadId === input.memberId) {
-        await awardRaidLeadBonus(this.db.dkpEntry, eventId, input.memberId);
+        await awardRaidLeadBonus(
+          this.db.dkpEntry,
+          eventId,
+          input.memberId,
+          event.raidLeadBonusPercent,
+        );
       }
     }
     await this.audit(

@@ -89,6 +89,29 @@ describe('generateSeriesEvents', () => {
   });
 });
 
+describe('Ставка бонуса рейд-лидера', () => {
+  it.each([-1, 0.5, 101])('отклоняет ставку %s', (raidLeadBonusPercent) => {
+    const result = createEventApiSchema.safeParse({ ...seriesInput(), raidLeadBonusPercent });
+
+    expect(result.error?.issues).toEqual(
+      expect.arrayContaining([expect.objectContaining({ path: ['raidLeadBonusPercent'] })]),
+    );
+  });
+
+  it('отклоняет даже нулевую ставку у добровольного ивента', () => {
+    const result = createEventApiSchema.safeParse({
+      ...seriesInput(),
+      participation: 'VOLUNTARY',
+      dkpReward: undefined,
+      raidLeadBonusPercent: 0,
+    });
+
+    expect(result.error?.issues).toEqual([
+      expect.objectContaining({ path: ['raidLeadBonusPercent'] }),
+    ]);
+  });
+});
+
 describe('createEventApiSchema', () => {
   it('принимает валидный ивент, плата положительная', () => {
     const parsed = createEventApiSchema.parse({

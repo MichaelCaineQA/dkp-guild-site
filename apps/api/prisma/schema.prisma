@@ -387,6 +387,7 @@ model Event {
   raidLeadId String
   raidLead Member @relation("EventRaidLead", fields: [raidLeadId], references: [id])
   raidLeadBonusEnabled Boolean @default(false)
+  raidLeadBonusPercent Int     @default(10)
   creatorId String?
   creator Member? @relation("EventCreator", fields: [creatorId], references: [id], onDelete: SetNull)
   startsAt DateTime

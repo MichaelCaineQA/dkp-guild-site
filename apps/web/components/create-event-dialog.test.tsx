@@ -92,6 +92,7 @@ describe('создание ивента', () => {
     expect(body.name).toBe('Сбор гильдии');
     expect(body.dkpReward).toBe(10);
     expect(body.raidLeadId).toBe('member-1');
+    expect(body.raidLeadBonusPercent).toBe(10);
   });
 
   it('предпросмотр серии совпадает с параметрами отправки, день старта включён', async () => {
@@ -109,6 +110,7 @@ describe('создание ивента', () => {
     expect(body.repeat).toBe('WEEKLY');
     expect(body.until).toBe(new Date('2026-11-23T23:59:59.999').toISOString());
     expect(body.weekdays).toContain(new Date(body.startsAt).getUTCDay());
+    expect(body.raidLeadBonusPercent).toBe(10);
   });
 
   it('сохраняет форму при ошибке API и блокирует повторную отправку в процессе', async () => {
@@ -197,7 +199,18 @@ describe('режим участия (#354)', () => {
     });
     expect(body.dkpReward).toBeUndefined();
     expect(body.raidLeadId).toBeUndefined();
+    expect(body.raidLeadBonusPercent).toBeUndefined();
     expect(body.repeat).toBeUndefined();
+  });
+
+  it('передаёт явный нулевой бонус РЛ', async () => {
+    render(<CreateEventDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    await fillForm();
+    fireEvent.change(screen.getByLabelText('Бонус РЛ, %'), { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Принять' }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith('/events', expect.anything()));
+    const call = vi.mocked(api).mock.calls.find(([path]) => path === '/events')!;
+    expect(JSON.parse(call[1]!.body as string).raidLeadBonusPercent).toBe(0);
   });
 
   it('рядовому доступен только добровольный режим, выбран по умолчанию', async () => {
