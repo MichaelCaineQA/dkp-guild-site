@@ -246,20 +246,29 @@ suite('Чек-ин: настоящие транзакции PostgreSQL и append
 
     expect(await bonuses()).toEqual([{ memberId, amount: 3 }]);
   });
-  it('после финального кода доплачивает разницу до 10% полной платы', async () => {
-    await db.event.update({ where: { id: eventId }, data: { dkpReward: 50 } });
-    await start();
-    await checkin.submit(eventId, rlId, { code: await code() });
-    await finish();
-    const endCode = await code();
+  it.each([
+    [10, [2, 3]],
+    [20, [5, 5]],
+  ])(
+    'после финального кода доплачивает разницу до %i%% полной платы',
+    async (raidLeadBonusPercent, expectedBonuses) => {
+      await db.event.update({
+        where: { id: eventId },
+        data: { dkpReward: 50, raidLeadBonusPercent },
+      });
+      await start();
+      await checkin.submit(eventId, rlId, { code: await code() });
+      await finish();
+      const endCode = await code();
 
-    await checkin.submit(eventId, rlId, { code: endCode });
-    await expect(checkin.submit(eventId, rlId, { code: endCode })).rejects.toThrow(
-      ConflictException,
-    );
+      await checkin.submit(eventId, rlId, { code: endCode });
+      await expect(checkin.submit(eventId, rlId, { code: endCode })).rejects.toThrow(
+        ConflictException,
+      );
 
-    expect((await bonuses()).map((entry) => entry.amount).sort()).toEqual([2, 3]);
-  });
+      expect((await bonuses()).map((entry) => entry.amount).sort()).toEqual(expectedBonuses);
+    },
+  );
   it('поздняя ручная отметка начисляет бонус по ставке ивента', async () => {
     await db.event.update({
       where: { id: eventId },
