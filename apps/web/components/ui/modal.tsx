@@ -60,6 +60,7 @@ export function ConfirmDialog({
   title,
   children,
   confirmLabel,
+  confirmDisabled = false,
   busy = false,
   error = null,
   onConfirm,
@@ -68,6 +69,7 @@ export function ConfirmDialog({
   title: string;
   children: ReactNode;
   confirmLabel: string;
+  confirmDisabled?: boolean;
   busy?: boolean;
   error?: string | null;
   onConfirm: () => void;
@@ -87,7 +89,7 @@ export function ConfirmDialog({
             <ErrorText>{error}</ErrorText>
           </div>
         )}
-        <Button variant="primary" disabled={busy} onClick={onConfirm}>
+        <Button variant="primary" disabled={busy || confirmDisabled} onClick={onConfirm}>
           {confirmLabel}
         </Button>
         <Button disabled={busy} onClick={onCancel}>

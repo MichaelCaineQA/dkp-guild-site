@@ -4,8 +4,18 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { itemInputSchema, type ItemInput, type ItemRow, type ItemTargetRole } from '@dkp/shared';
+import {
+  itemInputSchema,
+  itemRemoveInputSchema,
+  itemUpdateInputSchema,
+  type ItemInput,
+  type ItemRow,
+  type ItemTargetRole,
+} from '@dkp/shared';
+import { Prisma } from '@prisma/client';
+import type { ZodType } from 'zod';
 import type { AuditWriter } from '../members/members.service';
+import { serializable } from '../prisma/serializable';
 
 /** Минимальный интерфейс БД — для юнит-тестов без Prisma. */
 interface StoredItem {
@@ -19,7 +29,7 @@ interface StoredItem {
   _count?: { lootDrops: number };
 }
 
-export interface ItemsDb {
+interface ItemsTx {
   item: {
     findMany(args: {
       orderBy: { name: 'asc' };
@@ -28,7 +38,11 @@ export interface ItemsDb {
     findUnique(args: { where: { id: string } }): Promise<StoredItem | null>;
     findFirst(args: { where: { name: string } }): Promise<{ id: string } | null>;
     create(args: { data: Omit<ItemInput, 'lotsCount'> }): Promise<StoredItem>;
-    update(args: { where: { id: string }; data: ItemInput }): Promise<StoredItem>;
+    update(args: {
+      where: { id: string };
+      data: ItemInput;
+      include: { _count: { select: { lootDrops: true } } };
+    }): Promise<StoredItem>;
     delete(args: { where: { id: string } }): Promise<unknown>;
   };
   lootDrop: {
@@ -39,6 +53,13 @@ export interface ItemsDb {
     count(args: { where: { preferredArchbossItemId: string } }): Promise<number>;
   };
   auditLog: AuditWriter;
+}
+
+export interface ItemsDb extends ItemsTx {
+  $transaction<T>(
+    work: (tx: ItemsTx) => Promise<T>,
+    options: { isolationLevel: 'Serializable' },
+  ): Promise<T>;
 }
 
 export interface ItemsActor {
@@ -65,25 +86,36 @@ export class ItemsService {
   }
 
   async create(rawInput: unknown, actor: ItemsActor): Promise<ItemRow> {
-    const input = this.parseInput(rawInput);
-    await this.ensureNameFree(input.name, null);
+    const input = this.parseInput(itemInputSchema, rawInput);
+    await this.ensureNameFree(this.db, input.name, null);
     const created = await this.db.item.create({ data: input });
-    await this.audit(actor, 'ITEM_CREATE', created.id, `Создан предмет «${input.name}»`);
+    await this.audit(this.db, actor, 'ITEM_CREATE', created.id, `Создан предмет «${input.name}»`);
     return this.toRow(created);
   }
 
   async update(id: string, rawInput: unknown, actor: ItemsActor): Promise<ItemRow> {
-    const input = this.parseInput(rawInput);
-    const existing = await this.mustExist(id);
-    await this.ensureNameFree(input.name, id);
-    const updated = await this.db.item.update({ where: { id }, data: input });
-    await this.audit(
-      actor,
-      'ITEM_UPDATE',
-      id,
-      `Изменён предмет «${existing.name}» → «${input.name}»`,
+    const { comment, ...input } = this.parseInput(itemUpdateInputSchema, rawInput);
+    return serializable(
+      this.db,
+      async (tx) => {
+        const existing = await this.mustExist(tx, id);
+        await this.ensureNameFree(tx, input.name, id);
+        const updated = await tx.item.update({
+          where: { id },
+          data: input,
+          include: { _count: { select: { lootDrops: true } } },
+        });
+        await this.audit(
+          tx,
+          actor,
+          'ITEM_UPDATE',
+          id,
+          `Изменён предмет «${existing.name}» → «${input.name}». Причина: ${comment}`,
+        );
+        return this.toRow(updated);
+      },
+      true,
     );
-    return this.toRow(updated);
   }
 
   /**
@@ -91,36 +123,45 @@ export class ItemsService {
    * история лотов (приёмка issue #92) не должна терять ссылку на предмет.
    * Предпочитаемым поле становится пустым у всех выбравших (SetNull, решение 18).
    */
-  async remove(id: string, actor: ItemsActor): Promise<{ ok: true }> {
-    const existing = await this.mustExist(id);
-    const lots = await this.db.lootDrop.count({ where: { itemId: id } });
-    if (lots > 0) {
-      throw new ConflictException(
-        `Предмет «${existing.name}» используется в лотах (${lots}) — удаление запрещено`,
+  async remove(id: string, rawInput: unknown, actor: ItemsActor): Promise<{ ok: true }> {
+    const { comment } = this.parseInput(itemRemoveInputSchema, rawInput);
+    await serializable(this.db, async (tx) => {
+      const existing = await this.mustExist(tx, id);
+      const lots = await tx.lootDrop.count({ where: { itemId: id } });
+      if (lots > 0) {
+        throw new ConflictException(
+          `Предмет «${existing.name}» используется в лотах (${lots}) — удаление запрещено`,
+        );
+      }
+      const preferredBy = await tx.member.count({ where: { preferredItemId: id } });
+      const preferredArchbossBy = await tx.member.count({ where: { preferredArchbossItemId: id } });
+      try {
+        await tx.item.delete({ where: { id } });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+          throw new ConflictException(`Предмет «${existing.name}» связан с лотом и не удалён`);
+        }
+        throw error;
+      }
+      await this.audit(
+        tx,
+        actor,
+        'ITEM_DELETE',
+        id,
+        `Удалён предмет «${existing.name}»` +
+          (preferredBy > 0 ? `; предпочитаемый предмет очищен у ${preferredBy} игрок(ов)` : '') +
+          (preferredArchbossBy > 0
+            ? `; желаемое архибосс-оружие очищено у ${preferredArchbossBy} игрок(ов)`
+            : '') +
+          `. Причина: ${comment}`,
       );
-    }
-    const preferredBy = await this.db.member.count({ where: { preferredItemId: id } });
-    // Удаление чистит и желаемое архибосс-оружие (FK SetNull, #208).
-    const preferredArchbossBy = await this.db.member.count({
-      where: { preferredArchbossItemId: id },
     });
-    await this.db.item.delete({ where: { id } });
-    await this.audit(
-      actor,
-      'ITEM_DELETE',
-      id,
-      `Удалён предмет «${existing.name}»` +
-        (preferredBy > 0 ? `; предпочитаемый предмет очищен у ${preferredBy} игрок(ов)` : '') +
-        (preferredArchbossBy > 0
-          ? `; желаемое архибосс-оружие очищено у ${preferredArchbossBy} игрок(ов)`
-          : ''),
-    );
     return { ok: true };
   }
 
   /** Валидация ввода: ошибки схемы — 400 с первым понятным сообщением. */
-  private parseInput(rawInput: unknown): ItemInput {
-    const parsed = itemInputSchema.safeParse(rawInput);
+  private parseInput<T>(schema: ZodType<T>, rawInput: unknown): T {
+    const parsed = schema.safeParse(rawInput);
     if (!parsed.success) {
       throw new BadRequestException(
         parsed.error.issues[0]?.message ?? 'Некорректные данные предмета',
@@ -129,16 +170,16 @@ export class ItemsService {
     return parsed.data;
   }
 
-  private async mustExist(id: string): Promise<StoredItem> {
-    const found = await this.db.item.findUnique({ where: { id } });
+  private async mustExist(tx: ItemsTx, id: string): Promise<StoredItem> {
+    const found = await tx.item.findUnique({ where: { id } });
     if (!found) {
       throw new NotFoundException('Предмет не найден');
     }
     return found;
   }
 
-  private async ensureNameFree(name: string, exceptId: string | null): Promise<void> {
-    const clash = await this.db.item.findFirst({ where: { name } });
+  private async ensureNameFree(tx: ItemsTx, name: string, exceptId: string | null): Promise<void> {
+    const clash = await tx.item.findFirst({ where: { name } });
     if (clash && clash.id !== exceptId) {
       throw new ConflictException('Предмет с таким названием уже есть');
     }
@@ -157,8 +198,14 @@ export class ItemsService {
     };
   }
 
-  private async audit(actor: ItemsActor, action: string, entityId: string, comment: string) {
-    await this.db.auditLog.create({
+  private async audit(
+    tx: ItemsTx,
+    actor: ItemsActor,
+    action: string,
+    entityId: string,
+    comment: string,
+  ) {
+    await tx.auditLog.create({
       data: {
         actorMemberId: actor.memberId,
         actorIsAdmin: actor.isAdmin,

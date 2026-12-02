@@ -22,6 +22,7 @@ function makeDb(
   const items = seed.map((item) => ({ isArchboss: false, ...item }) as Stored);
   const audit: Array<Record<string, string | null>> = [];
   const db: ItemsDb = {
+    $transaction: async (work) => work(db),
     member: {
       count: async () => 0,
     },
@@ -43,7 +44,7 @@ function makeDb(
       update: async ({ where, data }) => {
         const found = items.find((item) => item.id === where.id)!;
         Object.assign(found, data);
-        return { ...found };
+        return { ...found, _count: { lootDrops: lotsByItem[where.id] ?? 0 } };
       },
       delete: async ({ where }) => {
         const index = items.findIndex((item) => item.id === where.id);
@@ -76,6 +77,7 @@ const INPUT = {
   targetRoles: ['DPS', 'TANK'],
   defaultStartPrice: 120,
 };
+const COMMENT = { comment: 'Исправление справочника' };
 
 describe('ItemsService (issue #92)', () => {
   it('list возвращает предметы по алфавиту с числом лотов', async () => {
@@ -132,7 +134,7 @@ describe('ItemsService (issue #92)', () => {
     expect(created.isArchboss).toBe(true);
     expect((await service.list()).find((item) => item.id === created.id)?.isArchboss).toBe(true);
 
-    await service.update(created.id, { ...INPUT, isArchboss: false }, ACTOR);
+    await service.update(created.id, { ...INPUT, ...COMMENT, isArchboss: false }, ACTOR);
     expect((await service.list()).find((item) => item.id === created.id)?.isArchboss).toBe(false);
   });
 
@@ -180,10 +182,11 @@ describe('ItemsService (issue #92)', () => {
     ]);
     const service = new ItemsService(db);
 
-    const updated = await service.update('i-1', { ...INPUT, name: 'Меч героя' }, ACTOR);
+    const updated = await service.update('i-1', { ...INPUT, ...COMMENT, name: 'Меч героя' }, ACTOR);
     expect(updated.name).toBe('Меч героя');
     expect(audit[0]).toMatchObject({ action: 'ITEM_UPDATE' });
     expect(audit[0]!.comment).toContain('«Меч» → «Меч героя»');
+    expect(audit[0]!.comment).toContain(COMMENT.comment);
   });
 
   it('переименование в занятое название — 409', async () => {
@@ -207,17 +210,19 @@ describe('ItemsService (issue #92)', () => {
     ]);
     const service = new ItemsService(db);
 
-    await expect(service.update('i-1', { ...INPUT, name: 'Щит' }, ACTOR)).rejects.toThrow(
-      ConflictException,
-    );
+    await expect(
+      service.update('i-1', { ...INPUT, ...COMMENT, name: 'Щит' }, ACTOR),
+    ).rejects.toThrow(ConflictException);
   });
 
   it('неизвестный предмет — 404', async () => {
     const { db } = makeDb();
     const service = new ItemsService(db);
 
-    await expect(service.update('i-x', INPUT, ACTOR)).rejects.toThrow(NotFoundException);
-    await expect(service.remove('i-x', ACTOR)).rejects.toThrow(NotFoundException);
+    await expect(service.update('i-x', { ...INPUT, ...COMMENT }, ACTOR)).rejects.toThrow(
+      NotFoundException,
+    );
+    await expect(service.remove('i-x', COMMENT, ACTOR)).rejects.toThrow(NotFoundException);
   });
 
   it('удаляет свободный предмет с аудитом', async () => {
@@ -233,9 +238,10 @@ describe('ItemsService (issue #92)', () => {
     ]);
     const service = new ItemsService(db);
 
-    await expect(service.remove('i-1', ACTOR)).resolves.toEqual({ ok: true });
+    await expect(service.remove('i-1', COMMENT, ACTOR)).resolves.toEqual({ ok: true });
     expect(items).toHaveLength(0);
     expect(audit[0]).toMatchObject({ action: 'ITEM_DELETE', entityType: 'Item' });
+    expect(audit[0]!.comment).toContain(COMMENT.comment);
   });
 
   it('занятый лотами предмет не удаляется — история лотов сохраняется', async () => {
@@ -254,7 +260,7 @@ describe('ItemsService (issue #92)', () => {
     );
     const service = new ItemsService(db);
 
-    await expect(service.remove('i-1', ACTOR)).rejects.toThrow(ConflictException);
+    await expect(service.remove('i-1', COMMENT, ACTOR)).rejects.toThrow(ConflictException);
     expect(items).toHaveLength(1);
   });
 });

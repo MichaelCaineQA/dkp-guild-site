@@ -21,6 +21,7 @@ import {
   Badge,
   Button,
   Card,
+  ConfirmDialog,
   ErrorText,
   Field,
   Input,
@@ -43,6 +44,7 @@ interface ItemFormState {
   archboss: boolean;
   price: string;
   roles: ItemTargetRole[];
+  comment: string;
 }
 
 const EMPTY_FORM: ItemFormState = {
@@ -53,6 +55,7 @@ const EMPTY_FORM: ItemFormState = {
   archboss: false,
   price: '',
   roles: ['ALL'],
+  comment: '',
 };
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -76,7 +79,10 @@ export default function AuctionPage() {
   const [form, setForm] = useState<ItemFormState | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [itemToDelete, setItemToDelete] = useState<ItemRow | null>(null);
+  const [deleteComment, setDeleteComment] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
   // Боевая роль просматривающего — для подсказки «родной/чужой» и наценки (#98)
   const [viewerRole, setViewerRole] = useState<CombatRole | null>(null);
 
@@ -155,6 +161,7 @@ export default function AuctionPage() {
       archboss: item.isArchboss,
       price: item.defaultStartPrice === null ? '' : String(item.defaultStartPrice),
       roles: item.targetRoles,
+      comment: '',
     });
   };
 
@@ -173,7 +180,7 @@ export default function AuctionPage() {
   };
 
   const save = async () => {
-    if (!form) return;
+    if (!form || saving) return;
     setSaving(true);
     setFormError(null);
     const payload = {
@@ -186,7 +193,10 @@ export default function AuctionPage() {
     };
     try {
       if (form.id) {
-        await api(`/items/${form.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+        await api(`/items/${form.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ ...payload, comment: form.comment.trim() }),
+        });
       } else {
         await api('/items', { method: 'POST', body: JSON.stringify(payload) });
       }
@@ -199,16 +209,22 @@ export default function AuctionPage() {
     }
   };
 
-  const remove = async (item: ItemRow) => {
-    setDeletingId(item.id);
-    setError(null);
+  const remove = async () => {
+    if (!itemToDelete || deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
     try {
-      await api(`/items/${item.id}`, { method: 'DELETE' });
+      await api(`/items/${itemToDelete.id}`, {
+        method: 'DELETE',
+        body: JSON.stringify({ comment: deleteComment.trim() }),
+      });
+      setItems((current) => current.filter((item) => item.id !== itemToDelete.id));
+      setItemToDelete(null);
       await load();
     } catch (err) {
-      setError(errorMessage(err, 'Не удалось удалить предмет'));
+      setDeleteError(errorMessage(err, 'Не удалось удалить предмет'));
     } finally {
-      setDeletingId(null);
+      setDeleting(false);
     }
   };
 
@@ -269,19 +285,37 @@ export default function AuctionPage() {
               <thead>
                 <tr>
                   <Table.Th>Название</Table.Th>
+                  {canManage && <Table.Th>Действия</Table.Th>}
                   <Table.Th>Редкость</Table.Th>
                   <Table.Th>Архибосс</Table.Th>
                   <Table.Th>Слот</Table.Th>
                   <Table.Th>Кому нужна</Table.Th>
                   <Table.Th>Стартовая цена</Table.Th>
                   <Table.Th>Лотов</Table.Th>
-                  {canManage && <Table.Th>Действия</Table.Th>}
                 </tr>
               </thead>
               <tbody>
                 {visible.map((item) => (
                   <tr key={item.id}>
                     <Table.Td className="font-medium">{item.name}</Table.Td>
+                    {canManage && (
+                      <Table.Td>
+                        <Button onClick={() => openEdit(item)}>Изменить</Button>{' '}
+                        {item.lotsCount > 0 ? (
+                          <Muted>Удаление недоступно из-за связи с лотами</Muted>
+                        ) : (
+                          <Button
+                            onClick={() => {
+                              setDeleteComment('');
+                              setDeleteError(null);
+                              setItemToDelete(item);
+                            }}
+                          >
+                            Удалить
+                          </Button>
+                        )}
+                      </Table.Td>
+                    )}
                     <Table.Td>{item.rarity ?? <Muted>—</Muted>}</Table.Td>
                     <Table.Td>
                       {item.isArchboss ? <Badge tone="accent">Архибосс</Badge> : <Muted>—</Muted>}
@@ -296,22 +330,6 @@ export default function AuctionPage() {
                       {item.defaultStartPrice ?? <Muted>0</Muted>}
                     </Table.Td>
                     <Table.Td className="tabular-nums">{item.lotsCount}</Table.Td>
-                    {canManage && (
-                      <Table.Td className="whitespace-nowrap">
-                        <Button onClick={() => openEdit(item)}>Изменить</Button>{' '}
-                        <Button
-                          disabled={item.lotsCount > 0 || deletingId === item.id}
-                          title={
-                            item.lotsCount > 0
-                              ? 'Предмет используется в лотах — удаление запрещено'
-                              : undefined
-                          }
-                          onClick={() => void remove(item)}
-                        >
-                          {deletingId === item.id ? 'Удаление…' : 'Удалить'}
-                        </Button>
-                      </Table.Td>
-                    )}
                   </tr>
                 ))}
                 {visible.length === 0 && (
@@ -327,7 +345,31 @@ export default function AuctionPage() {
         </Card>
       )}
 
-      {form && (
+      {canManage && itemToDelete && (
+        <ConfirmDialog
+          title="Удалить предмет?"
+          confirmLabel={deleting ? 'Удаление…' : 'Удалить предмет'}
+          confirmDisabled={deleteComment.trim().length < 3}
+          busy={deleting}
+          error={deleteError}
+          onConfirm={() => void remove()}
+          onCancel={() => setItemToDelete(null)}
+        >
+          <p>«{itemToDelete.name}» исчезнет из справочника и из желаемых предметов игроков.</p>
+          <Field label="Причина удаления">
+            <Input
+              className="w-full"
+              value={deleteComment}
+              onChange={(e) => setDeleteComment(e.target.value)}
+              minLength={3}
+              maxLength={500}
+              disabled={deleting}
+            />
+          </Field>
+        </ConfirmDialog>
+      )}
+
+      {canManage && form && (
         <Modal
           title={form.id ? 'Изменить предмет' : 'Новый предмет'}
           onClose={() => !saving && setForm(null)}
@@ -416,6 +458,17 @@ export default function AuctionPage() {
                 ))}
               </div>
             </Field>
+            {form.id && (
+              <Field label="Причина изменения">
+                <Input
+                  className="w-full"
+                  value={form.comment}
+                  onChange={(e) => setForm({ ...form, comment: e.target.value })}
+                  minLength={3}
+                  maxLength={500}
+                />
+              </Field>
+            )}
             {form.roles.length === 0 && <ErrorText>Выберите, кому нужен предмет</ErrorText>}
             {formError && <ErrorText>{formError}</ErrorText>}
             <div className="mt-2 flex justify-end gap-2">
@@ -423,7 +476,12 @@ export default function AuctionPage() {
                 Отмена
               </Button>
               <Button
-                disabled={saving || form.roles.length === 0 || form.name.trim() === ''}
+                disabled={
+                  saving ||
+                  form.roles.length === 0 ||
+                  form.name.trim() === '' ||
+                  (form.id !== null && form.comment.trim().length < 3)
+                }
                 onClick={() => void save()}
               >
                 {saving ? 'Сохранение…' : 'Сохранить'}

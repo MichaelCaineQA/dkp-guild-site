@@ -75,6 +75,9 @@ const inputs: Record<string, unknown> = {
   CloseLotEarly: shared.closeLotEarlySchema,
   AssignWinner: shared.assignWinnerSchema,
   LootLogQuery: shared.lootLogQuerySchema,
+  ItemInput: shared.itemInputSchema,
+  UpdateItemInput: shared.itemUpdateInputSchema,
+  RemoveItemInput: shared.itemRemoveInputSchema,
 };
 // Не разворачиваем union всех Zod-типов shared в типах конвертера.
 function convert(schema: unknown): SchemaObject {
@@ -767,20 +770,6 @@ export const schemas: Record<string, SchemaObject> = {
       description: 'Сколько раз предмет выставлялся лотами; занятый предмет не удаляется.',
     },
   }),
-  ItemInput: object(
-    {
-      name: { type: 'string', minLength: 1, maxLength: 80 },
-      rarity: { ...str, nullable: true, maxLength: 40 },
-      slot: { ...str, nullable: true, maxLength: 40 },
-      isArchboss: {
-        type: 'boolean',
-        description: 'Отметка «Архибосс» (#208); отсутствие — обычный предмет.',
-      },
-      targetRoles: array({ type: 'string', enum: ['ALL', 'DPS', 'HEALER', 'TANK'] }),
-      defaultStartPrice: { type: 'integer', nullable: true, minimum: 0, maximum: 1000000 },
-    },
-    ['name', 'targetRoles'],
-  ),
 };
 const manualAmount = schemas.ManualDkp.properties?.amount as SchemaObject;
 manualAmount.not = { enum: [0] };
