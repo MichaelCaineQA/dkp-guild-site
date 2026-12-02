@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  DEFAULT_RAID_LEAD_BONUS_PERCENT,
   EVENT_TRANSITIONS,
   can,
   canCreateEvent,
@@ -72,6 +73,7 @@ export interface EventDetail extends EventRow {
 
 /** Строка ивента, как её отдаёт БД: без вычисляемого состояния набора. */
 type StoredEvent = Omit<EventDetail, 'signups'> & {
+  raidLeadBonusPercent: number;
   eventType: { name: string };
   raidLead: { nickname: string };
 };
@@ -149,6 +151,7 @@ export interface EventsDb {
         startsAt: Date;
         endsAt: Date;
         dkpReward: number;
+        raidLeadBonusPercent: number;
         raidLeadId: string;
         creatorId?: string | null;
         place?: string | null;
@@ -516,6 +519,9 @@ export class EventsService {
     const voluntary = input.participation === 'VOLUNTARY';
     const raidLeadId = voluntary ? actor.memberId! : input.raidLeadId!;
     const dkpReward = voluntary ? 0 : input.dkpReward!;
+    const raidLeadBonusPercent = voluntary
+      ? 0
+      : (input.raidLeadBonusPercent ?? DEFAULT_RAID_LEAD_BONUS_PERCENT);
     await this.mustExistEventType(input.eventTypeId);
     await this.mustExistMember(raidLeadId);
     this.assertValidRange(input.startsAt, input.endsAt);
@@ -532,6 +538,7 @@ export class EventsService {
           startsAt: input.startsAt,
           endsAt: input.endsAt,
           dkpReward,
+          raidLeadBonusPercent,
           raidLeadId,
           creatorId: actor.memberId,
           place: input.place ?? null,
@@ -575,6 +582,7 @@ export class EventsService {
     // поэтому плата и РЛ присутствуют.
     const raidLeadId = input.raidLeadId!;
     const dkpReward = input.dkpReward!;
+    const raidLeadBonusPercent = input.raidLeadBonusPercent ?? DEFAULT_RAID_LEAD_BONUS_PERCENT;
     await this.mustExistEventType(input.eventTypeId);
     await this.mustExistMember(raidLeadId);
     this.assertValidRange(input.startsAt, input.endsAt);
@@ -598,6 +606,7 @@ export class EventsService {
         mode: input.mode,
         participation: 'MANDATORY' as const,
         dkpReward,
+        raidLeadBonusPercent,
         raidLeadId,
         creatorId: actor.memberId,
         place: input.place ?? null,
@@ -859,7 +868,9 @@ export class EventsService {
           ...(finishing && !voluntary ? { raidLeadBonusEnabled: true } : {}),
         },
       });
-      if (finishing && !voluntary) await awardRaidLeadBonus(tx.dkpEntry, id, current.raidLeadId);
+      if (finishing && !voluntary) {
+        await awardRaidLeadBonus(tx.dkpEntry, id, current.raidLeadId, current.raidLeadBonusPercent);
+      }
       await this.audit(
         actor,
         'EVENT_STATUS_CHANGE',

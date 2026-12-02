@@ -39,6 +39,7 @@ const createEventBaseSchema = z.object({
   startsAt: z.coerce.date(),
   endsAt: z.coerce.date(),
   dkpReward: z.int32().positive().optional(),
+  raidLeadBonusPercent: z.number().int().min(0).max(100).optional(),
   raidLeadId: z.string().min(1).optional(),
   /** Лимит мест набора (#353) — только добровольным ивентам, без поля безлимит. */
   signupLimit: z.int32().positive().optional(),
@@ -59,6 +60,7 @@ function validateParticipation(
     participation: 'MANDATORY' | 'VOLUNTARY';
     scope: EventScopeInput['scope'];
     dkpReward?: number;
+    raidLeadBonusPercent?: number;
     raidLeadId?: string;
     signupLimit?: number;
     signupOpen?: boolean;
@@ -77,6 +79,12 @@ function validateParticipation(
         code: z.ZodIssueCode.custom,
         path: ['dkpReward'],
         message: 'У добровольного ивента нет платы ДКП',
+      });
+    if (input.raidLeadBonusPercent !== undefined)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['raidLeadBonusPercent'],
+        message: 'У добровольного ивента нет бонуса РЛ',
       });
   } else {
     if (input.signupLimit !== undefined)

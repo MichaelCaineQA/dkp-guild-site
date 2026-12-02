@@ -246,22 +246,34 @@ suite('Чек-ин: настоящие транзакции PostgreSQL и append
 
     expect(await bonuses()).toEqual([{ memberId, amount: 3 }]);
   });
-  it('после финального кода доплачивает разницу до 10% полной платы', async () => {
-    await db.event.update({ where: { id: eventId }, data: { dkpReward: 50 } });
-    await start();
-    await checkin.submit(eventId, rlId, { code: await code() });
-    await finish();
-    const endCode = await code();
+  it.each([
+    [10, [2, 3]],
+    [20, [5, 5]],
+  ])(
+    'после финального кода доплачивает разницу до %i%% полной платы',
+    async (raidLeadBonusPercent, expectedBonuses) => {
+      await db.event.update({
+        where: { id: eventId },
+        data: { dkpReward: 50, raidLeadBonusPercent },
+      });
+      await start();
+      await checkin.submit(eventId, rlId, { code: await code() });
+      await finish();
+      const endCode = await code();
 
-    await checkin.submit(eventId, rlId, { code: endCode });
-    await expect(checkin.submit(eventId, rlId, { code: endCode })).rejects.toThrow(
-      ConflictException,
-    );
+      await checkin.submit(eventId, rlId, { code: endCode });
+      await expect(checkin.submit(eventId, rlId, { code: endCode })).rejects.toThrow(
+        ConflictException,
+      );
 
-    expect((await bonuses()).map((entry) => entry.amount).sort()).toEqual([2, 3]);
-  });
-  it('поздняя ручная отметка начисляет бонус РЛ, который до этого не отметился', async () => {
-    await db.event.update({ where: { id: eventId }, data: { dkpReward: 50 } });
+      expect((await bonuses()).map((entry) => entry.amount).sort()).toEqual(expectedBonuses);
+    },
+  );
+  it('поздняя ручная отметка начисляет бонус по ставке ивента', async () => {
+    await db.event.update({
+      where: { id: eventId },
+      data: { dkpReward: 50, raidLeadBonusPercent: 20 },
+    });
     await start();
     await finish();
     expect(await bonuses()).toEqual([]);
@@ -273,7 +285,26 @@ suite('Чек-ин: настоящие транзакции PostgreSQL и append
       'MEMBER',
     );
 
-    expect(await bonuses()).toEqual([{ memberId: rlId, amount: 3 }]);
+    expect(await bonuses()).toEqual([{ memberId: rlId, amount: 5 }]);
+  });
+  it('при ставке 0% обе отметки РЛ дают только ДКП за посещение', async () => {
+    await db.event.update({
+      where: { id: eventId },
+      data: { dkpReward: 50, raidLeadBonusPercent: 0 },
+    });
+    await start();
+    await checkin.submit(eventId, rlId, { code: await code() });
+    await finish();
+    await checkin.submit(eventId, rlId, { code: await code() });
+
+    const entries = await db.dkpEntry.findMany({
+      where: { eventId, memberId: rlId },
+      select: { type: true, amount: true },
+    });
+    expect(entries).toEqual([
+      { type: 'CHECKIN_EARN', amount: 25 },
+      { type: 'CHECKIN_EARN', amount: 25 },
+    ]);
   });
   it('финальное окно закрывается через windowSec: поздний код — 409 без траты попытки', async () => {
     await start();

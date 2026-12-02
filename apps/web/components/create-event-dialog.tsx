@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
+  DEFAULT_RAID_LEAD_BONUS_PERCENT,
   canCreateEvent,
   createEventApiSchema,
   createEventSeriesSchema,
@@ -136,6 +137,7 @@ export function CreateEventDialog({
         : {
             raidLeadId: data.get('raidLeadId'),
             dkpReward: Number(data.get('dkpReward')),
+            raidLeadBonusPercent: Number(data.get('raidLeadBonusPercent')),
           }),
       startsAt,
       endsAt,
@@ -281,6 +283,17 @@ export function CreateEventDialog({
             <>
               <Field label="Плата ДКП">
                 <Input name="dkpReward" type="number" required min="1" step="1" />
+              </Field>
+              <Field label="Бонус РЛ, %">
+                <Input
+                  name="raidLeadBonusPercent"
+                  type="number"
+                  required
+                  min="0"
+                  max="100"
+                  step="1"
+                  defaultValue={DEFAULT_RAID_LEAD_BONUS_PERCENT}
+                />
               </Field>
               <Field label="Рейд-лид">
                 <Select name="raidLeadId" required defaultValue="">

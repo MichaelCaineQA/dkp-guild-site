@@ -26,7 +26,9 @@ export async function awardRaidLeadBonus(
   ledger: RaidLeadBonusLedger,
   eventId: string,
   memberId: string,
+  percent: number,
 ): Promise<void> {
+  if (percent === 0) return;
   const entries = await ledger.findMany({
     where: { eventId, memberId, type: { in: ['CHECKIN_EARN', 'RAID_LEAD_BONUS'] } },
   });
@@ -37,7 +39,7 @@ export async function awardRaidLeadBonus(
     if (entry.type === 'RAID_LEAD_BONUS') awarded += entry.amount;
   }
 
-  const amount = raidLeadBonusAmount(checkInDkp) - awarded;
+  const amount = raidLeadBonusAmount(checkInDkp, percent) - awarded;
   if (amount <= 0) return;
   await ledger.create({
     data: {

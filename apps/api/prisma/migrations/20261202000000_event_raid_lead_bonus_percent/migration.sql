@@ -1,0 +1,1 @@
+ALTER TABLE "Event" ADD COLUMN "raidLeadBonusPercent" INTEGER NOT NULL DEFAULT 10;

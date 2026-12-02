@@ -79,6 +79,7 @@ export interface CheckInDb {
           dkpReward: number;
           raidLeadId: string;
           raidLeadBonusEnabled?: boolean;
+          raidLeadBonusPercent: number;
           creatorId?: string | null;
           participation?: 'MANDATORY' | 'VOLUNTARY';
         })
@@ -334,7 +335,7 @@ export class CheckInService {
           },
         });
         if (event.raidLeadBonusEnabled && event.raidLeadId === memberId) {
-          await awardRaidLeadBonus(this.db.dkpEntry, eventId, memberId);
+          await awardRaidLeadBonus(this.db.dkpEntry, eventId, memberId, event.raidLeadBonusPercent);
         }
       }
     }

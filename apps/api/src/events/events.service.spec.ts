@@ -21,6 +21,7 @@ interface EventRecord {
   startsAt: Date;
   endsAt: Date;
   dkpReward: number;
+  raidLeadBonusPercent: number;
   raidLeadId: string;
   creatorId?: string | null;
   place: string | null;
@@ -76,6 +77,7 @@ function makeDb(seed: Array<Partial<EventRecord> & { id: string }> = []) {
     startsAt: new Date('2026-03-03T17:00:00Z'),
     endsAt: new Date('2026-03-03T19:00:00Z'),
     dkpReward: 10,
+    raidLeadBonusPercent: 10,
     raidLeadId: 'm-rl',
     place: null,
     notes: null,
@@ -173,6 +175,7 @@ function makeDb(seed: Array<Partial<EventRecord> & { id: string }> = []) {
           startsAt: data.startsAt,
           endsAt: data.endsAt,
           dkpReward: data.dkpReward,
+          raidLeadBonusPercent: data.raidLeadBonusPercent,
           raidLeadId: data.raidLeadId,
           creatorId: data.creatorId,
           place: data.place ?? null,
@@ -384,6 +387,19 @@ describe('EventsService.create', () => {
     expect((await service.getOne(id)).name).toBe('Вечерний поход');
     await service.update(id, { name: 'Новый поход' }, ACTOR, 'GUILD_LEADER');
     expect((await service.getOne(id)).name).toBe('Новый поход');
+  });
+
+  it.each([
+    [undefined, 10],
+    [0, 0],
+    [20, 20],
+  ])('при создании со ставкой %s сохраняет %i%% бонуса РЛ', async (input, stored) => {
+    const { db, events } = makeDb();
+    const service = new EventsService(db);
+
+    await service.create(createBody({ raidLeadBonusPercent: input }), ACTOR);
+
+    expect(events[0].raidLeadBonusPercent).toBe(stored);
   });
 
   it('неизвестный тип ивента — 404', async () => {
@@ -602,6 +618,22 @@ describe('EventsService.createSeries / deleteSeries', () => {
     expect(series).toHaveLength(8);
     expect(series.every((event) => event.creatorId === ACTOR.memberId)).toBe(true);
     expect(audit[0]).toMatchObject({ action: 'EVENT_SERIES_CREATE', entityId: result.seriesId });
+  });
+
+  it('сохраняет ставку бонуса РЛ во всех ивентах серии', async () => {
+    const { db, events } = makeDb();
+    const service = new EventsService(db);
+
+    await service.createSeries(
+      {
+        ...createBody({ raidLeadBonusPercent: 0 }),
+        repeat: 'DAILY',
+        until: '2026-03-04T23:59:59Z',
+      },
+      ACTOR,
+    );
+
+    expect(events.map((event) => event.raidLeadBonusPercent)).toEqual([0, 0]);
   });
 
   it('серия удаляется целиком, пока все PLANNED', async () => {
