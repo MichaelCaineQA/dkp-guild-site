@@ -9,6 +9,9 @@ overrides:
   '@prisma/config>deepmerge-ts': '^8.0.0'
   # ReDoS в Schema.TemplateLiteral (high, GHSA); патч >=3.22.1 (упал audit в CI #255).
   'effect': '^3.22.1'
+  # Socket.IO фиксирует версии ws, затронутые GHSA-37g9-w4hg-h9qr.
+  'engine.io-client>ws': '^8.23.1'
+  'socket.io-adapter>ws': '^8.23.1'
 
 # Разрешённые postinstall-скрипты (pnpm 12 по умолчанию блокирует все)
 allowBuilds:
