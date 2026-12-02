@@ -375,6 +375,7 @@ export default function AuctionPage() {
             </Field>
             <Field label="Слот">
               <Select
+                aria-label="Слот"
                 value={form.slot}
                 onChange={(e) => setForm({ ...form, slot: e.target.value })}
               >
@@ -384,6 +385,11 @@ export default function AuctionPage() {
                     {slot}
                   </option>
                 ))}
+                {form.slot && !ITEM_SLOTS.some((slot) => slot === form.slot) && (
+                  <option value={form.slot} disabled>
+                    {form.slot} (сохранённый слот)
+                  </option>
+                )}
               </Select>
             </Field>
             <Field label="Рекомендованная стартовая цена">
