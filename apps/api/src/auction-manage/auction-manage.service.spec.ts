@@ -429,6 +429,30 @@ describe('AuctionManageService: перезапуск (issue #386, план 6, п
     );
   });
 
+  it('повторный перезапуск — новый раунд: снимать уже нечего, аудит о каждом запросе', async () => {
+    const { db, auctions, bids, audit } = makeDb({
+      bids: [{ memberId: 'm-2', amount: 100, fullCost: 150 }],
+    });
+    const later = new Date(NOW.getTime() + 30_000);
+    const first = await service(db).restart('a-1', { comment: 'переигрываем' }, LEADER);
+    // Идемпотентного ключа нет: запрос всегда требует нового подтверждения с причиной.
+    const second = await new AuctionManageService(db, () => later).restart(
+      'a-1',
+      { comment: 'ещё раз' },
+      LEADER,
+    );
+
+    expect(first.lot.endsAt).toBe(new Date(NOW.getTime() + LOT.durationSec * 1000).toISOString());
+    expect(second.lot.endsAt).toBe(
+      new Date(later.getTime() + LOT.durationSec * 1000).toISOString(),
+    );
+    expect(bids).toHaveLength(0);
+    expect(audit).toHaveLength(2);
+    expect(String(audit[0]!.comment)).toContain('снято ставок 1, ведущая — Целитель (100 ДКП)');
+    expect(String(audit[1]!.comment)).toContain('ставок в прежнем раунде не было');
+    expect(stored(auctions)).toMatchObject({ roundStartedAt: later });
+  });
+
   it('лот ивента и отдельный лот перезапускает резервный админ без Member', async () => {
     for (const eventId of ['e-1', null]) {
       const { db, auctions } = makeDb({
