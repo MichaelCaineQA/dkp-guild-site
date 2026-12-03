@@ -36,6 +36,7 @@ export function CreateEventDialog({
   const participation =
     canMandatory && canVoluntary ? selectedMode : canMandatory ? 'MANDATORY' : 'VOLUNTARY';
   const voluntary = participation === 'VOLUNTARY';
+  const requiresRaidLead = !voluntary || (!!user?.isAdmin && !user.memberId);
   const [signupOpen, setSignupOpen] = useState(true);
   const [types, setTypes] = useState<Array<{ id: string; name: string }>>([]);
   const [members, setMembers] = useState<Array<{ id: string; nickname: string }>>([]);
@@ -119,14 +120,13 @@ export function CreateEventDialog({
     if (busy || loading || !canCreate) return;
     setError('');
     const data = new FormData(event.currentTarget);
-    // Добровольный ивент (#351): без платы ДКП, РЛ и повторов — организатором
-    // становится создатель, серия запрещена; есть лимит мест и «Открытая запись».
     const input = {
       ...(voluntary ? { scope: 'GUILD', kpId: null, packId: null } : scope),
       name: data.get('name'),
       eventTypeId: data.get('eventTypeId'),
       mode: data.get('mode'),
       participation,
+      ...(requiresRaidLead ? { raidLeadId: data.get('raidLeadId') } : {}),
       ...(voluntary
         ? {
             ...(Number(data.get('signupLimit')) > 0
@@ -135,7 +135,6 @@ export function CreateEventDialog({
             signupOpen,
           }
         : {
-            raidLeadId: data.get('raidLeadId'),
             dkpReward: Number(data.get('dkpReward')),
             raidLeadBonusPercent: Number(data.get('raidLeadBonusPercent')),
           }),
@@ -254,7 +253,9 @@ export function CreateEventDialog({
           {voluntary && (
             <Muted>
               Открытый набор без обязаловки: без платы ДКП и повторов, для всей гильдии.
-              Организатором станете вы.
+              {requiresRaidLead
+                ? ' Выберите рейд-лида из состава гильдии.'
+                : ' Организатором станете вы.'}
             </Muted>
           )}
           <Field label="Начало">
@@ -295,21 +296,23 @@ export function CreateEventDialog({
                   defaultValue={DEFAULT_RAID_LEAD_BONUS_PERCENT}
                 />
               </Field>
-              <Field label="Рейд-лид">
-                <Select name="raidLeadId" required defaultValue="">
-                  <option value="" disabled>
-                    Выберите участника
-                  </option>
-                  {members.map((member) => (
-                    <option key={member.id} value={member.id}>
-                      {member.nickname}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <EventScopeFields value={scope} groups={groups} onChange={setScope} />
             </>
           )}
+          {requiresRaidLead && (
+            <Field label="Рейд-лид">
+              <Select name="raidLeadId" required defaultValue="">
+                <option value="" disabled>
+                  Выберите участника
+                </option>
+                {members.map((member) => (
+                  <option key={member.id} value={member.id}>
+                    {member.nickname}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
+          {!voluntary && <EventScopeFields value={scope} groups={groups} onChange={setScope} />}
           {voluntary && (
             <>
               <Field label="Лимит мест (необязательно)">
@@ -396,7 +399,7 @@ export function CreateEventDialog({
             </>
           )}
         </fieldset>
-        {!loading && (!types.length || (!voluntary && !members.length)) && (
+        {!loading && (!types.length || (requiresRaidLead && !members.length)) && (
           <Muted>Для создания нужны тип ивента и хотя бы один участник гильдии.</Muted>
         )}
         {error && (
@@ -409,7 +412,11 @@ export function CreateEventDialog({
             type="submit"
             variant="primary"
             disabled={
-              busy || loading || !types.length || (!voluntary && !members.length) || !!previewError
+              busy ||
+              loading ||
+              !types.length ||
+              (requiresRaidLead && !members.length) ||
+              !!previewError
             }
           >
             {busy ? 'Сохранение…' : 'Принять'}

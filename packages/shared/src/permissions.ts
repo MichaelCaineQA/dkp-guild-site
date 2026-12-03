@@ -149,11 +149,10 @@ export function isVoluntaryOrganizer(actor: PermissionActor, target: PermissionT
 /**
  * Право на создание ивента (issue #351): обязательные — по-прежнему
  * Глава/Админ/Офицер (events.manage); добровольный может открыть любой
- * активный участник гильдии, организатором становится он сам — поэтому без
- * привязанного Member (резервный админ) добровольный ивент создать нельзя.
+ * активный участник гильдии или резервный админ, который назначает РЛ.
  */
 export function canCreateEvent(actor: PermissionActor, participation: EventParticipation): boolean {
-  if (participation === 'VOLUNTARY') return !!actor.memberId;
+  if (participation === 'VOLUNTARY') return !!actor.memberId || !!actor.isAdmin;
   return can(actor, 'events.manage');
 }
 

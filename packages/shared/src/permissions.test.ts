@@ -201,9 +201,8 @@ describe('добровольные ивенты: организатор и со�
     expect(canCreateEvent(actor({ rank: 'OFFICER' }), 'MANDATORY')).toBe(true);
     expect(canCreateEvent(actor({ rank: 'MEMBER' }), 'MANDATORY')).toBe(false);
     expect(canCreateEvent(actor({ rank: 'MEMBER' }), 'VOLUNTARY')).toBe(true);
-    // резервный админ без Member не может быть организатором
     expect(canCreateEvent(actor({ rank: null, memberId: null, isAdmin: true }), 'VOLUNTARY')).toBe(
-      false,
+      true,
     );
   });
 });
