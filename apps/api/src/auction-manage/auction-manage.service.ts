@@ -11,9 +11,12 @@ import {
   cancelLotSchema,
   canDecideLotOutcome,
   checkLotExtendAllowed,
+  checkLotRestartAllowed,
   closeLotEarlySchema,
   extendedEndsAt,
   extendLotSchema,
+  restartLotSchema,
+  restartedLotTimers,
   winningBid,
   type AuctionLotRow,
   type ItemTargetRole,
@@ -60,6 +63,8 @@ interface StoredAuction {
   targetRoles: ItemTargetRole[];
   firstBidAt: Date | null;
   endsAt: Date | null;
+  /** Начало текущего раунда после «Начать заново» (#386); null — раунд первый. */
+  roundStartedAt: Date | null;
   createdAt: Date;
   lootDrop: { id: string; eventId: string | null; item: { name: string } };
   bids: StoredBid[];
@@ -68,6 +73,8 @@ interface StoredAuction {
 
 /** Минимальный интерфейс БД — для юнит-тестов без Prisma. */
 export interface ManageTx {
+  /** Блокировка строки лота (SELECT … FOR UPDATE) — до чтения и проверок. */
+  $queryRaw(query: TemplateStringsArray, ...values: unknown[]): Promise<unknown>;
   auction: {
     findUnique(args: {
       where: { id: string };
@@ -79,8 +86,18 @@ export interface ManageTx {
     }): Promise<StoredAuction | null>;
     update(args: {
       where: { id: string };
-      data: { status?: 'CLOSED' | 'CANCELLED'; endsAt?: Date };
+      data: {
+        status?: 'CLOSED' | 'CANCELLED';
+        /** Сброс таймеров перезапуска (#386): у живой раздачи endsAt пуст до первой ставки. */
+        endsAt?: Date | null;
+        firstBidAt?: Date | null;
+        roundStartedAt?: Date | null;
+      };
     }): Promise<StoredAuction>;
+  };
+  bid: {
+    /** Ставки прежнего раунда снимаются перезапуском (#386). */
+    deleteMany(args: { where: { auctionId: string } }): Promise<unknown>;
   };
   lootAward: {
     create(args: {
@@ -140,16 +157,18 @@ export interface ManageActor {
 }
 
 /**
- * Ручное управление лотом и аудит (issue #96, план 2.4/2.6/2.9/6, п. 8–10).
+ * Ручное управление лотом и аудит (issue #96 и #386, план 2.4/2.6/2.9/6,
+ * п. 8–10).
  *
- * Продлить и отменить лот могут управляющие ивента (events.conduct по ивенту
- * лота — Глава/Админ, любой Офицер, назначенный РЛ); лоты продолжают
- * торги независимо от статуса ивента (план 2.4), поэтому статус ивента их
- * не ограничивает. Досрочно завершить лот и назначить победителя вручную
- * может только Глава/Админ (план 6, п. 8): получатель — любой игрок, цена
- * произвольная (включая 0), без наценки; списание сразу и может увести баланс
- * в минус. При смене победителя завершённого лота прежнему возвращается
- * уплаченная сумма новой записью журнала, получение передаётся новому.
+ * Продлить лот могут управляющие ивента (events.conduct по ивенту лота —
+ * Глава/Админ, любой Офицер, назначенный РЛ); лоты продолжают торги независимо
+ * от статуса ивента (план 2.4), поэтому статус ивента их не ограничивает.
+ * Отменить лот и начать его заново может только Глава/Админ (#386) — как и
+ * досрочно завершить лот и назначить победителя вручную (план 6, п. 8):
+ * получатель — любой игрок, цена произвольная (включая 0), без наценки;
+ * списание сразу и может увести баланс в минус. При смене победителя
+ * завершённого лота прежнему возвращается уплаченная сумма новой записью
+ * журнала, получение передаётся новому.
  *
  * Каждое действие — сериализуемая транзакция с повтором при гонке (ставка
  * или закрытие свипером успеют раньше — статус перечитывается и действие
@@ -206,15 +225,19 @@ export class AuctionManageService {
     return result;
   }
 
-  /** Отмена действующего лота (план 6, п. 8): заморозки снимаются, списаний нет. */
+  /**
+   * Отмена действующего лота (план 6, п. 8) — только Глава/Админ (#386):
+   * заморозки снимаются вместе с выходом лота из открытых, списаний нет.
+   */
   async cancel(auctionId: string, body: unknown, actor: ManageActor): Promise<LotManageResult> {
     const parsed = cancelLotSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException(parsed.error.issues[0]?.message ?? 'Укажите причину отмены');
     }
     const result = await serializable(this.db, async (tx) => {
+      await this.lockLot(tx, auctionId);
       const auction = await this.mustLoadLot(tx, auctionId);
-      await this.assertCanConduct(tx, auction, actor, 'Отменить лот');
+      this.assertCanDecide(actor, 'Отменить лот');
       if (auction.status !== 'OPEN')
         throw new ConflictException('Отменить можно только действующий лот');
 
@@ -238,6 +261,87 @@ export class AuctionManageService {
     });
     // Отмена — событие закрытия после фиксации (issue #97).
     this.events.lotClosed(auctionId, null, 'CANCELLED');
+    return result;
+  }
+
+  /**
+   * «Начать заново» действующий лот (issue #386, план 6, п. 3 и 8) — только
+   * Глава/Админ: торги переигрываются тем же лотом, предметом, связью
+   * с ивентом и зафиксированными условиями. Ставки прежнего раунда снимаются,
+   * и заморозка уходит вместе с ними (как при блокировке участника, #149) —
+   * следующая ставка принимается от стартовой цены. Длинный лот отсчитывает
+   * исходную длительность от перезапуска, живая раздача снова ждёт первую
+   * ставку; продления и анти-снайп прежнего раунда сбрасываются. Дата
+   * создания не меняется, поэтому ожидание первой ставки считается от начала
+   * нового раунда (roundStartedAt). Победителя и списаний нет.
+   */
+  async restart(auctionId: string, body: unknown, actor: ManageActor): Promise<LotManageResult> {
+    const parsed = restartLotSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(
+        parsed.error.issues[0]?.message ?? 'Укажите причину перезапуска',
+      );
+    }
+    const result = await serializable(this.db, async (tx) => {
+      await this.lockLot(tx, auctionId);
+      // Время — после ожидания конкурента: окончание длинного лота не должно
+      // отставать на время блокировки.
+      const now = this.now();
+      const auction = await this.mustLoadLot(tx, auctionId);
+      this.assertCanDecide(actor, 'Начать лот заново');
+      const timerKind: LotTimerKind = auction.timerFromFirstBid ? 'FIRST_BID' : 'OPENING';
+      const rejection = checkLotRestartAllowed(
+        {
+          status: auction.status as LotStatus,
+          timerKind,
+          endsAt: auction.endsAt,
+          firstBidAt: auction.firstBidAt,
+          noBidTimeoutSec: auction.noBidTimeoutSec,
+          createdAt: auction.createdAt,
+          roundStartedAt: auction.roundStartedAt,
+        },
+        now,
+      );
+      if (rejection === 'LOT_NOT_OPEN')
+        throw new ConflictException('Начать заново можно только действующий лот');
+      if (rejection === 'LOT_ENDING')
+        throw new ConflictException('Время торгов истекло — лот закрывается');
+
+      const itemName = auction.lootDrop.item.name;
+      const top = winningBid(auction.bids);
+      if (auction.bids.length > 0) {
+        await tx.bid.deleteMany({ where: { auctionId } });
+      }
+      const timers = restartedLotTimers({ timerKind, durationSec: auction.durationSec }, now);
+      const updated = await tx.auction.update({
+        where: { id: auctionId },
+        data: {
+          firstBidAt: timers.firstBidAt,
+          endsAt: timers.endsAt,
+          roundStartedAt: timers.roundStartedAt,
+        },
+      });
+      // Аудит хранит сводку снятого раунда: сами ставки после перезапуска не сохраняются.
+      const round = top
+        ? `снято ставок ${auction.bids.length}, ведущая — ${top.member.nickname} (${top.amount} ДКП)`
+        : 'ставок в прежнем раунде не было';
+      const clock =
+        timerKind === 'FIRST_BID'
+          ? 'таймер торгов стартует с первой ставки'
+          : `длинный лот ${auction.durationSec} сек от перезапуска`;
+      await this.audit(
+        tx,
+        actor,
+        'AUCTION_RESTART',
+        auctionId,
+        `Лот «${itemName}» начат заново: ${round}; ${clock}`,
+        parsed.data.comment,
+      );
+      return this.result(updated, null, null, false);
+    });
+    // Перезапуск — после фиксации (issue #97): комнате уходит свежий срез
+    // с новыми таймерами и пустой историей ставок.
+    this.events.lotRestarted(auctionId);
     return result;
   }
 
@@ -509,7 +613,18 @@ export class AuctionManageService {
   }
 
   /**
-   * Продление/отмена — управляющим ивента лота (план 2.6 и 6, п. 8).
+   * Строка лота блокируется до чтения и проверок — той же командой, что
+   * начинает приём ставки (#161). Ставка и ручное действие выстраиваются
+   * в очередь, а не гонятся: снятие ставок и сброс таймеров перезапуска
+   * либо уходят раньше ставки, либо перечитывают её состояние на повторе.
+   */
+  private async lockLot(tx: ManageTx, auctionId: string): Promise<void> {
+    await tx.$queryRaw`SELECT "id" FROM "Auction" WHERE "id" = ${auctionId} FOR UPDATE`;
+  }
+
+  /**
+   * Продление — управляющим ивента лота (план 2.6 и 6, п. 8): матрица прав
+   * продления не менялась, #386 перевёл на Главу/Админа только отмену.
    * Лот вне ивента (#137): ивента и РЛ нет — управляют Глава/Админ.
    */
   private async assertCanConduct(
@@ -534,7 +649,10 @@ export class AuctionManageService {
     if (!allowed) throw new ForbiddenException(`${action} может управляющий ивента`);
   }
 
-  /** Досрочное завершение и ручной победитель — только Глава/Админ (план 6, п. 8). */
+  /**
+   * Отмена, перезапуск, досрочное завершение и ручной победитель — только
+   * Глава/Админ (план 6, п. 8; отмена и перезапуск — #386).
+   */
   private assertCanDecide(actor: ManageActor, action: string) {
     if (!canDecideLotOutcome({ rank: actor.rank as never, isAdmin: actor.isAdmin })) {
       throw new ForbiddenException(`${action} может только Глава или Админ`);

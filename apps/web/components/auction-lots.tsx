@@ -10,13 +10,28 @@ import {
   LOT_STATUS_LABELS,
   type AuctionListRow,
   type AuctionListStatus,
+  type AuctionLotRow,
+  type BidRow,
   type CombatRole,
+  type LotManageResult,
   type LotTimerKind,
 } from '@dkp/shared';
 import { api } from '../lib/api';
 import { useAuctionLot } from '../lib/use-auction-lot';
 import { CreateLotDialog } from './create-lot-dialog';
-import { Badge, Button, Card, ErrorText, Input, Modal, Muted, SectionTitle, Table } from './ui';
+import { describeLotManage, useLotManage, type LotManageKind } from './lot-manage';
+import {
+  Badge,
+  Button,
+  Card,
+  ErrorText,
+  Input,
+  Modal,
+  Muted,
+  Notice,
+  SectionTitle,
+  Table,
+} from './ui';
 
 type StatusTab = AuctionListStatus;
 
@@ -67,17 +82,21 @@ function errorMessage(error: unknown, fallback: string): string {
  * Лоты аукциона (issue #98, план 2.4/6 п. 10): вкладки открытых,
  * завершённых и отменённых лотов; карточка лота со ставками, таймером
  * и формой ставки обновляется в реальном времени (#97). Глава/Админ
- * создаёт здесь лот вне ивента — «хранилище гильдии» (#137).
+ * создаёт здесь лот вне ивента — «хранилище гильдии» (#137) — и в карточке
+ * действующего лота начинает торги заново или отменяет лот (#386).
  */
 export function AuctionLots({
   viewerMemberId,
   viewerRole,
   canCreateLot = false,
+  canDecideLot = false,
 }: {
   viewerMemberId: string | null;
   viewerRole: CombatRole | null;
   /** Глава/Админ: кнопка «Создать лот» — лот без ивента (#137). */
   canCreateLot?: boolean;
+  /** Глава/Админ: «Начать заново» и «Отменить лот» в карточке действующего лота (#386). */
+  canDecideLot?: boolean;
 }) {
   const [status, setStatus] = useState<StatusTab>('OPEN');
   const [rows, setRows] = useState<AuctionListRow[] | null>(null);
@@ -153,6 +172,8 @@ export function AuctionLots({
           row={selected}
           viewerMemberId={viewerMemberId}
           viewerRole={viewerRole}
+          canDecideLot={canDecideLot}
+          onChanged={() => void load(status)}
           onClose={() => setSelected(null)}
         />
       )}
@@ -217,20 +238,61 @@ function LotModal({
   row,
   viewerMemberId,
   viewerRole: currentViewerRole,
+  canDecideLot,
+  onChanged,
   onClose,
 }: {
   row: AuctionListRow;
   viewerMemberId: string | null;
   viewerRole: CombatRole | null;
+  /** Глава/Админ: «Начать заново» и «Отменить лот» для действующего лота (#386). */
+  canDecideLot: boolean;
+  /** Ручное действие изменило лот — список перечитывает родитель. */
+  onChanged: () => void;
   onClose: () => void;
 }) {
-  const { state, connection } = useAuctionLot(row.id);
+  const { state, connection, rejoin } = useAuctionLot(row.id);
   const viewerRole = row.myCombatRole === undefined ? currentViewerRole : row.myCombatRole;
-  const lot = state?.lot ?? null;
-  const bids = state?.bids ?? null;
+  /** Итог ручного действия до свежего среза сервера: карточка меняется сразу. */
+  const [applied, setApplied] = useState<{ lot: AuctionLotRow; bids: BidRow[] | null } | null>(
+    null,
+  );
+  const [notice, setNotice] = useState<string | null>(null);
+  // Срез сервера (подтверждение действия, ставка, закрытие) новее локального итога.
+  useEffect(() => {
+    setApplied(null);
+  }, [state]);
+  const lot = applied?.lot ?? state?.lot ?? null;
+  const bids = applied?.bids ?? state?.bids ?? null;
   const winner = state?.winner ?? null;
   const countdown = useCountdown(lot?.endsAt ?? null, state?.serverTime ?? null);
   const status = lot?.status ?? row.status;
+
+  const {
+    openManage,
+    busy: managing,
+    dialog: manageDialog,
+  } = useLotManage({
+    onDone: async (kind: LotManageKind, result: LotManageResult) => {
+      setNotice(describeLotManage(kind, result));
+      // Ответ сервера применяется сразу; срез по подписке подтвердит его следом.
+      setApplied({ lot: result.lot, bids: kind === 'restart' ? [] : null });
+      onChanged();
+      rejoin();
+    },
+    onError: () => {
+      // Лот мог закрыться или отмениться раньше запроса — карточка перечитывается.
+      onChanged();
+      rejoin();
+    },
+  });
+  const startManage = (kind: LotManageKind) =>
+    openManage(kind, {
+      lotId: row.id,
+      itemName: row.itemName,
+      lotStatus: status,
+      timerKind: row.timerKind,
+    });
 
   return (
     <Modal title={`Лот: ${row.itemName}`} onClose={onClose} wide>
@@ -246,6 +308,25 @@ function LotModal({
           )}
           {connection.status === 'connecting' && state && <Muted>Переподключение…</Muted>}
         </div>
+
+        {notice && <Notice tone="success">{notice}</Notice>}
+
+        {/* Ручные действия — только Главе/Админу и только с действующим лотом (#386);
+            остальным роли интерфейс их не показывает, API ответит 403. На узком
+            экране подпись занимает строку целиком, кнопки переносятся ниже. */}
+        {canDecideLot && status === 'OPEN' && (
+          <div className="flex flex-wrap items-center gap-2 rounded border border-(--border) p-3">
+            <div className="basis-full sm:basis-auto">
+              <Muted>Действия с лотом</Muted>
+            </div>
+            <Button disabled={managing} onClick={() => void startManage('restart')}>
+              Начать заново
+            </Button>
+            <Button disabled={managing} onClick={() => void startManage('cancel')}>
+              Отменить лот
+            </Button>
+          </div>
+        )}
 
         <dl className="grid grid-cols-2 gap-x-6 gap-y-1 sm:grid-cols-3">
           <Detail label="Формат" value={TIMER_KIND_LABELS[row.timerKind]} />
@@ -308,7 +389,9 @@ function LotModal({
             <div>Торги завершены без победителя — предмет остаётся в гильдии.</div>
           )
         ) : (
-          <div>Лот отменён управляющим ивента.</div>
+          <div>
+            Лот отменён: ставки не участвуют в торгах, замороженные очки возвращены, списаний нет.
+          </div>
         )}
 
         {status === 'OPEN' && viewerMemberId && (
@@ -332,7 +415,10 @@ function LotModal({
           {bids === null ? (
             <Muted>Загрузка…</Muted>
           ) : bids.length === 0 ? (
-            <Muted>Ставок пока нет — будете первым.</Muted>
+            // «Будете первым» — только действующему лоту: отменённый ставки не примет
+            <Muted>
+              {status === 'OPEN' ? 'Ставок пока нет — будете первым.' : 'Ставок не было.'}
+            </Muted>
           ) : (
             <Table>
               <thead>
@@ -360,6 +446,8 @@ function LotModal({
             </Table>
           )}
         </div>
+
+        {manageDialog}
       </div>
     </Modal>
   );

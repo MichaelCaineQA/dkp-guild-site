@@ -19,6 +19,11 @@ export interface AuctionEventsPort {
   /** Изменение лота без закрытия: продление, ручная смена победителя. */
   lotUpdated(auctionId: string, lot: AuctionLotRow, winner: LotAwardRow | null): void;
   /**
+   * Торги лота начаты заново (issue #386): комнате уходит свежий полный
+   * срез — ставки прежнего раунда сняты, таймеры отсчитываются заново.
+   */
+  lotRestarted(auctionId: string): void;
+  /**
    * Лот закрыт или отменён. Комнате лота gateway отправит свежий полный
    * срез (актуальный статус, ставки, выдача); в канале списка — лёгкое
    * событие без перезагрузки строки лота.
@@ -41,6 +46,7 @@ export const NOOP_AUCTION_EVENTS: AuctionEventsPort = {
   bidPlaced: () => {},
   bidsRemoved: () => {},
   lotUpdated: () => {},
+  lotRestarted: () => {},
   lotClosed: () => {},
   userAccessRevoked: () => {},
 };

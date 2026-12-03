@@ -291,6 +291,284 @@ test(
 );
 
 test(
+  'Глава начинает торги лота заново и отменяет его из карточки; рядовому действия закрыты (#386)',
+  { tag: '@mobile' },
+  async ({ browser, context, page, isMobile }) => {
+    const itemName = `Лот перезапуска ${Date.now()}`;
+    const leader = await browser.newContext({
+      baseURL: 'http://localhost:3090',
+      viewport: page.viewportSize() ?? undefined,
+    });
+    let lotId: string | undefined;
+    try {
+      await leader.request.post('/api/auth/test-login', { data: { username: 'test-leader' } });
+      await leader.request.get('/api/auth/me');
+      const item = await leader.request.post('/api/items', {
+        data: { name: itemName, targetRoles: ['ALL'], defaultStartPrice: 5 },
+      });
+      expect(item.ok()).toBe(true);
+      const lot = await leader.request.post('/api/auctions', {
+        data: {
+          itemId: (await item.json()).id,
+          startPrice: 5,
+          step: 1,
+          timerKind: 'FIRST_BID',
+          durationValue: 10,
+          durationUnit: 'MINUTES',
+          antiSnipeSec: 30,
+          noBidTimeoutSec: 120,
+        },
+      });
+      expect(lot.ok()).toBe(true);
+      lotId = (await lot.json()).id;
+
+      // Рядовой: перезапуск и отмена закрыты на API — лот не меняется.
+      await context.request.post('/api/auth/test-login', { data: { username: 'test-member' } });
+      await context.request.get('/api/auth/me');
+      for (const action of ['restart', 'cancel']) {
+        const denied = await context.request.post(`/api/auctions/${lotId}/${action}`, {
+          data: { comment: 'попытка рядового' },
+        });
+        expect(denied.status()).toBe(403);
+      }
+      const placed = await context.request.post(`/api/auctions/${lotId}/bids`, {
+        data: { amount: 5 },
+      });
+      expect(placed.status()).toBe(201);
+
+      // …и в интерфейсе: в карточке рядового этих действий нет.
+      await page.goto('/auction');
+      await page
+        .getByRole('group', { name: `Лот ${itemName}`, exact: true })
+        .getByRole('button', { name: 'Открыть' })
+        .click();
+      const memberCard = page.getByRole('dialog', { name: `Лот: ${itemName}` });
+      await expect(memberCard).toBeVisible();
+      // история и минимум ставки приходят по realtime: на холодном дев-сервере
+      // подключение занимает дольше обычных 5 с
+      await expect(memberCard.getByText('Ваша ставка (мин. 6 ДКП)')).toBeVisible({
+        timeout: 15_000,
+      });
+      await expect(memberCard.getByRole('button', { name: 'Начать заново' })).toHaveCount(0);
+      await expect(memberCard.getByRole('button', { name: 'Отменить лот' })).toHaveCount(0);
+
+      // Глава: перезапуск из карточки — подтверждение требует причину.
+      const leaderPage = await leader.newPage();
+      await leaderPage.goto('/auction');
+      await leaderPage
+        .getByRole('group', { name: `Лот ${itemName}`, exact: true })
+        .getByRole('button', { name: 'Открыть' })
+        .click();
+      const card = leaderPage.getByRole('dialog', { name: `Лот: ${itemName}` });
+      await expect(card).toBeVisible();
+      await expect(card.getByRole('button', { name: 'Начать заново' })).toBeVisible();
+      await card.getByRole('button', { name: 'Начать заново' }).click();
+      const restart = leaderPage.getByRole('dialog', { name: `Начать лот заново: ${itemName}` });
+      await expect(restart).toBeVisible();
+      await restart.getByRole('button', { name: 'Начать заново' }).click();
+      await expect(restart.getByText('Укажите причину действия')).toBeVisible();
+      if (isMobile) {
+        expect(
+          await leaderPage.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth,
+          ),
+        ).toBe(true);
+        expect(await restart.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      }
+      await restart.getByLabel('Причина (попадёт в аудит)').fill('договорились переиграть');
+      await restart.getByRole('button', { name: 'Начать заново' }).click();
+      await expect(
+        card.getByText(
+          'Торги начаты заново: ставки прежнего раунда сняты, замороженные очки возвращены.',
+        ),
+      ).toBeVisible();
+      await expect(card.getByText('Ставок пока нет — будете первым.')).toBeVisible();
+      await expect(card.getByText('Ваша ставка (мин. 5 ДКП)')).toBeVisible();
+      // Открытая карточка рядового получила те же данные по realtime, без перезагрузки.
+      await expect(memberCard.getByText('Ставок пока нет — будете первым.')).toBeVisible({
+        timeout: 15_000,
+      });
+      await expect(memberCard.getByText('Ваша ставка (мин. 5 ДКП)')).toBeVisible();
+
+      // Отмена из карточки — тоже с причиной.
+      await card.getByRole('button', { name: 'Отменить лот' }).click();
+      const cancel = leaderPage.getByRole('dialog', { name: `Отменить лот: ${itemName}` });
+      await cancel.getByLabel('Причина (попадёт в аудит)').fill('остановили торги');
+      await cancel.getByRole('button', { name: 'Отменить лот' }).click();
+      await expect(card.getByText('Лот отменён: заморозки сняты, списаний нет.')).toBeVisible();
+      await expect(card.getByText('Отменён', { exact: true })).toBeVisible();
+      await expect(memberCard.getByText('Отменён', { exact: true })).toBeVisible({
+        timeout: 15_000,
+      });
+      await expect(memberCard.getByText(/Лот отменён: ставки не участвуют в торгах/)).toBeVisible();
+      await expect(memberCard.getByRole('button', { name: 'Сделать ставку' })).toHaveCount(0);
+
+      // Итог на сервере: лот в «Отменённых», ставки не принимаются, аудит с причинами.
+      const cancelled = await (await context.request.get('/api/auctions?status=CANCELLED')).json();
+      expect(cancelled.some((row: { id: string }) => row.id === lotId)).toBe(true);
+      const lateBid = await context.request.post(`/api/auctions/${lotId}/bids`, {
+        data: { amount: 6 },
+      });
+      expect(lateBid.status()).toBe(409);
+      for (const [action, expected] of [
+        ['AUCTION_RESTART', ['начат заново', 'снято ставок 1', 'Причина: договорились переиграть']],
+        ['AUCTION_CANCEL', ['отменён', 'Причина: остановили торги']],
+      ] as const) {
+        const audit = await (
+          await leader.request.get(`/api/audit?entityType=Auction&action=${action}&limit=20`)
+        ).json();
+        const facts = (audit.entries as Array<{ entityId: string; comment: string }>)
+          .filter((entry) => entry.entityId === lotId)
+          .map((entry) => entry.comment);
+        expect(
+          facts.some((comment) => expected.every((part) => comment.includes(part))),
+          `${action}: ${JSON.stringify(facts)}`,
+        ).toBe(true);
+      }
+      lotId = undefined; // лот уже отменён — в finally нечего подчищать
+    } finally {
+      // Уборка не должна заслонять настоящую ошибку: 409 — лот уже отменён.
+      if (lotId) {
+        const cleanup = await leader.request.post(`/api/auctions/${lotId}/cancel`, {
+          data: { comment: 'Завершение браузерной проверки' },
+        });
+        expect([200, 201, 409]).toContain(cleanup.status());
+      }
+      await leader.close();
+    }
+  },
+);
+
+test('Глава перезапускает и отменяет лот ивента из панели лута; у РЛ этих действий нет (#386)', async ({
+  browser,
+}) => {
+  const leader = await browser.newContext({ baseURL: 'http://localhost:3090' });
+  const raidLead = await browser.newContext({ baseURL: 'http://localhost:3090' });
+  const itemName = `Щит перезапуска ${Date.now()}`;
+  let eventId: string | undefined;
+  let lotId: string | undefined;
+  try {
+    const enter = async (who: typeof leader, username: string) => {
+      await who.request.post('/api/auth/test-login', { data: { username } });
+      const { user } = await (await who.request.get('/api/auth/me')).json();
+      return user.memberId as string;
+    };
+    const raidLeadId = await enter(raidLead, 'test-officer');
+    await enter(leader, 'test-leader');
+    const types = await (await leader.request.get('/api/event-types')).json();
+    const created = await leader.request.post('/api/events', {
+      data: {
+        name: `Осада перезапуска ${Date.now()}`,
+        eventTypeId: types[0].id,
+        mode: 'PVE',
+        startsAt: new Date(Date.now() + 3_600_000).toISOString(),
+        endsAt: new Date(Date.now() + 7_200_000).toISOString(),
+        raidLeadId,
+        dkpReward: 10,
+      },
+    });
+    expect(created.ok()).toBe(true);
+    eventId = (await created.json()).id;
+    const item = await leader.request.post('/api/items', {
+      data: { name: itemName, targetRoles: ['ALL'], defaultStartPrice: 5 },
+    });
+    const drop = await leader.request.post(`/api/events/${eventId}/loot/drops`, {
+      data: { itemId: (await item.json()).id },
+    });
+    const dropId = (await drop.json()).id as string;
+    const lot = await leader.request.post(`/api/events/${eventId}/loot/drops/${dropId}/lot`, {
+      data: {
+        startPrice: 5,
+        step: 5,
+        timerKind: 'OPENING',
+        durationValue: 1,
+        durationUnit: 'DAYS',
+        antiSnipeSec: 600,
+      },
+    });
+    expect(lot.ok()).toBe(true);
+    lotId = (await lot.json()).id;
+    const endsAtOfLot = async () => {
+      const rows = await (await leader.request.get(`/api/events/${eventId}/loot`)).json();
+      return new Date(
+        (rows as Array<{ id: string; lot: { endsAt: string } | null }>).find(
+          (row) => row.id === dropId,
+        )!.lot!.endsAt,
+      ).getTime();
+    };
+    const endsBefore = await endsAtOfLot();
+
+    // РЛ ивента: перезапуск и отмена закрыты на API — прежнее право отмены отозвано (#386).
+    for (const action of ['restart', 'cancel']) {
+      const denied = await raidLead.request.post(`/api/auctions/${lotId}/${action}`, {
+        data: { comment: 'попытка РЛ ивента' },
+      });
+      expect(denied.status()).toBe(403);
+    }
+    // …и в панели лута у него осталось только продление.
+    const raidLeadPage = await raidLead.newPage();
+    await raidLeadPage.goto(`/schedule/${eventId}/conduct`);
+    const raidLeadPanel = raidLeadPage.locator('section', {
+      has: raidLeadPage.getByText('Дроп и лоты'),
+    });
+    await expect(raidLeadPanel.getByRole('button', { name: 'Продлить…' })).toBeVisible();
+    await expect(raidLeadPanel.getByRole('button', { name: 'Начать заново…' })).toHaveCount(0);
+    await expect(raidLeadPanel.getByRole('button', { name: 'Отменить…' })).toHaveCount(0);
+
+    // Глава: перезапуск из панели — с причиной, длинный лот отсчитан заново.
+    const page = await leader.newPage();
+    await page.goto(`/schedule/${eventId}/conduct`);
+    const panel = page.locator('section', { has: page.getByText('Дроп и лоты') });
+    await panel.getByRole('button', { name: 'Начать заново…' }).click();
+    const restart = page.getByRole('dialog', { name: `Начать лот заново: ${itemName}` });
+    await restart.getByLabel('Причина (попадёт в аудит)').fill('переигрываем торги');
+    await restart.getByRole('button', { name: 'Начать заново' }).click();
+    await expect(
+      panel.getByText(
+        'Торги начаты заново: ставки прежнего раунда сняты, замороженные очки возвращены.',
+      ),
+    ).toBeVisible();
+    const endsAfter = await endsAtOfLot();
+    expect(endsAfter).toBeGreaterThan(endsBefore);
+    // исходные сутки — от перезапуска, а не от создания лота
+    expect(endsAfter - Date.now()).toBeGreaterThan(23 * 3_600_000);
+    // панель перечитана: лот снова «Открыт», действия снова доступны
+    await expect(panel.getByText('Открыт', { exact: true })).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Отменить…' })).toBeEnabled();
+
+    // Отмена из панели — лот уходит в «Отменённые», остаётся только просмотр.
+    await panel.getByRole('button', { name: 'Отменить…' }).click();
+    const cancel = page.getByRole('dialog', { name: `Отменить лот: ${itemName}` });
+    await cancel.getByLabel('Причина (попадёт в аудит)').fill('остановили торги');
+    await cancel.getByRole('button', { name: 'Отменить лот' }).click();
+    await expect(panel.getByText('Лот отменён: заморозки сняты, списаний нет.')).toBeVisible();
+    await expect(panel.getByText('Отменён', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Только просмотр')).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Начать заново…' })).toHaveCount(0);
+    await expect(panel.getByRole('button', { name: 'Отменить…' })).toHaveCount(0);
+    lotId = undefined; // лот уже отменён — в finally нечего подчищать
+  } finally {
+    // Уборка не должна заслонять настоящую ошибку: 409 — лот уже отменён.
+    if (lotId) {
+      const cleanup = await leader.request.post(`/api/auctions/${lotId}/cancel`, {
+        data: { comment: 'Завершение браузерной проверки' },
+      });
+      expect([200, 201, 409]).toContain(cleanup.status());
+    }
+    if (eventId) {
+      // ивент без истории удаляется; иначе (лот ссылается на него) — отменяется
+      const removed = await leader.request.delete(`/api/events/${eventId}`);
+      if (![200, 204].includes(removed.status()))
+        await leader.request.post(`/api/events/${eventId}/status`, {
+          data: { status: 'CANCELLED' },
+        });
+    }
+    await leader.close();
+    await raidLead.close();
+  }
+});
+
+test(
   'отсутствие можно подать и отменить на узком экране',
   { tag: '@mobile' },
   async ({ page, context, isMobile }) => {

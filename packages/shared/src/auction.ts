@@ -482,23 +482,31 @@ export interface PlaceBidResult {
 /* Закрытие лота и автосписание (issue #95, план 6, п. 3, 7 и 9).      */
 /* ------------------------------------------------------------------ */
 
+/** Параметры лота, по которым определяется истечение торгов (план 6, п. 3 и 7). */
+export interface LotExpiryParams extends Pick<BidLotParams, 'timerKind' | 'endsAt' | 'firstBidAt'> {
+  noBidTimeoutSec: number | null;
+  createdAt: Date;
+  /**
+   * Начало текущего раунда торгов после перезапуска (#386): с него считается
+   * ожидание первой ставки. Отсутствует или null — раунд первый, отсчёт от
+   * даты создания.
+   */
+  roundStartedAt?: Date | null;
+}
+
 /**
  * Истёк ли таймер лота по серверному времени (план 6, п. 3 и 7).
  * Длинный лот и живая раздача после первой ставки — по endsAt; живая раздача
- * без единой ставки — по отдельному тайм-ауту noBidTimeoutSec от создания.
- * Обработчик закрытия полагается на серверное время: после перезапуска
- * просроченные лоты закрываются при первом проходе.
+ * без единой ставки — по отдельному тайм-ауту noBidTimeoutSec от начала
+ * раунда (создания или последнего перезапуска, #386). Обработчик закрытия
+ * полагается на серверное время: после перезапуска просроченные лоты
+ * закрываются при первом проходе.
  */
-export function lotExpired(
-  lot: Pick<BidLotParams, 'timerKind' | 'endsAt' | 'firstBidAt'> & {
-    noBidTimeoutSec: number | null;
-    createdAt: Date;
-  },
-  now: Date,
-): boolean {
+export function lotExpired(lot: LotExpiryParams, now: Date): boolean {
   if (lot.endsAt !== null) return now.getTime() >= lot.endsAt.getTime();
   if (lot.timerKind === 'FIRST_BID' && lot.firstBidAt === null && lot.noBidTimeoutSec !== null) {
-    return now.getTime() >= lot.createdAt.getTime() + lot.noBidTimeoutSec * 1000;
+    const waitingSince = lot.roundStartedAt ?? lot.createdAt;
+    return now.getTime() >= waitingSince.getTime() + lot.noBidTimeoutSec * 1000;
   }
   return false;
 }
@@ -532,7 +540,7 @@ export interface LotCloseResult {
 }
 
 /* ------------------------------------------------------------------ */
-/* Ручное управление лотом (issue #96, план 6, п. 8–10).               */
+/* Ручное управление лотом (issue #96 и #386, план 6, п. 8–10).        */
 /* ------------------------------------------------------------------ */
 
 /** Границы ручных действий с лотом. */
@@ -556,9 +564,20 @@ export const extendLotSchema = z.object({
 });
 export type ExtendLotInput = z.infer<typeof extendLotSchema>;
 
-/** Отмена действующего лота — управляющим ивента (план 6, п. 8). */
+/**
+ * Отмена действующего лота — только Глава/Админ (план 6, п. 8; #386 — до
+ * этого отменяли и управляющие ивента).
+ */
 export const cancelLotSchema = z.object({ comment: reasonField });
 export type CancelLotInput = z.infer<typeof cancelLotSchema>;
+
+/**
+ * «Начать заново» действующий лот — только Глава/Админ (#386, план 6, п. 8):
+ * ставки прежнего раунда снимаются, таймеры отсчитываются заново; лот,
+ * предмет, связь с ивентом и зафиксированные условия торгов остаются прежними.
+ */
+export const restartLotSchema = z.object({ comment: reasonField });
+export type RestartLotInput = z.infer<typeof restartLotSchema>;
 
 /**
  * Досрочное завершение лота — Глава/Админ (план 6, п. 8): победителем
@@ -608,6 +627,55 @@ export function extendedEndsAt(endsAt: Date, extendSec: number): Date {
   return new Date(endsAt.getTime() + extendSec * 1000);
 }
 
+/** Причина отказа в перезапуске лота. */
+export type LotRestartRejection =
+  | 'LOT_NOT_OPEN' // лот закрыт или отменён
+  | 'LOT_ENDING'; // торги истекли — лот закрывает обработчик #95
+
+/**
+ * Начать заново можно только действующий лот, торги которого ещё не истекли
+ * (#386, план 6, п. 8): закрытый и отменённый лот не меняется, а у истёкшего
+ * исход уже определён — его закрывает обработчик #95. Живая раздача, ещё
+ * ждущая первую ставку, перезапускается: её торги не ограничены таймером.
+ */
+export function checkLotRestartAllowed(
+  lot: LotExpiryParams & Pick<BidLotParams, 'status'>,
+  now: Date,
+): LotRestartRejection | null {
+  if (lot.status !== 'OPEN') return 'LOT_NOT_OPEN';
+  return lotExpired(lot, now) ? 'LOT_ENDING' : null;
+}
+
+/** Таймеры лота сразу после перезапуска (#386). */
+export interface RestartedLotTimers {
+  /** Ставок в новом раунде ещё нет. */
+  firstBidAt: null;
+  /** Торговый таймер: у живой раздачи запускается первой ставкой. */
+  endsAt: Date | null;
+  /** Момент перезапуска — начало отсчёта ожидания первой ставки. */
+  roundStartedAt: Date;
+}
+
+/**
+ * Перезапуск отсчитывает торги заново от момента действия (#386, план 6,
+ * п. 3 и 8): длинный лот получает исходную длительность от перезапуска;
+ * живая раздача снова ждёт первую ставку (торгового таймера нет), после неё
+ * таймер пойдёт как обычно. Продления и анти-снайп прежнего раунда
+ * сбрасываются вместе с endsAt. Дата создания лота не меняется, поэтому
+ * ожидание первой ставки считает тайм-аут от roundStartedAt.
+ */
+export function restartedLotTimers(
+  lot: Pick<BidLotParams, 'timerKind' | 'durationSec'>,
+  restartedAt: Date,
+): RestartedLotTimers {
+  return {
+    firstBidAt: null,
+    endsAt:
+      lot.timerKind === 'OPENING' ? new Date(restartedAt.getTime() + lot.durationSec * 1000) : null,
+    roundStartedAt: restartedAt,
+  };
+}
+
 /** Выдача лота в строках лута и аудита. */
 export interface LotAwardRow {
   memberId: string;
@@ -643,7 +711,7 @@ export const AUCTION_SOCKET_EVENTS = {
   state: 'auction:state',
   /** Принятая ставка (включая новое окончание при анти-снайпе). */
   bid: 'auction:bid',
-  /** Изменение лота без закрытия: продление, смена победителя вручную. */
+  /** Изменение лота без закрытия: продление, перезапуск, ручная смена победителя. */
   lot: 'auction:lot',
   /** Лот закрыт/отменён: подписчикам лота и общему каналу списка. */
   closed: 'auction:closed',
@@ -662,7 +730,7 @@ export interface AuctionBidEvent {
   serverTime: string;
 }
 
-/** Событие изменения лота: продление или ручное назначение победителя. */
+/** Событие изменения лота: продление, перезапуск или ручное назначение победителя. */
 export interface AuctionLotEvent {
   auctionId: string;
   lot: AuctionLotRow;

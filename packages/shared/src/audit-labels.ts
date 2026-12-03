@@ -53,6 +53,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   AUCTION_CLOSE: 'Закрытие лота',
   AUCTION_EXTEND: 'Продление лота',
   AUCTION_CANCEL: 'Отмена лота',
+  AUCTION_RESTART: 'Перезапуск лота',
   AUCTION_CLOSE_EARLY: 'Досрочное завершение лота',
   AUCTION_ASSIGN_WINNER: 'Ручной победитель лота',
 };

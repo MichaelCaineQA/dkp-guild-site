@@ -191,7 +191,8 @@ export default function ConductPage() {
           eventId={eventId}
           canEdit={allowed && (event.status === 'PLANNED' || event.status === 'RUNNING')}
           // Лоты живут своими таймерами при любом статусе ивента (план 2.4):
-          // управляющий ивента продлевает/отменяет, Глава/Админ решает исход.
+          // управляющий ивента продлевает; Глава/Админ начинает заново, отменяет
+          // и решает исход (#386).
           canManage={allowed}
           canDecide={canDecideLotOutcome(user)}
         />

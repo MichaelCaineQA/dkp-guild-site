@@ -477,6 +477,7 @@ describe('BidsService: события realtime (issue #97)', () => {
     bidPlaced: jest.fn(),
     bidsRemoved: jest.fn(),
     lotUpdated: jest.fn(),
+    lotRestarted: jest.fn(),
     lotClosed: jest.fn(),
     userAccessRevoked: jest.fn(),
   });

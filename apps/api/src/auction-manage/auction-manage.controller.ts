@@ -4,10 +4,11 @@ import { PermissionsGuard, RequirePermission } from '../permissions/permissions.
 import { AuctionManageService, type ManageActor } from './auction-manage.service';
 
 /**
- * Ручное управление лотом (issue #96, план 2.4/2.6/2.9/6, п. 8–10).
- * Продление и отмена — управляющим ивента лота, досрочное завершение
- * и ручной победитель — Главе/Админу; точные проверки в сервисе по конкретному
- * лоту и его ивенту, декларативное право участника гильдии — на контроллере.
+ * Ручное управление лотом (issue #96 и #386, план 2.4/2.6/2.9/6, п. 8–10).
+ * Продление — управляющим ивента лота; отмена, перезапуск, досрочное
+ * завершение и ручной победитель — Главе/Админу. Точные проверки —
+ * в сервисе по конкретному лоту и его ивенту, декларативное право
+ * участника гильдии — на контроллере.
  */
 @Controller('auctions/:auctionId')
 @UseGuards(AuthGuard, PermissionsGuard)
@@ -26,6 +27,13 @@ export class AuctionManageController {
   @RequirePermission('members.view_roster')
   cancel(@Param('auctionId') auctionId: string, @Body() body: unknown, @Req() req: AuthedRequest) {
     return this.manage.cancel(auctionId, body, this.actor(req));
+  }
+
+  /** Начать торги действующего лота заново (#386). */
+  @Post('restart')
+  @RequirePermission('members.view_roster')
+  restart(@Param('auctionId') auctionId: string, @Body() body: unknown, @Req() req: AuthedRequest) {
+    return this.manage.restart(auctionId, body, this.actor(req));
   }
 
   /** Досрочно завершить лот (победитель — ведущая ставка). */

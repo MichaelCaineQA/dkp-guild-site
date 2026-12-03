@@ -572,6 +572,11 @@ model Auction {
 
   firstBidAt DateTime?
   endsAt DateTime?
+
+  /// Начало текущего раунда торгов после «Начать заново» (#386): с него
+  /// считается ожидание первой ставки живой раздачи. null — лот не
+  /// перезапускался, отсчёт от createdAt; сама дата создания не меняется.
+  roundStartedAt DateTime?
   bids Bid[]
   award LootAward?
   dkpEntries DkpEntry[]

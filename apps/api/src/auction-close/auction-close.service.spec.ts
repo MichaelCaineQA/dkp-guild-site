@@ -24,6 +24,8 @@ interface FakeAuction {
   noBidTimeoutSec: number | null;
   firstBidAt: Date | null;
   endsAt: Date | null;
+  /** Начало раунда после перезапуска (#386); отсутствует — раунд первый. */
+  roundStartedAt?: Date | null;
   createdAt: Date;
   lootDrop: { item: { name: string } };
   bids: FakeBid[];
@@ -253,6 +255,34 @@ describe('AuctionCloseService (issue #95)', () => {
     expect(created.audits).toHaveLength(2);
   });
 
+  it('перезапущенная живая раздача без ставок закрывается по тайм-ауту от начала раунда, а не от создания (#386)', async () => {
+    const longAgo = new Date(NOW.getTime() - 10 * 60_000);
+    const { db, created } = makeDb([
+      longLot({
+        id: 'restarted-fresh',
+        timerFromFirstBid: true,
+        noBidTimeoutSec: 120,
+        endsAt: null,
+        createdAt: longAgo,
+        roundStartedAt: new Date(NOW.getTime() - 119_000),
+      }),
+      longLot({
+        id: 'restarted-waited-out',
+        timerFromFirstBid: true,
+        noBidTimeoutSec: 120,
+        endsAt: null,
+        createdAt: longAgo,
+        roundStartedAt: new Date(NOW.getTime() - 120_000),
+      }),
+    ]);
+    const closedCount = await service(db).closeDue();
+    // Оба созданы задолго до тайм-аута: закрывается только тот, у кого вышло ожидание нового раунда.
+    expect(closedCount).toBe(1);
+    const open = await db.auction.findMany({ where: { status: 'OPEN' } });
+    expect(open.map((lot) => lot.id)).toEqual(['restarted-fresh']);
+    expect(created.audits).toHaveLength(1);
+  });
+
   it('сбой одного лота не мешает закрыть остальные', async () => {
     const { db, created } = makeDb([longLot({ id: 'bad' }), longLot({ id: 'good' })]);
     const inner = db.auction.findUnique;
@@ -273,6 +303,7 @@ describe('AuctionCloseService: событие realtime (issue #97)', () => {
       bidPlaced: jest.fn(),
       bidsRemoved: jest.fn(),
       lotUpdated: jest.fn(),
+      lotRestarted: jest.fn(),
       lotClosed: jest.fn(),
       userAccessRevoked: jest.fn(),
     };

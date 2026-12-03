@@ -72,6 +72,7 @@ const inputs: Record<string, unknown> = {
   PlaceBid: shared.placeBidSchema,
   ExtendLot: shared.extendLotSchema,
   CancelLot: shared.cancelLotSchema,
+  RestartLot: shared.restartLotSchema,
   CloseLotEarly: shared.closeLotEarlySchema,
   AssignWinner: shared.assignWinnerSchema,
   LootLogQuery: shared.lootLogQuerySchema,
