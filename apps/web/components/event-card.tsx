@@ -78,6 +78,9 @@ export function EventCard({
     statusOverride && statusOverride.from === event.status ? statusOverride.to : event.status;
   // Добровольный ивент (#354): без чек-ина, отсутствий и проведения — набор участников.
   const voluntary = event.participation === 'VOLUNTARY';
+  const showConductActions = canConduct && isEventEditable(status);
+  const showScopeAction = canManage && !voluntary && status === 'PLANNED';
+  const showCancelAction = canManage && isEventEditable(status);
   const copy =
     pending === 'RUNNING'
       ? voluntary
@@ -316,25 +319,39 @@ export function EventCard({
         </>
       )}
 
-      {canConduct && (status === 'PLANNED' || status === 'RUNNING') && (
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-3 border-t border-line/60 pt-5">
-          {status === 'PLANNED' ? (
-            <Button variant="primary" disabled={busy} onClick={() => setPending('RUNNING')}>
-              Начать ивент
-            </Button>
-          ) : (
-            <Button variant="primary" disabled={busy} onClick={() => setPending('FINISHED')}>
-              Завершить ивент
-            </Button>
-          )}
-          {!voluntary && (
-            <a
-              href={`/schedule/${event.id}/conduct`}
-              className="inline-flex min-h-11 items-center rounded-xl border border-line bg-surface-elevated px-5 py-2.5 text-sm font-semibold text-primary transition-colors hover:border-line-accent hover:bg-surface-hover md:min-h-0"
-            >
-              Страница проведения
-            </a>
-          )}
+      {(showConductActions || showScopeAction || showCancelAction) && (
+        <div className="mt-6 border-t border-line/60 pt-5">
+          <div className="mx-auto flex max-w-md flex-wrap justify-center gap-3">
+            {showConductActions && (
+              <Button
+                variant="primary"
+                disabled={busy}
+                onClick={() => setPending(status === 'PLANNED' ? 'RUNNING' : 'FINISHED')}
+              >
+                {status === 'PLANNED' ? 'Начать ивент' : 'Завершить ивент'}
+              </Button>
+            )}
+            {showConductActions && !voluntary && (
+              <a
+                href={`/schedule/${event.id}/conduct`}
+                className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-surface-elevated px-5 py-2.5 text-center text-sm font-semibold text-primary transition-colors hover:border-line-accent hover:bg-surface-hover md:min-h-0"
+              >
+                Страница проведения
+              </a>
+            )}
+            {showScopeAction && (
+              <Button onClick={() => setEditingScope(true)}>Изменить состав</Button>
+            )}
+            {showCancelAction && (
+              <Button
+                variant="danger"
+                disabled={busy}
+                onClick={() => void changeStatus('CANCELLED')}
+              >
+                Отменить
+              </Button>
+            )}
+          </div>
         </div>
       )}
       {pending && (
@@ -347,9 +364,6 @@ export function EventCard({
         >
           <p>{copy.text}</p>
         </ConfirmDialog>
-      )}
-      {canManage && !voluntary && status === 'PLANNED' && (
-        <Button onClick={() => setEditingScope(true)}>Изменить состав</Button>
       )}
       {editingReward && canManage && status === 'PLANNED' && (
         <EditEventRewardDialog
@@ -404,11 +418,6 @@ export function EventCard({
             </div>
           </form>
         </Modal>
-      )}
-      {canManage && isEventEditable(status) && (
-        <Button variant="danger" disabled={busy} onClick={() => void changeStatus('CANCELLED')}>
-          Отменить
-        </Button>
       )}
       {!canConduct && !canManage && (
         <p className="mt-3 text-xs text-secondary">
