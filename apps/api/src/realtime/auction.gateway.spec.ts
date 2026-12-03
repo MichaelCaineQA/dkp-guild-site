@@ -210,6 +210,89 @@ describe('AuctionGateway (issue #97)', () => {
       expect(ack).toEqual({ event: 'auction:error', data: 'Соединение не авторизовано' });
     });
 
+    it('подписка, пришедшая раньше конца проверки handshake, ждёт её и проходит (#386)', async () => {
+      const { server } = makeServer();
+      const user: SessionUser = {
+        userId: 'u-1',
+        username: 'warrior',
+        memberId: 'm-1',
+        rank: 'MEMBER',
+        isAdmin: false,
+        blocked: false,
+      };
+      // Перечитывание из БД на handshake «зависло» — как медленный запрос
+      let release!: (value: SessionUser | null) => void;
+      const pending = new Promise<SessionUser | null>((resolve) => {
+        release = resolve;
+      });
+      const { access, refreshUser } = makeAccess(pending);
+      const { gateway } = makeGateway(STATE, server, access);
+      const client = makeClient();
+      readSession.mockResolvedValue(user);
+
+      const connected = gateway.handleConnection(client.socket);
+      const joined = gateway.handleJoin(client.socket, { auctionId: 'a-1' });
+      // пока БД не ответила, ни допуск, ни подписка не решены
+      let settled = false;
+      void joined.then(() => {
+        settled = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(settled).toBe(false);
+
+      release(user);
+      const ack = await joined;
+      await connected;
+
+      expect(ack).toEqual({ event: AUCTION_SOCKET_EVENTS.state, data: STATE });
+      expect(client.join).toHaveBeenCalledWith(roomOf('a-1'));
+      expect(client.disconnect).not.toHaveBeenCalled();
+      // один перечитывающий запрос на handshake и один — на подписку (аудит F02)
+      expect(refreshUser).toHaveBeenCalledTimes(2);
+    });
+
+    it('подписка во время проверки handshake без входа отклоняется так же, как после неё', async () => {
+      const { server } = makeServer();
+      let release!: (value: SessionUser | null) => void;
+      const pending = new Promise<SessionUser | null>((resolve) => {
+        release = resolve;
+      });
+      const { access } = makeAccess(pending);
+      const { gateway } = makeGateway(STATE, server, access);
+      const client = makeClient();
+      readSession.mockResolvedValue(null);
+
+      const connected = gateway.handleConnection(client.socket);
+      const joined = gateway.handleJoin(client.socket, { auctionId: 'a-1' });
+      release(null);
+      expect(await joined).toEqual({ event: 'auction:error', data: 'Соединение не авторизовано' });
+      await connected;
+      expect(client.disconnect).toHaveBeenCalled();
+      expect(client.join).not.toHaveBeenCalled();
+    });
+
+    it('ошибка проверки handshake (БД недоступна): подписка отклоняется, а не зависает', async () => {
+      const { server } = makeServer();
+      const { access } = makeAccess(Promise.reject(new Error('db down')));
+      const { gateway } = makeGateway(STATE, server, access);
+      const client = makeClient();
+      readSession.mockResolvedValue({
+        userId: 'u-1',
+        username: 'warrior',
+        memberId: 'm-1',
+        rank: 'MEMBER',
+        isAdmin: false,
+        blocked: false,
+      });
+
+      const connected = gateway.handleConnection(client.socket).catch(() => undefined);
+      const ack = await gateway.handleJoin(client.socket, { auctionId: 'a-1' });
+
+      expect(ack).toEqual({ event: 'auction:error', data: 'Соединение не авторизовано' });
+      expect(client.join).not.toHaveBeenCalled();
+      await connected;
+    });
+
     it('блокировка после handshake: подписка отклоняется, сокет закрывается (аудит F02)', async () => {
       const { server } = makeServer();
       const stale = memberSocket();
@@ -290,6 +373,20 @@ describe('AuctionGateway (issue #97)', () => {
           event: AUCTION_SOCKET_EVENTS.state,
           payload: STATE,
         },
+      ]);
+      expect(snapshots.liveState).toHaveBeenCalledWith('a-1');
+    });
+
+    it('перезапуск шлёт комнате лота свежий полный срез и не трогает канал списка (#386)', async () => {
+      const { server, sent } = makeServer();
+      const { gateway, snapshots } = makeGateway(STATE, server);
+
+      gateway.lotRestarted('a-1');
+      await new Promise((resolve) => setImmediate(resolve)); // fresh-срез читается асинхронно
+
+      // один полный срез: клиент заменяет историю ставок и таймеры целиком
+      expect(sent).toEqual([
+        { rooms: [roomOf('a-1')], event: AUCTION_SOCKET_EVENTS.state, payload: STATE },
       ]);
       expect(snapshots.liveState).toHaveBeenCalledWith('a-1');
     });

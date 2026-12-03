@@ -7,6 +7,7 @@ import {
   ITEM_TARGET_ROLE_LABELS,
   ITEM_TARGET_ROLES,
   can,
+  canDecideLotOutcome,
   formatTargetRoles,
   type CombatRole,
   type ItemRow,
@@ -89,6 +90,8 @@ export default function AuctionPage() {
   const canManage = user ? can(user, 'items.manage') : false;
   // Лот вне ивента «хранилище гильдии» создаёт Глава/Админ (#137)
   const canCreateLot = user ? can(user, 'auctions.create') : false;
+  // Начать торги заново и отменить лот из карточки — тоже Глава/Админ (#386)
+  const canDecideLot = user ? canDecideLotOutcome(user) : false;
 
   // Глубокая ссылка из профиля: ?loot-member=<id> сразу открывает лут-лог
   useEffect(() => {
@@ -258,6 +261,7 @@ export default function AuctionPage() {
           viewerMemberId={user.memberId}
           viewerRole={viewerRole}
           canCreateLot={canCreateLot}
+          canDecideLot={canDecideLot}
         />
       )}
 

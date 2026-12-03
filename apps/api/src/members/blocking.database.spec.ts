@@ -40,6 +40,7 @@ suite('Блокировка участников: настоящие транз�
         removedLots.push(auctionId);
       },
       lotUpdated: () => {},
+      lotRestarted: () => {},
       lotClosed: () => {},
       userAccessRevoked: () => {},
     };

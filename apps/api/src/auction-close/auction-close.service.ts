@@ -21,6 +21,8 @@ interface StoredAuction {
   noBidTimeoutSec: number | null;
   firstBidAt: Date | null;
   endsAt: Date | null;
+  /** Начало раунда после перезапуска (#386): якорь ожидания первой ставки. */
+  roundStartedAt: Date | null;
   createdAt: Date;
   lootDrop: { item: { name: string } };
   bids: Array<StoredBid & { member: { nickname: string } }>;
@@ -33,6 +35,7 @@ interface StoredOpenLot {
   noBidTimeoutSec: number | null;
   firstBidAt: Date | null;
   endsAt: Date | null;
+  roundStartedAt: Date | null;
   createdAt: Date;
 }
 
@@ -257,6 +260,7 @@ export class AuctionCloseService {
     noBidTimeoutSec: number | null;
     firstBidAt: Date | null;
     endsAt: Date | null;
+    roundStartedAt: Date | null;
     createdAt: Date;
   }) {
     return {
@@ -265,6 +269,7 @@ export class AuctionCloseService {
       firstBidAt: lot.firstBidAt,
       noBidTimeoutSec: lot.noBidTimeoutSec,
       createdAt: lot.createdAt,
+      roundStartedAt: lot.roundStartedAt,
     };
   }
 }

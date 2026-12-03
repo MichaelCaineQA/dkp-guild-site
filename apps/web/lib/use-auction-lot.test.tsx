@@ -165,6 +165,23 @@ describe('useAuctionLot (realtime лота, #97)', () => {
     expect(result.current.state?.winner).toMatchObject({ memberName: 'Соперник' });
   });
 
+  it('отмена лота меняет статус на CANCELLED, а не на «завершён» (#386)', async () => {
+    const { result } = renderHook(() => useAuctionLot(LOT_ID));
+    act(() => socket.connect());
+    act(() => socket.emit(AUCTION_SOCKET_EVENTS.state, SNAPSHOT));
+
+    act(() =>
+      socket.emit(AUCTION_SOCKET_EVENTS.closed, {
+        auctionId: LOT_ID,
+        winner: null,
+        reason: 'CANCELLED',
+        serverTime: '2026-11-10T18:00:30.000Z',
+      }),
+    );
+    expect(result.current.state?.lot.status).toBe('CANCELLED');
+    expect(result.current.state?.winner).toBeNull();
+  });
+
   it('без lotId сокет не создаётся', () => {
     const { result } = renderHook(() => useAuctionLot(null));
     expect(ioMock).not.toHaveBeenCalled();

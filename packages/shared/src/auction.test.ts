@@ -6,6 +6,7 @@ import {
   cancelLotSchema,
   checkBidAllowed,
   checkLotExtendAllowed,
+  checkLotRestartAllowed,
   createDropSchema,
   createLotSchema,
   createStandaloneLotSchema,
@@ -21,6 +22,8 @@ import {
   placeBidSchema,
   prefersArchbossItemAtLotCreation,
   prefersItemAtLotCreation,
+  restartLotSchema,
+  restartedLotTimers,
   roleAtLotCreation,
   suggestLotDefaults,
   winningBid,
@@ -625,5 +628,99 @@ describe('Ручное управление лотом (issue #96, план 6, �
     expect(assignWinnerSchema.safeParse({ ...ok, winnerId: '' }).success).toBe(false);
     expect(assignWinnerSchema.safeParse({ ...ok, requestId: 'не-uuid' }).success).toBe(false);
     expect(assignWinnerSchema.safeParse({ ...ok, comment: '  ' }).success).toBe(false);
+  });
+});
+
+describe('Перезапуск лота (#386, план 6, п. 3 и 8)', () => {
+  const now = new Date('2027-03-03T18:00:00Z');
+  const createdAt = new Date('2027-03-03T17:00:00Z');
+  const terms = { startPrice: 100, step: 5, antiSnipeSec: 30, antiSnipeExtendSec: 30 };
+  /** Живая раздача на 90 сек: первая ставка в 17:59:30, продлений не было. */
+  const live = {
+    ...terms,
+    status: 'OPEN' as const,
+    timerKind: 'FIRST_BID' as const,
+    durationSec: 90,
+    noBidTimeoutSec: 120,
+    firstBidAt: new Date('2027-03-03T17:59:30Z'),
+    endsAt: new Date('2027-03-03T18:01:00Z'),
+    createdAt,
+  };
+  /** Длинный лот на сутки: открыт в 17:00, до конца ещё 23 часа. */
+  const long = {
+    ...terms,
+    status: 'OPEN' as const,
+    timerKind: 'OPENING' as const,
+    durationSec: 86_400,
+    noBidTimeoutSec: null,
+    firstBidAt: new Date('2027-03-03T17:30:00Z'),
+    endsAt: new Date('2027-03-04T17:00:00Z'),
+    createdAt,
+  };
+
+  it('схема требует непустую причину', () => {
+    expect(restartLotSchema.safeParse({ comment: '  договорились переиграть ' }).success).toBe(
+      true,
+    );
+    expect(restartLotSchema.safeParse({ comment: '  ' }).success).toBe(false);
+    expect(restartLotSchema.safeParse({}).success).toBe(false);
+  });
+
+  it('перезапуск допустим только действующему лоту с неистёкшими торгами', () => {
+    expect(checkLotRestartAllowed(live, now)).toBeNull();
+    expect(checkLotRestartAllowed(long, now)).toBeNull();
+    expect(checkLotRestartAllowed({ ...live, status: 'CLOSED' }, now)).toBe('LOT_NOT_OPEN');
+    expect(checkLotRestartAllowed({ ...live, status: 'CANCELLED' }, now)).toBe('LOT_NOT_OPEN');
+    // истёкший лот закрывает обработчик — исход уже определён
+    expect(checkLotRestartAllowed(live, live.endsAt)).toBe('LOT_ENDING');
+    expect(checkLotRestartAllowed({ ...live, endsAt: new Date(now.getTime() - 1) }, now)).toBe(
+      'LOT_ENDING',
+    );
+  });
+
+  it('живая раздача, ещё ждущая первую ставку, перезапускается, пока не истёк тайм-аут', () => {
+    const waiting = { ...live, firstBidAt: null, endsAt: null };
+    expect(checkLotRestartAllowed(waiting, new Date(createdAt.getTime() + 119_999))).toBeNull();
+    expect(checkLotRestartAllowed(waiting, new Date(createdAt.getTime() + 120_000))).toBe(
+      'LOT_ENDING',
+    );
+  });
+
+  it('длинный лот отсчитывает исходную длительность от перезапуска', () => {
+    const timers = restartedLotTimers(long, now);
+    expect(timers.firstBidAt).toBeNull();
+    expect(timers.endsAt!.getTime()).toBe(now.getTime() + 86_400_000);
+    expect(timers.roundStartedAt).toBe(now);
+  });
+
+  it('живая раздача снова ждёт первую ставку: продление и анти-снайп сброшены', () => {
+    expect(restartedLotTimers(live, now)).toEqual({
+      firstBidAt: null,
+      endsAt: null,
+      roundStartedAt: now,
+    });
+  });
+
+  it('после перезапуска первая ставка принимается от стартовой цены и запускает таймер', () => {
+    const restartedLive = { ...live, ...restartedLotTimers(live, now) };
+    expect(checkBidAllowed(restartedLive, null, 100, now)).toBeNull();
+    expect(checkBidAllowed(restartedLive, null, 99, now)).toBe('BID_TOO_LOW');
+    expect(endsAtAfterBid(restartedLive, now)!.getTime()).toBe(now.getTime() + 90_000);
+    // длинный лот: ставка вне окна анти-снайпа окончание не сдвигает
+    const restartedLong = { ...long, ...restartedLotTimers(long, now) };
+    expect(endsAtAfterBid(restartedLong, now)).toBe(restartedLong.endsAt);
+    // …а в окне — прибавляет продление, как в обычных торгах
+    const nearEnd = new Date(restartedLong.endsAt!.getTime() - 10_000);
+    expect(endsAtAfterBid(restartedLong, nearEnd)!.getTime()).toBe(
+      restartedLong.endsAt!.getTime() + 30_000,
+    );
+  });
+
+  it('тайм-аут без ставок считается от начала раунда, а не от даты создания', () => {
+    const waiting = { ...live, ...restartedLotTimers(live, now) };
+    // создание давно позади: без якоря раунда лот был бы уже просрочен
+    expect(lotExpired({ ...waiting, roundStartedAt: null }, now)).toBe(true);
+    expect(lotExpired(waiting, new Date(now.getTime() + 119_999))).toBe(false);
+    expect(lotExpired(waiting, new Date(now.getTime() + 120_000))).toBe(true);
   });
 });

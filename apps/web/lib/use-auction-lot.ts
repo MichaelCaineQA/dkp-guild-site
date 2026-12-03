@@ -70,12 +70,16 @@ export function useAuctionLot(lotId: string | null) {
       setState((prev) => (prev && event.auctionId === lotId ? { ...prev, lot: event.lot } : prev));
     });
     socket.on(AUCTION_SOCKET_EVENTS.closed, (event: AuctionClosedEvent) => {
-      // итог завершения приходит в событии; свежий срез следом подтвердит
+      // Итог приходит в событии: отменённый лот — «Отменён», иначе «Завершён»;
+      // свежий срез следом подтвердит его (issue #386 — отмена из карточки).
       setState((prev) =>
         prev && event.auctionId === lotId
           ? {
               ...prev,
-              lot: { ...prev.lot, status: 'CLOSED' as const },
+              lot: {
+                ...prev.lot,
+                status: event.reason === 'CANCELLED' ? ('CANCELLED' as const) : ('CLOSED' as const),
+              },
               winner: event.winner,
             }
           : prev,

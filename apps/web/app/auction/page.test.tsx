@@ -10,8 +10,14 @@ vi.mock('../../components/session-context', () => ({
   useSession: vi.fn(),
 }));
 
+// Карточка лота подписывается на realtime: в тестах страницы — заглушка без сокета.
+vi.mock('../../lib/use-auction-lot', () => ({
+  useAuctionLot: vi.fn(),
+}));
+
 const { api } = await import('../../lib/api');
 const { useSession } = await import('../../components/session-context');
+const { useAuctionLot } = await import('../../lib/use-auction-lot');
 
 function mockSession(user: Record<string, unknown> | null) {
   vi.mocked(useSession).mockReturnValue({
@@ -291,5 +297,68 @@ describe('AuctionPage (issue #92)', () => {
     expect((screen.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(
       true,
     );
+  });
+
+  it('право Главы/Админа на перезапуск и отмену доходит до карточки лота, остальным действий нет (#386)', async () => {
+    const LOT = {
+      id: 'a-1',
+      status: 'OPEN',
+      itemName: 'Клинок рассвета',
+      rarity: null,
+      targetRoles: ['ALL'],
+      startPrice: 1,
+      step: 1,
+      markupPct: 0,
+      discountPct: 0,
+      myPreferred: false,
+      timerKind: 'OPENING',
+      antiSnipeSec: 0,
+      antiSnipeExtendSec: 0,
+      noBidTimeoutSec: null,
+      firstBidAt: null,
+      endsAt: '2027-01-01T00:00:00.000Z',
+      createdAt: '2026-12-03T12:00:00.000Z',
+      topBid: null,
+      myBid: null,
+      winner: null,
+    };
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path === '/items') return ITEMS.map((item) => ({ ...item }));
+      if (path.startsWith('/auctions?status=')) return [LOT];
+      if (path.startsWith('/profiles/')) return { combatRole: null };
+      throw new Error(`unexpected path ${path}`);
+    });
+    vi.mocked(useAuctionLot).mockReturnValue({
+      state: null,
+      connection: { status: 'connecting' },
+      rejoin: vi.fn(),
+    });
+    const session = {
+      userId: 'u-1',
+      username: 'player',
+      memberId: 'm-1',
+      isAdmin: false,
+      blocked: false,
+    };
+
+    const expectActions = (allowed: boolean) => {
+      const restart = screen.queryByRole('button', { name: 'Начать заново' });
+      const cancel = screen.queryByRole('button', { name: 'Отменить лот' });
+      expect(restart !== null).toBe(allowed);
+      expect(cancel !== null).toBe(allowed);
+    };
+
+    for (const [rank, allowed] of [
+      ['GUILD_LEADER', true],
+      ['OFFICER', false],
+      ['MEMBER', false],
+    ] as const) {
+      mockSession({ ...session, rank });
+      const { unmount } = render(<AuctionPage />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Открыть' }));
+      await screen.findByText('Лот: Клинок рассвета');
+      expectActions(allowed);
+      unmount();
+    }
   });
 });

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuctionListRow, AuctionLiveState } from '@dkp/shared';
 import { AuctionLots } from './auction-lots';
@@ -319,5 +319,170 @@ describe('AuctionLots: создание лота вне ивента (#137)', ()
     fireEvent.click(screen.getAllByRole('button', { name: 'Создать лот' }).pop()!);
 
     expect(await screen.findByText('Клинок рассвета')).toBeDefined();
+  });
+});
+
+describe('AuctionLots: перезапуск и отмена из карточки (#386)', () => {
+  const RESTARTED = state({ lot: { ...state().lot, firstBidAt: null, endsAt: null }, bids: [] });
+  const CANCELLED = state({ lot: { ...state().lot, status: 'CANCELLED' } });
+  const live = { state: state(), connection: { status: 'live' as const }, rejoin: vi.fn() };
+
+  let restartBody: Record<string, unknown> | null = null;
+  let cancelBody: Record<string, unknown> | null = null;
+  let listLoads = 0;
+  let restartFailure: { status: number; message: string } | null = null;
+
+  const mockManageApi = () =>
+    vi.mocked(api).mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('/auctions?status=')) {
+        listLoads += 1;
+        return [row()];
+      }
+      if (path === '/auctions/a-1/restart') {
+        if (restartFailure)
+          throw { status: restartFailure.status, body: { message: restartFailure.message } };
+        restartBody = JSON.parse(init!.body as string);
+        return { lot: RESTARTED.lot, winner: null, refund: null, repeated: false };
+      }
+      if (path === '/auctions/a-1/cancel') {
+        cancelBody = JSON.parse(init!.body as string);
+        return { lot: CANCELLED.lot, winner: null, refund: null, repeated: false };
+      }
+      throw new Error(`unexpected ${path}`);
+    });
+
+  const openCard = async (canDecideLot: boolean) => {
+    vi.mocked(useAuctionLot).mockReturnValue(live);
+    render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" canDecideLot={canDecideLot} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Открыть' }));
+    await screen.findByText('Лот: Клинок рассвета');
+  };
+
+  beforeEach(() => {
+    restartBody = null;
+    cancelBody = null;
+    restartFailure = null;
+    listLoads = 0;
+    live.rejoin = vi.fn();
+  });
+
+  it('без права Главы/Админа действий в карточке нет', async () => {
+    mockManageApi();
+    await openCard(false);
+    expect(screen.getByRole('button', { name: 'Сделать ставку' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Начать заново' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Отменить лот' })).toBeNull();
+  });
+
+  it('Глава/Админ: в карточке действующего лота есть «Начать заново» и «Отменить лот»', async () => {
+    mockManageApi();
+    await openCard(true);
+    expect(screen.getByRole('button', { name: 'Начать заново' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Отменить лот' })).toBeDefined();
+  });
+
+  it('завершённый и отменённый лот действий не получает', async () => {
+    for (const status of ['CLOSED', 'CANCELLED'] as const) {
+      vi.mocked(api).mockResolvedValue([row({ status })]);
+      const { unmount } = render(
+        <AuctionLots viewerMemberId="m-1" viewerRole="DPS" canDecideLot />,
+      );
+      fireEvent.click(await screen.findByRole('button', { name: 'Открыть' }));
+      await screen.findByText('Лот: Клинок рассвета');
+      expect(screen.queryByRole('button', { name: 'Начать заново' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Отменить лот' })).toBeNull();
+      unmount();
+    }
+  });
+
+  it('перезапуск: подтверждение с причиной, история очищена, следующая ставка — от стартовой цены', async () => {
+    mockManageApi();
+    await openCard(true);
+    // до перезапуска: ведущая 150, минимум 155, в истории две ставки
+    expect(screen.getByText('Ваша ставка (мин. 155 ДКП)')).toBeDefined();
+    expect(screen.getAllByRole('cell', { name: 'Целитель' })).toHaveLength(1);
+    const loadsBefore = listLoads;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Начать заново' }));
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Начать лот заново: Клинок рассвета' }),
+    );
+    expect(dialog.getByText(/Живая раздача снова ждёт первой ставки/)).toBeDefined();
+    // без причины запрос не уходит
+    fireEvent.click(dialog.getByRole('button', { name: 'Начать заново' }));
+    await dialog.findByText('Укажите причину действия');
+    expect(restartBody).toBeNull();
+
+    fireEvent.change(dialog.getByLabelText('Причина (попадёт в аудит)'), {
+      target: { value: 'договорились переиграть' },
+    });
+    fireEvent.click(dialog.getByRole('button', { name: 'Начать заново' }));
+    await screen.findByText(
+      'Торги начаты заново: ставки прежнего раунда сняты, замороженные очки возвращены.',
+    );
+    expect(restartBody).toEqual({ comment: 'договорились переиграть' });
+    // карточка обновлена сразу: истории нет, ставка — от стартовой цены, таймер ждёт первую ставку
+    await waitFor(() => expect(screen.getByText('Ваша ставка (мин. 100 ДКП)')).toBeDefined());
+    expect(screen.queryByRole('cell', { name: 'Целитель' })).toBeNull();
+    expect(screen.getByText('Ставок пока нет — будете первым.')).toBeDefined();
+    expect(screen.getByText(/Таймер стартует с первой ставки/)).toBeDefined();
+    // список перечитан и подписка на лот обновлена
+    expect(listLoads).toBe(loadsBefore + 1);
+    expect(live.rejoin).toHaveBeenCalled();
+  });
+
+  it('отмена из карточки: лот становится «Отменён», ставки больше не принимаются', async () => {
+    mockManageApi();
+    await openCard(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Отменить лот' }));
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Отменить лот: Клинок рассвета' }),
+    );
+    expect(dialog.getByText(/замороженные очки возвращаются игрокам/)).toBeDefined();
+    fireEvent.change(dialog.getByLabelText('Причина (попадёт в аудит)'), {
+      target: { value: 'остановили торги' },
+    });
+    fireEvent.click(dialog.getByRole('button', { name: 'Отменить лот' }));
+    await screen.findByText('Лот отменён: заморозки сняты, списаний нет.');
+    expect(cancelBody).toEqual({ comment: 'остановили торги' });
+    expect(screen.getByText(/Лот отменён: ставки не участвуют в торгах/)).toBeDefined();
+    expect(screen.getByText('Отменён')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Сделать ставку' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Начать заново' })).toBeNull();
+    expect(live.rejoin).toHaveBeenCalled();
+  });
+
+  it('пустая история отменённого лота не зовёт ставить', async () => {
+    vi.mocked(useAuctionLot).mockReturnValue({
+      ...live,
+      state: state({ lot: { ...state().lot, status: 'CANCELLED' }, bids: [] }),
+    });
+    vi.mocked(api).mockResolvedValue([row({ status: 'CANCELLED' })]);
+    render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" canDecideLot />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Открыть' }));
+    await screen.findByText('Лот: Клинок рассвета');
+    expect(await screen.findByText('Ставок не было.')).toBeDefined();
+    expect(screen.queryByText('Ставок пока нет — будете первым.')).toBeNull();
+  });
+
+  it('отказ сервера: причина остаётся в окне, карточка и список перечитываются', async () => {
+    restartFailure = { status: 409, message: 'Начать заново можно только действующий лот' };
+    mockManageApi();
+    await openCard(true);
+    const loadsBefore = listLoads;
+    fireEvent.click(screen.getByRole('button', { name: 'Начать заново' }));
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Начать лот заново: Клинок рассвета' }),
+    );
+    fireEvent.change(dialog.getByLabelText('Причина (попадёт в аудит)'), {
+      target: { value: 'причина' },
+    });
+    fireEvent.click(dialog.getByRole('button', { name: 'Начать заново' }));
+    await dialog.findByText('Начать заново можно только действующий лот');
+    expect((dialog.getByLabelText('Причина (попадёт в аудит)') as HTMLInputElement).value).toBe(
+      'причина',
+    );
+    expect(listLoads).toBe(loadsBefore + 1);
+    expect(live.rejoin).toHaveBeenCalled();
   });
 });
