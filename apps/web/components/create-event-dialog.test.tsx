@@ -154,12 +154,36 @@ it('единая форма создаёт ежедневную серию по 
 });
 
 describe('режим участия (#354)', () => {
-  it('офицеру по умолчанию выбран обязательный режим', async () => {
+  it.each(['GUILD_LEADER', 'ADMIN', 'OFFICER'] as const)(
+    '%s может выбрать режим участия',
+    async (rank) => {
+      currentUser = { ...OFFICER, rank };
+      render(<CreateEventDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+      const select = (await screen.findByLabelText('Режим участия')) as HTMLSelectElement;
+      expect(select.disabled).toBe(false);
+      expect(select.value).toBe('MANDATORY');
+      fireEvent.change(select, { target: { value: 'VOLUNTARY' } });
+      expect(select.value).toBe('VOLUNTARY');
+    },
+  );
+
+  it('резервный админ создаёт добровольный ивент с выбранным РЛ', async () => {
+    currentUser = { ...OFFICER, isAdmin: true, memberId: null, rank: null };
     render(<CreateEventDialog onClose={vi.fn()} onCreated={vi.fn()} />);
     const select = (await screen.findByLabelText('Режим участия')) as HTMLSelectElement;
-    expect(select.value).toBe('MANDATORY');
-    expect(screen.getByRole('option', { name: 'Обязательный' })).toBeDefined();
-    expect(screen.getByRole('option', { name: 'Добровольный' })).toBeDefined();
+    expect(select.disabled).toBe(false);
+    fireEvent.change(select, { target: { value: 'VOLUNTARY' } });
+    fireEvent.change(screen.getByLabelText('Название'), { target: { value: 'Таргон' } });
+    fireEvent.change(screen.getByLabelText('Тип ивента'), { target: { value: 'type-1' } });
+    fireEvent.change(screen.getByLabelText('Начало'), { target: { value: '2026-11-10T20:00' } });
+    fireEvent.change(screen.getByLabelText('Рейд-лид'), { target: { value: 'member-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Принять' }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith('/events', expect.anything()));
+    const call = vi.mocked(api).mock.calls.find(([path]) => path === '/events')!;
+    expect(JSON.parse(call[1]!.body as string)).toMatchObject({
+      participation: 'VOLUNTARY',
+      raidLeadId: 'member-1',
+    });
   });
 
   it('для добровольного скрыты плата ДКП, повторы, состав и РЛ; видны лимит и «Открытая запись»', async () => {
@@ -230,6 +254,7 @@ describe('режим участия (#354)', () => {
     render(<CreateEventDialog onClose={vi.fn()} onCreated={vi.fn()} />);
     const select = (await screen.findByLabelText('Режим участия')) as HTMLSelectElement;
     expect(select.value).toBe('VOLUNTARY');
+    expect(select.disabled).toBe(true);
     expect(screen.queryByRole('option', { name: 'Обязательный' })).toBeNull();
     expect(screen.queryByLabelText('Плата ДКП')).toBeNull();
   });

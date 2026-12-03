@@ -488,8 +488,8 @@ export class EventsService {
 
   /**
    * Создание ивента. Обязательный — по-прежнему events.manage (офицеры+).
-   * Добровольный (#351, план 2.1) — любой активный участник, он же
-   * организатор: сервер сам ставит его РЛ и обнуляет плату ДКП; режим
+   * Добровольный (#351, план 2.1) — любой активный участник или резервный админ.
+   * Сервер назначает создателя РЛ, а резервный админ выбирает РЛ из состава; режим
    * фиксируется при создании. Добровольный — только единичный для всей
    * гильдии (схема отклоняет область КП/пака и плату).
    */
@@ -503,27 +503,29 @@ export class EventsService {
     if (!canCreateEvent({ ...actor, rank: actor.rank ?? null }, input.participation)) {
       throw new ForbiddenException(
         input.participation === 'VOLUNTARY'
-          ? 'Добровольный ивент создаёт активный участник гильдии'
+          ? 'Добровольный ивент создаёт активный участник гильдии или Админ'
           : 'Создавать обязательные ивенты могут Глава, Админ и Офицер',
       );
     }
+    const voluntary = input.participation === 'VOLUNTARY';
+    const creatorIsRaidLead = voluntary && !!actor.memberId;
     if (
-      input.participation === 'VOLUNTARY' &&
+      creatorIsRaidLead &&
       input.raidLeadId !== undefined &&
       input.raidLeadId !== actor.memberId
     ) {
       throw new BadRequestException('Организатор добровольного ивента — его создатель');
     }
-    // Для добровольного ивента организатор — создатель; у обязательного
-    // плату и РЛ гарантирует схема (validateParticipation в shared).
-    const voluntary = input.participation === 'VOLUNTARY';
-    const raidLeadId = voluntary ? actor.memberId! : input.raidLeadId!;
+    const raidLeadId = creatorIsRaidLead ? actor.memberId : input.raidLeadId;
+    if (!raidLeadId) throw new BadRequestException('Укажите рейд-лида');
     const dkpReward = voluntary ? 0 : input.dkpReward!;
     const raidLeadBonusPercent = voluntary
       ? 0
       : (input.raidLeadBonusPercent ?? DEFAULT_RAID_LEAD_BONUS_PERCENT);
     await this.mustExistEventType(input.eventTypeId);
-    await this.mustExistMember(raidLeadId);
+    const raidLead = await this.mustExistMember(raidLeadId);
+    if (voluntary && !creatorIsRaidLead && raidLead.blockedAt)
+      throw new ConflictException('Рейд-лид покинул гильдию');
     this.assertValidRange(input.startsAt, input.endsAt);
 
     return serializable(this.db, async (tx) => {
@@ -1116,6 +1118,7 @@ export class EventsService {
     if (!member) {
       throw new NotFoundException('Рейд-лид не найден среди членов гильдии');
     }
+    return member;
   }
 
   private assertValidRange(startsAt: Date, endsAt: Date) {

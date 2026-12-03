@@ -487,16 +487,43 @@ describe('добровольные ивенты (#351)', () => {
     expect(events).toEqual([]);
   });
 
-  it('резервный админ без Member не может быть организатором добровольного', async () => {
+  const reserveAdmin: EventsActor = { memberId: null, isAdmin: true, rank: null };
+
+  it('резервный админ создаёт добровольный ивент с назначенным РЛ', async () => {
+    const { db, events } = makeDb();
+    await new EventsService(db).create(voluntaryBody({ raidLeadId: 'm-rl' }), reserveAdmin);
+    expect(events[0]).toMatchObject({
+      participation: 'VOLUNTARY',
+      creatorId: null,
+      raidLeadId: 'm-rl',
+      dkpReward: 0,
+    });
+  });
+
+  it('резервному админу нужен РЛ для добровольного ивента', async () => {
+    const { db, events } = makeDb();
+    await expect(new EventsService(db).create(voluntaryBody(), reserveAdmin)).rejects.toThrow(
+      BadRequestException,
+    );
+    expect(events).toEqual([]);
+  });
+
+  it('резервный админ не может назначить РЛ, который покинул гильдию', async () => {
     const { db, events } = makeDb();
     await expect(
-      new EventsService(db).create(voluntaryBody(), {
-        memberId: null,
-        isAdmin: true,
-        rank: null,
-      }),
-    ).rejects.toThrow(ForbiddenException);
+      new EventsService(db).create(voluntaryBody({ raidLeadId: 'm-blocked' }), reserveAdmin),
+    ).rejects.toThrow(ConflictException);
     expect(events).toEqual([]);
+  });
+
+  it('назначенный резервным админом РЛ управляет набором', async () => {
+    const { db } = makeDb();
+    const service = new EventsService(db);
+    const { id } = await service.create(voluntaryBody({ raidLeadId: 'm-rl' }), reserveAdmin);
+
+    await expect(
+      service.setSignupOpen(id, { open: false }, { ...MEMBER_ACTOR, memberId: 'm-rl' }),
+    ).resolves.toEqual({ ok: true });
   });
 
   it('добровольный с чужим РЛ — 400: организатор только создатель', async () => {
