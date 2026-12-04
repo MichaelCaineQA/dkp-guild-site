@@ -164,8 +164,9 @@ describe('usePagedQuery', () => {
     await waitFor(() => expect(result.current.error).toBe(true));
     expect(result.current.loading).toBe(false);
     act(() => result.current.reload());
-    await waitFor(() => expect(result.current.error).toBe(false));
-    expect(result.current.entries.map((row) => row.id)).toEqual(['ok']);
+    // Ошибка снимается сразу при повторе — ждём сами данные, а не снятие ошибки.
+    await waitFor(() => expect(result.current.entries.map((row) => row.id)).toEqual(['ok']));
+    expect(result.current.error).toBe(false);
     expect(api).toHaveBeenCalledTimes(2);
   });
 
