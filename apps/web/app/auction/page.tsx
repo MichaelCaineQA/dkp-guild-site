@@ -101,6 +101,8 @@ export default function AuctionPage() {
   const canCreateLot = user ? can(user, 'auctions.create') : false;
   // Начать торги заново и отменить лот из карточки — тоже Глава/Админ (#386)
   const canDecideLot = user ? canDecideLotOutcome(user) : false;
+  // Отметить факт передачи предмета лота в ожидании выдачи — Глава/Админ/Офицер (#388)
+  const canConfirmHandoff = user ? can(user, 'auctions.confirm_handoff') : false;
 
   // Глубокая ссылка из профиля: ?loot-member=<id> сразу открывает лут-лог
   useEffect(() => {
@@ -260,6 +262,7 @@ export default function AuctionPage() {
               viewerRole={viewerRole}
               canCreateLot={canCreateLot}
               canDecideLot={canDecideLot}
+              canConfirmHandoff={canConfirmHandoff}
             />
           ) : key === 'log' ? (
             <LootLog />

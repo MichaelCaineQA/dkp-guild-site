@@ -3,7 +3,11 @@ import type { Prisma } from '@prisma/client';
 type LotResult =
   | { kind: 'cancelled'; itemName: string }
   | { kind: 'no-winner'; itemName: string }
-  | { kind: 'awarded'; itemName: string; winnerName: string; price: number; correction: boolean };
+  | { kind: 'awarded'; itemName: string; winnerName: string; price: number; correction: boolean }
+  /** Факт передачи предмета (#388): итог торгов уже опубликован своим сообщением. */
+  | { kind: 'handed-off'; itemName: string; winnerName: string };
+
+const LOT_KINDS = ['LOT_RESULT', 'LOT_HANDOFF'];
 
 /** Called in the result transaction; only the confirmed public result enters the outbox. */
 export async function enqueueLotResult(
@@ -16,7 +20,12 @@ export async function enqueueLotResult(
   if (!guildId || !/^\d+$/.test(guildId)) return;
   const cancelStale = async () => {
     await tx.discordNotification.updateMany({
-      where: { guildId, subjectId: auctionId, kind: 'LOT_RESULT', status: 'PENDING' },
+      where: {
+        guildId,
+        subjectId: auctionId,
+        kind: { in: LOT_KINDS },
+        status: 'PENDING',
+      },
       data: { status: 'CANCELLED' },
     });
   };
@@ -40,7 +49,10 @@ export async function enqueueLotResult(
     await cancelStale();
     return;
   }
-  const id = `lot-result:${guildId}:${auctionId}:${resultKey}`;
+  const id =
+    result.kind === 'handed-off'
+      ? `lot-handoff:${guildId}:${auctionId}:${resultKey}`
+      : `lot-result:${guildId}:${auctionId}:${resultKey}`;
   const cursorKey = `${guildId}:${auctionId}`;
   await tx.$executeRaw`INSERT INTO "DiscordLotCursor" ("auctionId") VALUES (${cursorKey}) ON CONFLICT DO NOTHING`;
   const cursor = await tx.$queryRaw<{ lastNotificationId: string | null }[]>`
@@ -50,13 +62,19 @@ export async function enqueueLotResult(
     text.replace(/[\r\n]+/g, ' ').replace(/[\\`*_{}\[\]<>|~]/g, '\\$&');
   const url = new URL('/auction', process.env.WEB_URL ?? 'http://localhost:3000').toString();
   const title =
-    result.kind === 'awarded' && result.correction ? 'Исправление итога лота' : 'Итог лота';
+    result.kind === 'handed-off'
+      ? 'Предмет передан'
+      : result.kind === 'awarded' && result.correction
+        ? 'Исправление итога лота'
+        : 'Итог лота';
   const outcome =
     result.kind === 'cancelled'
       ? 'Статус: отменён'
       : result.kind === 'no-winner'
         ? 'Статус: закрыт без победителя'
-        : `Победитель: ${escape(result.winnerName)}\nЦена: ${result.price} ДКП`;
+        : result.kind === 'handed-off'
+          ? `Получатель: ${escape(result.winnerName)}`
+          : `Победитель: ${escape(result.winnerName)}\nЦена: ${result.price} ДКП`;
   const content = `${title}\nПредмет: ${escape(result.itemName)}\n${outcome}\nАукцион: ${url}`;
   await tx.discordNotification.create({
     data: {
@@ -65,7 +83,7 @@ export async function enqueueLotResult(
       channelId,
       subjectId: auctionId,
       predecessorId: cursor[0]?.lastNotificationId ?? null,
-      kind: 'LOT_RESULT',
+      kind: result.kind === 'handed-off' ? 'LOT_HANDOFF' : 'LOT_RESULT',
       content,
     },
   });
@@ -73,4 +91,18 @@ export async function enqueueLotResult(
     where: { auctionId: cursorKey },
     data: { lastNotificationId: id },
   });
+}
+
+/**
+ * Факт передачи предмета (#388, решение 28) — отдельное сообщение в той же
+ * цепочке лота (#281): идёт после итога торгов и исправлений в порядке
+ * событий, сам итог не повторяется.
+ */
+export function enqueueLotHandoff(
+  tx: Prisma.TransactionClient,
+  auctionId: string,
+  key: string,
+  handoff: { itemName: string; winnerName: string },
+): Promise<void> {
+  return enqueueLotResult(tx, auctionId, `handoff:${key}`, { kind: 'handed-off', ...handoff });
 }

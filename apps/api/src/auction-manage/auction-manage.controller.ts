@@ -4,11 +4,12 @@ import { PermissionsGuard, RequirePermission } from '../permissions/permissions.
 import { AuctionManageService, type ManageActor } from './auction-manage.service';
 
 /**
- * Ручное управление лотом (issue #96 и #386, план 2.4/2.6/2.9/6, п. 8–10).
+ * Ручное управление лотом (issue #96, #386 и #388, план 2.4/2.6/2.9/6, п. 8–10).
  * Продление — управляющим ивента лота; отмена, перезапуск, досрочное
- * завершение и ручной победитель — Главе/Админу. Точные проверки —
- * в сервисе по конкретному лоту и его ивенту, декларативное право
- * участника гильдии — на контроллере.
+ * завершение и ручной победитель — Главе/Админу; подтверждение выдачи
+ * предмета — Главе/Админу/Офицеру. Точные проверки — в сервисе по
+ * конкретному лоту и его ивенту, декларативное право участника гильдии —
+ * на контроллере.
  */
 @Controller('auctions/:auctionId')
 @UseGuards(AuthGuard, PermissionsGuard)
@@ -48,6 +49,17 @@ export class AuctionManageController {
   @RequirePermission('members.view_roster')
   award(@Param('auctionId') auctionId: string, @Body() body: unknown, @Req() req: AuthedRequest) {
     return this.manage.assignWinner(auctionId, body, this.actor(req));
+  }
+
+  /**
+   * Подтвердить фактическую передачу предмета лота в ожидании выдачи
+   * (#388): в теле — получатель (winnerId). Право и статус перепроверяет
+   * сервис.
+   */
+  @Post('handoff')
+  @RequirePermission('auctions.confirm_handoff')
+  handoff(@Param('auctionId') auctionId: string, @Body() body: unknown, @Req() req: AuthedRequest) {
+    return this.manage.confirmHandoff(auctionId, body, this.actor(req));
   }
 
   private actor(req: AuthedRequest): ManageActor {

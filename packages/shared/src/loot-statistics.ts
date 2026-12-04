@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { LOT_STATUSES } from './auction';
 import { statisticsHistoryStatusSchema } from './statistics';
 
 const historyStatus = statisticsHistoryStatusSchema;
@@ -26,8 +27,11 @@ export const lootDropFactSchema = z.object({
   teamStatus: historyStatus,
   /** Лот по дропу: null — предмет не выставлялся. */
   lotId: z.string().nullable(),
-  /** Статус лота объясняет отсутствие выдачи: открыт, отменён, закрыт без победителя. */
-  lotStatus: z.enum(['OPEN', 'CLOSED', 'CANCELLED']).nullable(),
+  /**
+   * Статус лота объясняет отсутствие выдачи: открыт, отменён, закрыт без
+   * победителя; PENDING_HANDOFF — победитель определён, предмет ждёт передачи (#388).
+   */
+  lotStatus: z.enum(LOT_STATUSES).nullable(),
 });
 export type LootDropFact = z.infer<typeof lootDropFactSchema>;
 

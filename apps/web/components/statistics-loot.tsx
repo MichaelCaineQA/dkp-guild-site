@@ -31,6 +31,8 @@ type AwardCut = 'members' | 'packs' | 'kps';
 
 const LOT_STATUS_LABELS: Record<string, string> = {
   OPEN: 'Лот ещё разыгрывается',
+  // Победитель определён, предмет ещё не передан (#388)
+  PENDING_HANDOFF: 'Предмет ждёт выдачи',
   CLOSED: 'Лот закрыт',
   CANCELLED: 'Лот отменён',
 };

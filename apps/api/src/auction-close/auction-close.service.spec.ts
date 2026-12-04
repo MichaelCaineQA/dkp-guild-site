@@ -44,7 +44,7 @@ function makeDb(auctions: FakeAuction[]) {
         data,
       }: {
         where: { id: string };
-        data: { status: 'CLOSED' };
+        data: { status: 'CLOSED' | 'PENDING_HANDOFF' };
       }) => {
         Object.assign(store.get(id)!, data);
       },
@@ -89,7 +89,7 @@ function longLot(overrides: Partial<FakeAuction> = {}): FakeAuction {
 
 describe('AuctionCloseService (issue #95)', () => {
   it('истёкший лот со ставками: выдача победителю, списание fullCost и системный аудит', async () => {
-    const { db, created } = makeDb([
+    const { db, created, store } = makeDb([
       longLot({
         bids: [
           {
@@ -114,6 +114,7 @@ describe('AuctionCloseService (issue #95)', () => {
       }),
     ]);
     const result = await service(db).closeExpiredLot('lot-1');
+    // Победитель определён, предмет ещё не передан: лот ждёт выдачи (#388).
     expect(result).toEqual({
       closed: true,
       skipped: false,
@@ -123,8 +124,11 @@ describe('AuctionCloseService (issue #95)', () => {
         finalPrice: 225,
         markupPct: 50,
         discountPct: 0,
+        handedOffAt: null,
+        handedOffBy: null,
       },
     });
+    expect(store.get('lot-1')!.status).toBe('PENDING_HANDOFF');
     expect(created.awards).toEqual([
       { auctionId: 'lot-1', winnerId: 'm2', finalPrice: 225, markupPct: 50, discountPct: 0 },
     ]);
@@ -144,6 +148,8 @@ describe('AuctionCloseService (issue #95)', () => {
       action: 'AUCTION_CLOSE',
       entityType: 'Auction',
       entityId: 'lot-1',
+      comment:
+        'Торги лота «Меч» окончены: победитель Хил, списано 225 ДКП (с наценкой 50%); предмет ожидает выдачи',
     });
   });
 
@@ -170,6 +176,8 @@ describe('AuctionCloseService (issue #95)', () => {
       finalPrice: 90,
       markupPct: 0,
       discountPct: 10,
+      handedOffAt: null,
+      handedOffBy: null,
     });
     expect(created.awards).toEqual([
       { auctionId: 'lot-1', winnerId: 'm1', finalPrice: 90, markupPct: 0, discountPct: 10 },
@@ -180,10 +188,11 @@ describe('AuctionCloseService (issue #95)', () => {
     });
   });
 
-  it('лот без ставок: закрыт без победителя и расхода', async () => {
-    const { db, created } = makeDb([longLot()]);
+  it('лот без ставок: закрыт без победителя и расхода — ожидания выдачи нет (#388)', async () => {
+    const { db, created, store } = makeDb([longLot()]);
     const result = await service(db).closeExpiredLot('lot-1');
     expect(result).toEqual({ closed: true, skipped: false, winner: null });
+    expect(store.get('lot-1')!.status).toBe('CLOSED');
     expect(created.awards).toHaveLength(0);
     expect(created.entries).toHaveLength(0);
     expect((created.audits[0] as { comment: string }).comment).toContain('без ставок');

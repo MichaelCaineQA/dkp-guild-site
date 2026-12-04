@@ -120,6 +120,11 @@ describe('loot dropped rows', () => {
     ]);
     expect(items.map((row) => row.itemName)).toEqual(['Лук', 'Меч']);
   });
+
+  it('keeps the awaiting-handoff lot status in drop details (#388)', () => {
+    const items = lootDroppedItemRows([drop({ lotStatus: 'PENDING_HANDOFF' })]);
+    expect(items[0]!.details[0]!.lotStatus).toBe('PENDING_HANDOFF');
+  });
 });
 
 describe('loot top rows', () => {

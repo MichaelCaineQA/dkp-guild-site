@@ -11,6 +11,8 @@ import { AuctionManageService, type ManageDb, type ManageTx } from './auction-ma
 
 const NOW = new Date('2026-11-10T20:00:00Z');
 const UUID = '00000000-0000-4000-8000-000000000000';
+/** Момент уже выполненной передачи предмета (#388) — за час до NOW. */
+const HANDED_OFF_AT = new Date(NOW.getTime() - 3_600_000);
 
 /** РЛ ивента — по плану 2.6 ведёт «свой» ивент независимо от ранга. */
 const RAID_LEAD = { memberId: 'm-rl', isAdmin: false, rank: 'MEMBER' };
@@ -69,6 +71,10 @@ interface AwardSeed {
   winnerId: string;
   finalPrice: number;
   markupPct?: number;
+  /** Подтверждённая передача предмета (#388); отсутствует — предмет не выдан. */
+  handedOffAt?: Date | null;
+  handedOffById?: string | null;
+  handedOffByAdmin?: boolean;
 }
 
 function makeDb(options: {
@@ -102,8 +108,9 @@ function makeDb(options: {
     creatorId: 'm-creator',
     ...options.event,
   };
+  /** Запись выдачи, как она лежит в «базе»: чтение видит правки и создания. */
   const awards: Array<Record<string, unknown> & { auctionId: string }> = award
-    ? [{ auctionId: 'a-1', ...award }]
+    ? [{ auctionId: 'a-1', markupPct: 0, ...award }]
     : [];
   const entries: Array<Record<string, unknown>> = [];
   const audit: Array<Record<string, unknown>> = [];
@@ -120,6 +127,11 @@ function makeDb(options: {
         calls.push('read');
         const found = auctions.find((row) => row.id === where.id);
         if (!found) return null;
+        const stored = awards.find((row) => row.auctionId === found.id);
+        const author =
+          typeof stored?.handedOffById === 'string'
+            ? (members.find((m) => m.id === stored.handedOffById) ?? null)
+            : null;
         return {
           createdAt: new Date(NOW.getTime() - 60_000),
           roundStartedAt: null,
@@ -132,15 +144,18 @@ function makeDb(options: {
           bids: bids
             .filter((bid) => bid.auctionId === found.id)
             .map((bid) => ({ ...bid, member: members.find((m) => m.id === bid.memberId)! })),
-          award:
-            awards.find((row) => row.auctionId === found.id)?.winnerId != null
-              ? {
-                  winnerId: award!.winnerId,
-                  finalPrice: award!.finalPrice,
-                  markupPct: award!.markupPct ?? 0,
-                  winner: members.find((m) => m.id === award!.winnerId)!,
-                }
-              : null,
+          award: stored
+            ? {
+                winnerId: stored.winnerId,
+                finalPrice: stored.finalPrice,
+                markupPct: stored.markupPct ?? 0,
+                discountPct: stored.discountPct ?? 0,
+                handedOffAt: stored.handedOffAt ?? null,
+                handedOffBy: author,
+                handedOffByAdmin: stored.handedOffByAdmin ?? false,
+                winner: members.find((m) => m.id === stored.winnerId)!,
+              }
+            : null,
         } as never;
       },
       update: async ({ where, data }) => {
@@ -163,6 +178,7 @@ function makeDb(options: {
         awards.push({ ...data });
       },
       update: async ({ where, data }) => {
+        calls.push('award-update');
         const found = awards.find((row) => row.auctionId === where.auctionId)!;
         Object.assign(found, data);
       },
@@ -252,10 +268,13 @@ describe('AuctionManageService: продление (issue #96, план 6, п. 8
     await expect(
       service(ending.db).extend('a-1', { extendSec: 60, comment: 'причина' }, RAID_LEAD),
     ).rejects.toThrow(/истекло/);
-    const closed = makeDb({ auctions: [{ ...LOT, status: 'CLOSED' }] });
-    await expect(
-      service(closed.db).extend('a-1', { extendSec: 60, comment: 'причина' }, RAID_LEAD),
-    ).rejects.toThrow(ConflictException);
+    const notExtended = ['CLOSED', 'PENDING_HANDOFF'];
+    for (const status of notExtended) {
+      const closed = makeDb({ auctions: [{ ...LOT, status }] });
+      await expect(
+        service(closed.db).extend('a-1', { extendSec: 60, comment: 'причина' }, RAID_LEAD),
+      ).rejects.toThrow(ConflictException);
+    }
   });
 
   it('лоты ивента любого статуса управляются: завершённый ивент не мешает', async () => {
@@ -306,7 +325,8 @@ describe('AuctionManageService: отмена (план 6, п. 8; #386 — тол
   });
 
   it('отменить можно только действующий лот — 409', async () => {
-    for (const status of ['CLOSED', 'CANCELLED']) {
+    // Ожидающий выдачи лот (#388) тоже не действующий: ставки прекращены.
+    for (const status of ['CLOSED', 'CANCELLED', 'PENDING_HANDOFF']) {
       const { db } = makeDb({ auctions: [{ ...LOT, status }] });
       await expect(service(db).cancel('a-1', { comment: 'причина' }, LEADER)).rejects.toThrow(
         ConflictException,
@@ -484,7 +504,7 @@ describe('AuctionManageService: перезапуск (issue #386, план 6, п
   });
 
   it('нельзя перезапустить завершённый, отменённый и истёкший лот — 409', async () => {
-    for (const status of ['CLOSED', 'CANCELLED']) {
+    for (const status of ['CLOSED', 'CANCELLED', 'PENDING_HANDOFF']) {
       const { db, bids, audit } = makeDb({ auctions: [{ ...LOT, status }], bids: TWO_BIDS });
       await expect(service(db).restart('a-1', { comment: 'причина' }, LEADER)).rejects.toThrow(
         /только действующий лот/,
@@ -592,8 +612,10 @@ describe('AuctionManageService: досрочное завершение (пла�
       ],
     });
     const result = await service(db).closeEarly('a-1', { comment: 'все ушли спать' }, LEADER);
-    expect(result.lot.status).toBe('CLOSED');
-    expect(auctions[0]!.status).toBe('CLOSED');
+    // Победитель определён, предмет ещё не передан — лот ждёт выдачи (#388).
+    expect(result.lot.status).toBe('PENDING_HANDOFF');
+    expect(auctions[0]!.status).toBe('PENDING_HANDOFF');
+    expect(result.winner).toMatchObject({ memberName: 'Целитель', handedOffAt: null });
     expect(awards[0]).toMatchObject({ winnerId: 'm-2', finalPrice: 225, markupPct: 50 });
     expect(entries[0]).toMatchObject({
       requestId: 'auction-close:a-1',
@@ -603,13 +625,17 @@ describe('AuctionManageService: досрочное завершение (пла�
     });
     expect(String(entries[0]!.comment)).toContain('с наценкой 50%');
     expect(audit[0]).toMatchObject({ action: 'AUCTION_CLOSE_EARLY', actorMemberId: 'm-leader' });
-    expect(String(audit[0]!.comment)).toContain('победитель Целитель, списано 225');
-    expect(String(audit[0]!.comment)).toContain('все ушли спать');
+    expect(audit[0]!.comment).toBe(
+      'Торги лота «Клинок рассвета» окончены досрочно: победитель Целитель, списано 225 ДКП; ' +
+        'предмет ожидает выдачи. Причина: все ушли спать',
+    );
   });
 
-  it('без ставок — завершение без победителя и расхода', async () => {
-    const { db, awards, entries, audit } = makeDb({});
+  it('без ставок — завершение без победителя и расхода, ожидания выдачи нет (#388)', async () => {
+    const { db, auctions, awards, entries, audit } = makeDb({});
     const result = await service(db).closeEarly('a-1', { comment: 'тишина' }, LEADER);
+    expect(result.lot.status).toBe('CLOSED');
+    expect(auctions[0]!.status).toBe('CLOSED');
     expect(result.winner).toBeNull();
     expect(awards).toHaveLength(0);
     expect(entries).toHaveLength(0);
@@ -633,7 +659,7 @@ describe('AuctionManageService: досрочное завершение (пла�
   });
 
   it('только действующий лот — 409', async () => {
-    for (const status of ['CLOSED', 'CANCELLED']) {
+    for (const status of ['CLOSED', 'CANCELLED', 'PENDING_HANDOFF']) {
       const { db } = makeDb({ auctions: [{ ...LOT, status }] });
       await expect(service(db).closeEarly('a-1', { comment: 'причина' }, LEADER)).rejects.toThrow(
         ConflictException,
@@ -656,9 +682,9 @@ describe('AuctionManageService: ручной победитель (план 6, �
       bids: [{ memberId: 'm-2', amount: 400, fullCost: 600, markupPct: 50 }],
     });
     const result = await service(db).assignWinner('a-1', input(), LEADER);
-    expect(result.lot.status).toBe('CLOSED');
+    expect(result.lot.status).toBe('PENDING_HANDOFF');
     expect(result.repeated).toBe(false);
-    expect(auctions[0]!.status).toBe('CLOSED');
+    expect(auctions[0]!.status).toBe('PENDING_HANDOFF');
     expect(awards[0]).toMatchObject({ winnerId: 'm-1', finalPrice: 30, markupPct: 0 });
     // назначение остановило торги: ведущая ставка не списана, её заморозка снята
     expect(entries).toHaveLength(1);
@@ -671,6 +697,7 @@ describe('AuctionManageService: ручной победитель (план 6, �
     expect(audit[0]).toMatchObject({ action: 'AUCTION_ASSIGN_WINNER' });
     expect(String(audit[0]!.comment)).toContain('Воин за 30 ДКП');
     expect(String(audit[0]!.comment)).toContain('торги остановлены');
+    expect(String(audit[0]!.comment)).toContain('предмет ожидает выдачи');
   });
 
   it('цена 0 — выдача без записи журнала', async () => {
@@ -682,7 +709,7 @@ describe('AuctionManageService: ручной победитель (план 6, �
   });
 
   it('смена победителя завершённого лота: возврат прежнему новой записью, выдача новому', async () => {
-    const { db, awards, entries, audit } = makeDb({
+    const { db, auctions, awards, entries, audit } = makeDb({
       auctions: [{ ...LOT, status: 'CLOSED' }],
       award: { winnerId: 'm-2', finalPrice: 225, markupPct: 50 },
     });
@@ -691,7 +718,17 @@ describe('AuctionManageService: ручной победитель (план 6, �
       input({ winnerId: 'm-1', price: 100 }),
       LEADER,
     );
-    expect(awards[0]).toMatchObject({ winnerId: 'm-1', finalPrice: 100, markupPct: 0 });
+    // Новый получатель ждёт выдачи (#388) — даже если прежнему предмет уже отдали.
+    expect(result.lot.status).toBe('PENDING_HANDOFF');
+    expect(auctions[0]!.status).toBe('PENDING_HANDOFF');
+    expect(awards[0]).toMatchObject({
+      winnerId: 'm-1',
+      finalPrice: 100,
+      markupPct: 0,
+      handedOffAt: null,
+      handedOffById: null,
+      handedOffByAdmin: false,
+    });
     expect(entries).toHaveLength(2);
     expect(entries[0]).toMatchObject({
       requestId: `auction-award-refund:a-1:${UUID}`,
@@ -706,31 +743,99 @@ describe('AuctionManageService: ручной победитель (план 6, �
     });
     expect(result.refund).toMatchObject({ memberId: 'm-2', amount: 225 });
     expect(String(audit[0]!.comment)).toContain('возвращено 225 ДКП');
+    expect(String(audit[0]!.comment)).toContain('предмет ожидает выдачи');
+  });
+
+  it('переназначение уже выданного лота: отметка прежнего получателя не переходит новому (#388)', async () => {
+    const { db, auctions, awards, entries } = makeDb({
+      auctions: [{ ...LOT, status: 'CLOSED' }],
+      award: {
+        winnerId: 'm-2',
+        finalPrice: 225,
+        handedOffAt: HANDED_OFF_AT,
+        handedOffById: 'm-off',
+      },
+    });
+    const result = await service(db).assignWinner(
+      'a-1',
+      input({ winnerId: 'm-1', price: 100 }),
+      LEADER,
+    );
+    expect(result.lot.status).toBe('PENDING_HANDOFF');
+    expect(auctions[0]!.status).toBe('PENDING_HANDOFF');
+    // финансовые корректировки те же, что при любой смене победителя
+    expect(entries.map((entry) => entry.requestId)).toEqual([
+      `auction-award-refund:a-1:${UUID}`,
+      `auction-award:a-1:${UUID}`,
+    ]);
+    expect(awards[0]).toMatchObject({
+      winnerId: 'm-1',
+      handedOffAt: null,
+      handedOffById: null,
+      handedOffByAdmin: false,
+    });
+    expect(result.winner).toMatchObject({ memberId: 'm-1', handedOffAt: null, handedOffBy: null });
+  });
+
+  it('смена только цены у того же получателя: выдача и отметка о передаче сохраняются', async () => {
+    const { db, auctions, awards } = makeDb({
+      auctions: [{ ...LOT, status: 'CLOSED' }],
+      award: {
+        winnerId: 'm-2',
+        finalPrice: 225,
+        handedOffAt: HANDED_OFF_AT,
+        handedOffById: 'm-off',
+      },
+    });
+    const result = await service(db).assignWinner(
+      'a-1',
+      input({ winnerId: 'm-2', price: 200 }),
+      LEADER,
+    );
+    expect(result.lot.status).toBe('CLOSED');
+    expect(auctions[0]!.status).toBe('CLOSED');
+    expect(awards[0]).toMatchObject({
+      winnerId: 'm-2',
+      finalPrice: 200,
+      handedOffAt: HANDED_OFF_AT,
+    });
+    expect(result.winner).toMatchObject({
+      memberId: 'm-2',
+      finalPrice: 200,
+      handedOffAt: HANDED_OFF_AT.toISOString(),
+      handedOffBy: 'Офицер',
+    });
   });
 
   it('повтор того же запроса — без новых записей и аудита', async () => {
-    const first = makeDb({
-      auctions: [{ ...LOT, status: 'CLOSED' }],
-      award: { winnerId: 'm-2', finalPrice: 30 },
-    });
-    const result = await service(first.db).assignWinner(
-      'a-1',
-      input({ winnerId: 'm-2', price: 30 }),
-      LEADER,
-    );
-    expect(result.repeated).toBe(true);
-    expect(first.entries).toHaveLength(0);
-    expect(first.awards[0]).toMatchObject({ winnerId: 'm-2', finalPrice: 30 });
-    expect(first.audit).toHaveLength(0);
+    for (const status of ['CLOSED', 'PENDING_HANDOFF']) {
+      const first = makeDb({
+        auctions: [{ ...LOT, status }],
+        award: { winnerId: 'm-2', finalPrice: 30 },
+      });
+      const result = await service(first.db).assignWinner(
+        'a-1',
+        input({ winnerId: 'm-2', price: 30 }),
+        LEADER,
+      );
+      expect(result.repeated).toBe(true);
+      expect(result.lot.status).toBe(status);
+      expect(first.entries).toHaveLength(0);
+      expect(first.awards[0]).toMatchObject({ winnerId: 'm-2', finalPrice: 30 });
+      expect(first.audit).toHaveLength(0);
+    }
   });
 
   it('завершённый без ставок лот получает победителя вручную (план 6, п. 9)', async () => {
-    const { db, awards, entries } = makeDb({
+    const { db, auctions, awards, entries } = makeDb({
       auctions: [{ ...LOT, status: 'CLOSED' }],
       award: null,
     });
     const result = await service(db).assignWinner('a-1', input({ price: 50 }), LEADER);
     expect(result.winner).toMatchObject({ finalPrice: 50 });
+    // назначенный вручную получатель тоже ждёт выдачи (#388)
+    expect(result.lot.status).toBe('PENDING_HANDOFF');
+    expect(auctions[0]!.status).toBe('PENDING_HANDOFF');
     expect(awards[0]).toMatchObject({ winnerId: 'm-1', finalPrice: 50 });
     expect(entries).toHaveLength(1);
   });
@@ -757,6 +862,199 @@ describe('AuctionManageService: ручной победитель (план 6, �
     await expect(
       service(makeDb({}).db).assignWinner('a-1', input({ price: -5 }), LEADER),
     ).rejects.toThrow(BadRequestException);
+  });
+});
+
+describe('AuctionManageService: подтверждение выдачи предмета (issue #388, решение 28)', () => {
+  /** Лот в ожидании выдачи: победитель определён, предмет ещё не передан. */
+  const AWAITING = (): Parameters<typeof makeDb>[0] => ({
+    auctions: [{ ...LOT, status: 'PENDING_HANDOFF' }],
+    award: { winnerId: 'm-2', finalPrice: 225, markupPct: 50 },
+  });
+  const MEMBER = { memberId: 'm-1', isAdmin: false, rank: 'MEMBER' };
+
+  it('Офицер подтверждает выдачу: лот завершён, автор и время в записи выдачи, аудит, без записей ДКП', async () => {
+    const { db, auctions, awards, entries, audit, calls } = makeDb(AWAITING());
+    const result = await service(db).confirmHandoff('a-1', { winnerId: 'm-2' }, OFFICER);
+    expect(result).toMatchObject({ repeated: false, lot: { id: 'a-1', status: 'CLOSED' } });
+    expect(result.winner).toEqual({
+      memberId: 'm-2',
+      memberName: 'Целитель',
+      finalPrice: 225,
+      markupPct: 50,
+      discountPct: 0,
+      handedOffAt: NOW.toISOString(),
+      handedOffBy: 'Офицер',
+    });
+    expect(auctions[0]!.status).toBe('CLOSED');
+    expect(awards[0]).toMatchObject({
+      winnerId: 'm-2',
+      finalPrice: 225,
+      handedOffAt: NOW,
+      handedOffById: 'm-off',
+      handedOffByAdmin: false,
+    });
+    expect(entries).toHaveLength(0); // ДКП списаны при окончании торгов один раз
+    expect(audit).toEqual([
+      {
+        actorMemberId: 'm-off',
+        actorIsAdmin: false,
+        action: 'AUCTION_HANDOFF_CONFIRM',
+        entityType: 'Auction',
+        entityId: 'a-1',
+        comment: 'Лот «Клинок рассвета»: выдача подтверждена — получатель Целитель, 225 ДКП',
+      },
+    ]);
+    // строка лота блокируется до чтения; отметка о передаче и статус лота — до аудита
+    expect(calls).toEqual(['lock', 'read', 'award-update', 'update', 'audit']);
+  });
+
+  it('повтор уже выполненного подтверждения (второй оператор, повторное нажатие) ничего не меняет', async () => {
+    const { db, awards, audit, calls } = makeDb({
+      auctions: [{ ...LOT, status: 'CLOSED' }],
+      award: {
+        winnerId: 'm-2',
+        finalPrice: 225,
+        handedOffAt: HANDED_OFF_AT,
+        handedOffById: 'm-leader',
+      },
+    });
+    const before = { ...awards[0] };
+    const result = await service(db).confirmHandoff('a-1', { winnerId: 'm-2' }, OFFICER);
+    expect(result.repeated).toBe(true);
+    expect(result.lot.status).toBe('CLOSED');
+    // автор и время первой отметки сохраняются
+    expect(result.winner).toMatchObject({
+      handedOffAt: HANDED_OFF_AT.toISOString(),
+      handedOffBy: 'Глава',
+    });
+    expect(audit).toHaveLength(0);
+    expect(awards[0]).toEqual(before);
+    expect(calls).toEqual(['lock', 'read']);
+  });
+
+  it('право у Главы, Админа и Офицера; рядовой и РЛ получают 403 без изменений — роль проверяет сервер', async () => {
+    const ADMIN = { memberId: 'm-1', isAdmin: false, rank: 'ADMIN' };
+    for (const actor of [LEADER, ADMIN, OFFICER]) {
+      const allowed = makeDb(AWAITING());
+      await expect(
+        service(allowed.db).confirmHandoff('a-1', { winnerId: 'm-2' }, actor),
+      ).resolves.toMatchObject({ lot: { status: 'CLOSED' } });
+    }
+    for (const actor of [RAID_LEAD, MEMBER, { memberId: null, isAdmin: false, rank: null }]) {
+      const denied = makeDb(AWAITING());
+      await expect(
+        service(denied.db).confirmHandoff('a-1', { winnerId: 'm-2' }, actor),
+      ).rejects.toThrow(ForbiddenException);
+      expect(denied.auctions[0]!.status).toBe('PENDING_HANDOFF');
+      expect(denied.awards[0]!.handedOffAt).toBeUndefined();
+      expect(denied.audit).toHaveLength(0);
+    }
+  });
+
+  it('резервный админ без Member подтверждает выдачу: автор — «Администратор»', async () => {
+    const { db, awards, audit } = makeDb(AWAITING());
+    const result = await service(db).confirmHandoff('a-1', { winnerId: 'm-2' }, RESERVE_ADMIN);
+    expect(result.winner).toMatchObject({
+      handedOffAt: NOW.toISOString(),
+      handedOffBy: 'Администратор',
+    });
+    expect(awards[0]).toMatchObject({
+      handedOffAt: NOW,
+      handedOffById: null,
+      handedOffByAdmin: true,
+    });
+    expect(audit[0]).toMatchObject({
+      actorMemberId: null,
+      actorIsAdmin: true,
+      action: 'AUCTION_HANDOFF_CONFIRM',
+    });
+  });
+
+  /** Дождаться отказа 409 и вернуть его — для сверки текста. */
+  async function conflict(promise: Promise<unknown>): Promise<ConflictException> {
+    const error = await promise.then(
+      () => null,
+      (reason: unknown) => reason as ConflictException,
+    );
+    expect(error).toBeInstanceOf(ConflictException);
+    return error!;
+  }
+
+  it('победителя переназначили: подтверждение для прежнего получателя не засчитывается — 409', async () => {
+    const { db, auctions, awards, audit, calls } = makeDb({
+      ...AWAITING(),
+      award: { winnerId: 'm-1', finalPrice: 100 },
+    });
+    const error = await conflict(service(db).confirmHandoff('a-1', { winnerId: 'm-2' }, LEADER));
+    expect(error.message).toBe('Победитель лота изменён — подтвердите выдачу новому получателю');
+    expect(auctions[0]!.status).toBe('PENDING_HANDOFF');
+    expect(awards[0]!.handedOffAt).toBeUndefined();
+    expect(audit).toHaveLength(0);
+    expect(calls).toEqual(['lock', 'read']);
+  });
+
+  it('отказы по статусу: торги идут, лот отменён, без победителя, уже завершён — 409 без аудита', async () => {
+    const cases: Array<[Parameters<typeof makeDb>[0], string]> = [
+      [
+        { ...AWAITING(), auctions: [{ ...LOT, status: 'OPEN' }] },
+        'Торги ещё идут — выдачу подтверждают после их окончания',
+      ],
+      [
+        { ...AWAITING(), auctions: [{ ...LOT, status: 'CANCELLED' }] },
+        'Отменённый лот не меняется',
+      ],
+      [
+        { auctions: [{ ...LOT, status: 'CLOSED' }], award: null },
+        'Лот завершился без победителя — выдавать нечего',
+      ],
+      // завершён до появления отметки: автор и время той выдачи не выдумываются
+      [
+        { auctions: [{ ...LOT, status: 'CLOSED' }], award: { winnerId: 'm-2', finalPrice: 225 } },
+        'Лот уже завершён — подтверждение выдачи не требуется',
+      ],
+    ];
+    for (const [seed, message] of cases) {
+      const { db, audit, awards } = makeDb(seed);
+      const error = await conflict(service(db).confirmHandoff('a-1', { winnerId: 'm-2' }, LEADER));
+      expect(error.message).toBe(message);
+      expect(audit).toHaveLength(0);
+      expect(awards[0]?.handedOffAt).toBeUndefined();
+    }
+  });
+
+  it('без получателя — 400 до обращения к БД; несуществующий лот — 404', async () => {
+    const { db, calls } = makeDb(AWAITING());
+    await expect(service(db).confirmHandoff('a-1', {}, LEADER)).rejects.toThrow(
+      BadRequestException,
+    );
+    expect(calls).toEqual([]);
+    await expect(
+      service(makeDb(AWAITING()).db).confirmHandoff('nope', { winnerId: 'm-2' }, LEADER),
+    ).rejects.toThrow(NotFoundException);
+  });
+
+  it('выданный лот после смены получателя снова ждёт выдачи, и новый получатель подтверждается отдельно', async () => {
+    const { db, auctions, audit } = makeDb(AWAITING());
+    await service(db).confirmHandoff('a-1', { winnerId: 'm-2' }, OFFICER);
+    expect(auctions[0]!.status).toBe('CLOSED');
+
+    await service(db).assignWinner(
+      'a-1',
+      { requestId: UUID, winnerId: 'm-1', price: 100, comment: 'передали другому' },
+      LEADER,
+    );
+    expect(auctions[0]!.status).toBe('PENDING_HANDOFF');
+    // отметка прежнего получателя за нового не засчитывается
+    await expect(service(db).confirmHandoff('a-1', { winnerId: 'm-2' }, OFFICER)).rejects.toThrow(
+      /Победитель лота изменён/,
+    );
+
+    const again = await service(db).confirmHandoff('a-1', { winnerId: 'm-1' }, OFFICER);
+    expect(again.repeated).toBe(false);
+    expect(again.winner).toMatchObject({ memberId: 'm-1', handedOffAt: NOW.toISOString() });
+    expect(auctions[0]!.status).toBe('CLOSED');
+    expect(audit.filter((row) => row.action === 'AUCTION_HANDOFF_CONFIRM')).toHaveLength(2);
   });
 });
 
@@ -796,5 +1094,39 @@ describe('AuctionManageService: события realtime (issue #97)', () => {
       expect.objectContaining({ id: 'a-1' }),
       null,
     );
+  });
+
+  it('подтверждение выдачи отправляет lotUpdated с отметкой о передаче, повтор молчит (#388)', async () => {
+    const events: AuctionEventsPort = {
+      lotCreated: jest.fn(),
+      bidPlaced: jest.fn(),
+      bidsRemoved: jest.fn(),
+      lotUpdated: jest.fn(),
+      lotRestarted: jest.fn(),
+      lotClosed: jest.fn(),
+      userAccessRevoked: jest.fn(),
+    };
+    const { db } = makeDb({
+      auctions: [{ ...LOT, status: 'PENDING_HANDOFF' }],
+      award: { winnerId: 'm-2', finalPrice: 225 },
+    });
+    const svc = new AuctionManageService(db, () => NOW, events);
+
+    await svc.confirmHandoff('a-1', { winnerId: 'm-2' }, OFFICER);
+    expect(events.lotUpdated).toHaveBeenCalledWith(
+      'a-1',
+      expect.objectContaining({ id: 'a-1', status: 'CLOSED' }),
+      expect.objectContaining({
+        memberId: 'm-2',
+        handedOffAt: NOW.toISOString(),
+        handedOffBy: 'Офицер',
+      }),
+    );
+    expect(events.lotClosed).not.toHaveBeenCalled();
+
+    // повтор уже выполненного подтверждения — без события
+    const repeated = await svc.confirmHandoff('a-1', { winnerId: 'm-2' }, LEADER);
+    expect(repeated.repeated).toBe(true);
+    expect(events.lotUpdated).toHaveBeenCalledTimes(1);
   });
 });

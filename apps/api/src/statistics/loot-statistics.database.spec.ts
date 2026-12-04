@@ -200,16 +200,18 @@ suite('Лут-статистика в PostgreSQL', () => {
     }
     const [dSwordA, , dBowA, dBowB, dStaffA, dStaffB, dBowMay, dStorage] = ids.drops;
 
-    // Лоты: открытый — без ставок и таймеров, свипер его не закрывает.
-    const lots: { dropId: string; status: 'OPEN' | 'CLOSED' | 'CANCELLED' }[] = [
-      { dropId: dSwordA!, status: 'CLOSED' },
-      { dropId: dBowA!, status: 'OPEN' },
-      { dropId: dBowB!, status: 'CANCELLED' },
-      { dropId: dStaffA!, status: 'CLOSED' },
-      { dropId: dStaffB!, status: 'CLOSED' },
-      { dropId: dBowMay!, status: 'CLOSED' },
-      { dropId: dStorage!, status: 'CLOSED' },
-    ];
+    // Лоты: открытый — без ставок и таймеров, свипер его не закрывает;
+    // жезл Б уже отдан победителю и ждёт подтверждения выдачи (#388).
+    const lots: { dropId: string; status: 'OPEN' | 'PENDING_HANDOFF' | 'CLOSED' | 'CANCELLED' }[] =
+      [
+        { dropId: dSwordA!, status: 'CLOSED' },
+        { dropId: dBowA!, status: 'OPEN' },
+        { dropId: dBowB!, status: 'CANCELLED' },
+        { dropId: dStaffA!, status: 'CLOSED' },
+        { dropId: dStaffB!, status: 'PENDING_HANDOFF' },
+        { dropId: dBowMay!, status: 'CLOSED' },
+        { dropId: dStorage!, status: 'CLOSED' },
+      ];
     for (const lot of lots) {
       ids.auctions.push(
         (
@@ -324,7 +326,8 @@ suite('Лут-статистика в PostgreSQL', () => {
         .sort();
     expect(statuses('sword')).toEqual(['CLOSED', null]);
     expect(statuses('bow')).toEqual(['CANCELLED', 'OPEN']);
-    expect(statuses('staff')).toEqual(['CLOSED', 'CLOSED']);
+    // ожидающий выдачи лот (#388) отличим от завершённого
+    expect(statuses('staff')).toEqual(['CLOSED', 'PENDING_HANDOFF']);
     const sword = report.dropped.items.find((row) => row.itemName === itemNames('sword'))!;
     expect(sword.isArchboss).toBe(false);
     expect(sword.details).toHaveLength(2);

@@ -21,6 +21,8 @@ suite('Блокировка участников: настоящие транз�
   let leaderId: string;
   let openLotId: string;
   let closedLotId: string;
+  /** Лот в ожидании выдачи (#388): ставки прекращены, но победитель уже определён. */
+  let pendingLotId: string;
   let itemId: string;
 
   const ADMIN = { memberId: null, isAdmin: true, userId: 'admin' };
@@ -88,7 +90,7 @@ suite('Блокировка участников: настоящие транз�
       data: { name: `blk-item-${suffix}`, targetRoles: ['ALL'] },
     });
     itemId = item.id;
-    const mkLot = async (status: 'OPEN' | 'CLOSED') => {
+    const mkLot = async (status: 'OPEN' | 'PENDING_HANDOFF' | 'CLOSED') => {
       const drop = await db.lootDrop.create({ data: { itemId } });
       created.drops.push(drop.id);
       const lot = await db.auction.create({
@@ -97,7 +99,7 @@ suite('Блокировка участников: настоящие транз�
           durationSec: 86_400,
           timerFromFirstBid: false,
           endsAt: new Date(Date.now() + 3_600_000),
-          ...(status === 'CLOSED' ? { status } : {}),
+          ...(status === 'OPEN' ? {} : { status }),
         },
       });
       created.lots.push(lot.id);
@@ -105,13 +107,17 @@ suite('Блокировка участников: настоящие транз�
     };
     openLotId = await mkLot('OPEN');
     closedLotId = await mkLot('CLOSED');
+    pendingLotId = await mkLot('PENDING_HANDOFF');
 
-    // Жертва ставит на оба лота, чужак — только на открытый
+    // Жертва ставит на все три лота, чужак — только на открытый
     await db.bid.create({
       data: { auctionId: openLotId, memberId: victimId, amount: 100, fullCost: 100 },
     });
     await db.bid.create({
       data: { auctionId: closedLotId, memberId: victimId, amount: 50, fullCost: 50 },
+    });
+    await db.bid.create({
+      data: { auctionId: pendingLotId, memberId: victimId, amount: 60, fullCost: 60 },
     });
     await db.bid.create({
       data: { auctionId: openLotId, memberId: otherId, amount: 120, fullCost: 120 },
@@ -126,11 +132,14 @@ suite('Блокировка участников: настоящие транз�
     const row = await service.block(victimId, { comment: 'Покинул гильдию' }, ADMIN);
 
     expect(row.blockedAt).toBeTruthy();
-    // Активная ставка снята, ставки чужака и закрытого лота не тронуты
+    // Активная ставка снята, ставки чужака и закрытого лота не тронуты;
+    // ожидающий выдачи лот (#388) — тоже: его результат уже зафиксирован
     const openBids = await db.bid.findMany({ where: { auctionId: openLotId } });
     expect(openBids.map((b) => b.memberId)).toEqual([otherId]);
     const closedBids = await db.bid.findMany({ where: { auctionId: closedLotId } });
     expect(closedBids.map((b) => b.memberId)).toEqual([victimId]);
+    const pendingBids = await db.bid.findMany({ where: { auctionId: pendingLotId } });
+    expect(pendingBids.map((b) => b.memberId)).toEqual([victimId]);
     // Свежий срез ушёл комнате затронутого лота
     expect(removedLots).toEqual([openLotId]);
     // Журнал ДКП сохранён

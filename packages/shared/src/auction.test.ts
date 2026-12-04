@@ -6,7 +6,10 @@ import {
   cancelLotSchema,
   checkBidAllowed,
   checkLotExtendAllowed,
+  checkLotHandoffAllowed,
   checkLotRestartAllowed,
+  compareFinishedLots,
+  confirmLotHandoffSchema,
   createDropSchema,
   createLotSchema,
   createStandaloneLotSchema,
@@ -16,6 +19,8 @@ import {
   extendedEndsAt,
   hasAvailableBalance,
   isForeignBidder,
+  isLotHandoffConfirmed,
+  lotAwardRow,
   lotDurationSec,
   lotExpired,
   minBidAmount,
@@ -25,8 +30,11 @@ import {
   restartLotSchema,
   restartedLotTimers,
   roleAtLotCreation,
+  statusAfterTradingEnded,
   suggestLotDefaults,
   winningBid,
+  ADMIN_DISPLAY_NAME,
+  LOT_STATUS_LABELS,
   type AuctionSettingValues,
   type BidLotParams,
 } from './auction';
@@ -458,6 +466,10 @@ describe('checkBidAllowed', () => {
     expect(checkBidAllowed({ ...baseLot, status: 'CANCELLED' }, null, 100, now)).toBe(
       'LOT_NOT_OPEN',
     );
+    // «Ожидает выдачи»: торги окончены — ставки прекращаются (#388)
+    expect(checkBidAllowed({ ...baseLot, status: 'PENDING_HANDOFF' }, null, 100, now)).toBe(
+      'LOT_NOT_OPEN',
+    );
   });
   it('ставка ровно в момент окончания уже не принимается', () => {
     const endsAt = new Date('2026-11-09T20:00:00Z');
@@ -722,5 +734,112 @@ describe('Перезапуск лота (#386, план 6, п. 3 и 8)', () => {
     expect(lotExpired({ ...waiting, roundStartedAt: null }, now)).toBe(true);
     expect(lotExpired(waiting, new Date(now.getTime() + 119_999))).toBe(false);
     expect(lotExpired(waiting, new Date(now.getTime() + 120_000))).toBe(true);
+  });
+});
+
+describe('«Ожидает выдачи» и подтверждение выдачи (#388, решение 28)', () => {
+  const at = new Date('2026-12-04T12:00:00Z');
+  const award = {
+    winnerId: 'm-1',
+    finalPrice: 120,
+    markupPct: 0,
+    discountPct: 10,
+    handedOffAt: null as Date | null,
+    handedOffBy: null as { nickname: string } | null,
+    handedOffByAdmin: false,
+  };
+
+  it('статус различим: «Ожидает выдачи» между открытым и завершённым', () => {
+    expect(LOT_STATUS_LABELS.PENDING_HANDOFF).toBe('Ожидает выдачи');
+    expect(LOT_STATUS_LABELS.CLOSED).toBe('Завершён');
+    expect(LOT_STATUS_LABELS.CANCELLED).toBe('Отменён');
+  });
+
+  it('после окончания торгов лот с победителем ждёт выдачи, без победителя — завершён', () => {
+    const winner = { memberId: 'm-1' };
+    expect(statusAfterTradingEnded({ winner, reason: 'EXPIRED' })).toBe('PENDING_HANDOFF');
+    expect(statusAfterTradingEnded({ winner, reason: 'EARLY' })).toBe('PENDING_HANDOFF');
+    expect(statusAfterTradingEnded({ winner, reason: 'ASSIGNED' })).toBe('PENDING_HANDOFF');
+    expect(statusAfterTradingEnded({ winner: null, reason: 'EXPIRED' })).toBe('CLOSED');
+    expect(statusAfterTradingEnded({ winner: null, reason: 'CANCELLED' })).toBe('CANCELLED');
+    expect(statusAfterTradingEnded({ winner, reason: 'CANCELLED' })).toBe('CANCELLED');
+  });
+
+  it('вкладка «Завершённые»: ожидающие выдачи первыми, дальше новые сверху', () => {
+    const row = (id: string, status: 'PENDING_HANDOFF' | 'CLOSED', createdAt: string) => ({
+      id,
+      status,
+      createdAt,
+    });
+    const rows = [
+      row('old-await', 'PENDING_HANDOFF', '2026-11-01T00:00:00Z'),
+      row('new-done', 'CLOSED', '2026-12-04T00:00:00Z'),
+      row('new-await', 'PENDING_HANDOFF', '2026-12-03T00:00:00Z'),
+      row('old-done', 'CLOSED', '2026-11-30T00:00:00Z'),
+    ].sort(compareFinishedLots);
+    expect(rows.map((lot) => lot.id)).toEqual(['new-await', 'old-await', 'new-done', 'old-done']);
+  });
+
+  it('подтвердить выдачу можно только лоту в ожидании и только его получателю', () => {
+    const awaiting = { status: 'PENDING_HANDOFF' as const, award: { winnerId: 'm-1' } };
+    expect(checkLotHandoffAllowed(awaiting, 'm-1')).toBeNull();
+    expect(checkLotHandoffAllowed(awaiting, 'm-2')).toBe('RECIPIENT_CHANGED');
+    // отменённый не меняется, действующий ещё торгуется
+    expect(checkLotHandoffAllowed({ ...awaiting, status: 'CANCELLED' }, 'm-1')).toBe(
+      'LOT_CANCELLED',
+    );
+    expect(checkLotHandoffAllowed({ ...awaiting, status: 'OPEN' }, 'm-1')).toBe('LOT_TRADING');
+    // завершённый без победителя; завершённый без отметки — исторические данные
+    expect(checkLotHandoffAllowed({ status: 'CLOSED', award: null }, 'm-1')).toBe('NO_WINNER');
+    expect(checkLotHandoffAllowed({ ...awaiting, status: 'CLOSED' }, 'm-1')).toBe(
+      'LOT_NOT_AWAITING',
+    );
+    // получатель проверяется раньше статуса: подтверждение прежнего не засчитывается за нового
+    expect(checkLotHandoffAllowed({ ...awaiting, status: 'CLOSED' }, 'm-2')).toBe(
+      'RECIPIENT_CHANGED',
+    );
+  });
+
+  it('повтор подтверждения узнаётся по отметке о передаче тому же получателю', () => {
+    const delivered = { winnerId: 'm-1', handedOffAt: at as Date | null };
+    expect(isLotHandoffConfirmed({ status: 'CLOSED', award: delivered }, 'm-1')).toBe(true);
+    // уже выдан другому — не повтор
+    expect(isLotHandoffConfirmed({ status: 'CLOSED', award: delivered }, 'm-2')).toBe(false);
+    // ещё ждёт выдачи; завершён до появления отметки
+    expect(isLotHandoffConfirmed({ status: 'PENDING_HANDOFF', award: delivered }, 'm-1')).toBe(
+      false,
+    );
+    expect(
+      isLotHandoffConfirmed(
+        { status: 'CLOSED', award: { ...delivered, handedOffAt: null } },
+        'm-1',
+      ),
+    ).toBe(false);
+  });
+
+  it('запрос называет получателя', () => {
+    expect(confirmLotHandoffSchema.safeParse({ winnerId: 'm-1' }).success).toBe(true);
+    expect(confirmLotHandoffSchema.safeParse({}).success).toBe(false);
+    expect(confirmLotHandoffSchema.safeParse({ winnerId: '' }).success).toBe(false);
+  });
+
+  it('строка выдачи: отметка о передаче берётся из записи и не выдумывается', () => {
+    const winner = { nickname: 'Воин' };
+    // ожидает выдачи
+    expect(lotAwardRow(winner, award)).toMatchObject({
+      memberId: 'm-1',
+      memberName: 'Воин',
+      finalPrice: 120,
+      handedOffAt: null,
+      handedOffBy: null,
+    });
+    // подтверждена членом гильдии
+    expect(
+      lotAwardRow(winner, { ...award, handedOffAt: at, handedOffBy: { nickname: 'Офицер' } }),
+    ).toMatchObject({ handedOffAt: at.toISOString(), handedOffBy: 'Офицер' });
+    // резервным админом без Member
+    expect(
+      lotAwardRow(winner, { ...award, handedOffAt: at.toISOString(), handedOffByAdmin: true }),
+    ).toMatchObject({ handedOffAt: at.toISOString(), handedOffBy: ADMIN_DISPLAY_NAME });
   });
 });

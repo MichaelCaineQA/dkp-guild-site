@@ -112,8 +112,11 @@ const db: ProfilesDb = {
         markupPct: award.markupPct ?? 0,
         discountPct: 0,
         createdAt: award.createdAt,
+        // завершён до появления отметки о передаче (#388): время неизвестно
+        handedOffAt: null,
         auction: {
           id: `lot-${index}`,
+          status: 'CLOSED',
           lootDrop: {
             event: {
               id: award.eventId ?? 'e-1',
@@ -359,7 +362,13 @@ describe('профили через HTTP', () => {
     };
     // свежие сверху, стоимость и наценка как в фактической записи журнала
     expect(profile.loot.map((award) => award.awardId)).toEqual(['w-2', 'w-1']);
-    expect(profile.loot[1]).toMatchObject({ itemName: 'Клинок зари', finalPrice: 225 });
+    expect(profile.loot[1]).toMatchObject({
+      itemName: 'Клинок зари',
+      finalPrice: 225,
+      // статус лота и отметка о передаче (#388): у исторической выдачи время неизвестно
+      lotStatus: 'CLOSED',
+      handedOffAt: null,
+    });
     expect(profile.lootTotal).toBe(2);
   });
 

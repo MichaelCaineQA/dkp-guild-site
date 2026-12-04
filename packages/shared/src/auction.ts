@@ -181,14 +181,44 @@ export function suggestLotDefaults(
   };
 }
 
-/** Статус лота (план 6, жизненный цикл). */
-export type LotStatus = 'OPEN' | 'CLOSED' | 'CANCELLED';
+/**
+ * Статус лота (план 6, жизненный цикл). «Ожидает выдачи» — между окончанием
+ * торгов и подтверждением фактической передачи предмета (#388, решение 28):
+ * победитель и цена зафиксированы, ДКП списаны, ставки не принимаются.
+ */
+export const LOT_STATUSES = ['OPEN', 'PENDING_HANDOFF', 'CLOSED', 'CANCELLED'] as const;
+export type LotStatus = (typeof LOT_STATUSES)[number];
 
 export const LOT_STATUS_LABELS: Record<LotStatus, string> = {
   OPEN: 'Открыт',
+  PENDING_HANDOFF: 'Ожидает выдачи',
   CLOSED: 'Завершён',
   CANCELLED: 'Отменён',
 };
+
+/** Подтверждение резервного админа (без Member) в строках выдачи. */
+export const ADMIN_DISPLAY_NAME = 'Администратор';
+
+/** Статус лота сразу после события окончания торгов (realtime, #97/#388). */
+export function statusAfterTradingEnded(event: {
+  winner: Pick<LotAwardRow, 'memberId'> | null;
+  reason: AuctionCloseReason;
+}): LotStatus {
+  if (event.reason === 'CANCELLED') return 'CANCELLED';
+  return event.winner ? 'PENDING_HANDOFF' : 'CLOSED';
+}
+
+/**
+ * Порядок вкладки «Завершённые»: ожидающие выдачи — первыми (с ними нужно
+ * действовать), дальше завершённые, новые сверху.
+ */
+export function compareFinishedLots(
+  a: { status: LotStatus; createdAt: string },
+  b: { status: LotStatus; createdAt: string },
+): number {
+  const awaiting = Number(b.status === 'PENDING_HANDOFF') - Number(a.status === 'PENDING_HANDOFF');
+  return awaiting !== 0 ? awaiting : Date.parse(b.createdAt) - Date.parse(a.createdAt);
+}
 
 /** Лот в строке дропа страницы проведения. */
 export interface AuctionLotRow {
@@ -525,18 +555,16 @@ export function winningBid<T extends { amount: number }>(bids: readonly T[]): T 
   );
 }
 
-/** Итог закрытия лота: кто получил предмет и сколько списано с него. */
+/**
+ * Итог закрытия лота: кто победил и сколько списано с него. Победитель
+ * определён, но предмет ещё не передан — лот перешёл в «Ожидает выдачи»
+ * (#388), поэтому отметка о передаче пуста.
+ */
 export interface LotCloseResult {
   closed: boolean;
   /** Лот уже был закрыт/отменён или таймер ещё не истёк. */
   skipped: boolean;
-  winner: {
-    memberId: string;
-    memberName: string;
-    finalPrice: number;
-    markupPct: number;
-    discountPct: number;
-  } | null;
+  winner: LotAwardRow | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -685,6 +713,102 @@ export interface LotAwardRow {
   markupPct: number;
   /** Скидка за предпочитаемый предмет в цене выдачи: 0 — не предпочитался. */
   discountPct: number;
+  /**
+   * Когда подтверждена фактическая передача предмета (#388). null — предмет
+   * ещё не передан (лот «Ожидает выдачи») либо лот завершён до появления
+   * отметки: исторические данные не выдумываются.
+   */
+  handedOffAt: string | null;
+  /** Кто подтвердил выдачу: ник члена гильдии или «Администратор»; null — см. handedOffAt. */
+  handedOffBy: string | null;
+}
+
+/** Запись выдачи, из которой строится строка для API-ответов. */
+export interface LotAwardFields {
+  winnerId: string;
+  finalPrice: number;
+  markupPct: number;
+  discountPct: number;
+  handedOffAt: Date | string | null;
+  /** Подтвердивший член гильдии; null — резервный админ или выдача не подтверждена. */
+  handedOffBy: { nickname: string } | null;
+  handedOffByAdmin: boolean;
+}
+
+/** Строка выдачи для API-ответов: данные о передаче — только из записи выдачи. */
+export function lotAwardRow(winner: { nickname: string }, award: LotAwardFields): LotAwardRow {
+  const handedOff = award.handedOffAt ? new Date(award.handedOffAt).toISOString() : null;
+  return {
+    memberId: award.winnerId,
+    memberName: winner.nickname,
+    finalPrice: award.finalPrice,
+    markupPct: award.markupPct,
+    discountPct: award.discountPct,
+    handedOffAt: handedOff,
+    handedOffBy: handedOff
+      ? (award.handedOffBy?.nickname ?? (award.handedOffByAdmin ? ADMIN_DISPLAY_NAME : null))
+      : null,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Подтверждение выдачи предмета (#388, план 6, п. 8; решение 28).      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Запрос подтверждения называет получателя: если победителя тем временем
+ * переназначили, подтверждение для прежнего не засчитывается за нового.
+ */
+export const confirmLotHandoffSchema = z.object({
+  winnerId: z.string().min(1, 'Укажите получателя'),
+});
+export type ConfirmLotHandoffInput = z.infer<typeof confirmLotHandoffSchema>;
+
+/** Причина отказа в подтверждении выдачи. */
+export type LotHandoffRejection =
+  | 'LOT_CANCELLED' // отменённый лот не меняется
+  | 'LOT_TRADING' // торги ещё идут — выдача не определена
+  | 'NO_WINNER' // лот завершился без победителя
+  | 'RECIPIENT_CHANGED' // победитель изменён — ждёт подтверждения нового получателя
+  | 'LOT_NOT_AWAITING'; // завершённый лот: предмет уже выдан или выдан без отметки
+
+/**
+ * Подтвердить выдачу можно только у лота в ожидании выдачи и только его
+ * действительному получателю (план 6, п. 8). Завершённый лот без отметки —
+ * исторические данные: автор и время той выдачи неизвестны и не дополняются.
+ */
+export function checkLotHandoffAllowed(
+  lot: { status: LotStatus; award: { winnerId: string } | null },
+  recipientId: string,
+): LotHandoffRejection | null {
+  if (lot.status === 'CANCELLED') return 'LOT_CANCELLED';
+  if (lot.status === 'OPEN') return 'LOT_TRADING';
+  if (!lot.award) return 'NO_WINNER';
+  if (lot.award.winnerId !== recipientId) return 'RECIPIENT_CHANGED';
+  if (lot.status !== 'PENDING_HANDOFF') return 'LOT_NOT_AWAITING';
+  return null;
+}
+
+/** Повтор уже выполненного подтверждения: та же выдача уже отмечена тем же получателем. */
+export function isLotHandoffConfirmed(
+  lot: { status: LotStatus; award: { winnerId: string; handedOffAt: Date | string | null } | null },
+  recipientId: string,
+): boolean {
+  return (
+    lot.status === 'CLOSED' &&
+    lot.award !== null &&
+    lot.award.winnerId === recipientId &&
+    lot.award.handedOffAt !== null
+  );
+}
+
+/** Результат подтверждения выдачи для UI. */
+export interface LotHandoffResult {
+  lot: AuctionLotRow;
+  /** Победитель с отметкой о передаче; null — лот без выдачи. */
+  winner: LotAwardRow | null;
+  /** Повтор уже применённого подтверждения — данные не менялись. */
+  repeated: boolean;
 }
 
 /** Результат ручных действий с лотом для UI. */
@@ -713,7 +837,10 @@ export const AUCTION_SOCKET_EVENTS = {
   bid: 'auction:bid',
   /** Изменение лота без закрытия: продление, перезапуск, ручная смена победителя. */
   lot: 'auction:lot',
-  /** Лот закрыт/отменён: подписчикам лота и общему каналу списка. */
+  /**
+   * Торги лота окончены — он перешёл в ожидание выдачи или завершён без
+   * победителя; либо лот отменён: подписчикам лота и общему каналу списка.
+   */
   closed: 'auction:closed',
   /** Новый лот создан — общий канал списка лотов. */
   created: 'auction:created',
@@ -757,7 +884,10 @@ export interface AuctionCreatedEvent {
 export interface AuctionLiveState {
   lot: AuctionLotRow;
   bids: BidRow[];
-  /** Выдача завершённого лота (null — открыт или без выдачи). */
+  /**
+   * Выдача лота с оконченными торгами (null — открыт или без победителя);
+   * handedOffAt/handedOffBy — подтверждённый факт передачи предмета (#388).
+   */
   winner: LotAwardRow | null;
   serverTime: string;
 }
@@ -766,7 +896,10 @@ export interface AuctionLiveState {
 /* Список лотов экрана аукциона и виджет «Мой аукцион» (issue #98).    */
 /* ------------------------------------------------------------------ */
 
-/** Вкладка списка лотов (план 6, п. 10). */
+/**
+ * Вкладка списка лотов (план 6, п. 10). «Завершённые» — общая для ожидающих
+ * выдачи и завершённых лотов (#388): строка различает их полем status.
+ */
 export const AUCTION_LIST_STATUSES = ['OPEN', 'CLOSED', 'CANCELLED'] as const;
 export type AuctionListStatus = (typeof AUCTION_LIST_STATUSES)[number];
 

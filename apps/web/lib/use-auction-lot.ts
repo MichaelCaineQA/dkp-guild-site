@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import {
   AUCTION_SOCKET_EVENTS,
+  statusAfterTradingEnded,
   type AuctionBidEvent,
   type AuctionClosedEvent,
   type AuctionLiveState,
@@ -67,18 +68,25 @@ export function useAuctionLot(lotId: string | null) {
       setState((prev) => applyBid(prev, event, lotId));
     });
     socket.on(AUCTION_SOCKET_EVENTS.lot, (event: AuctionLotEvent) => {
-      setState((prev) => (prev && event.auctionId === lotId ? { ...prev, lot: event.lot } : prev));
+      // Обновление лота несёт и выдачу: подтверждение передачи предмета (#388)
+      // и смена победителя приходят отметкой о передаче в winner.
+      setState((prev) =>
+        prev && event.auctionId === lotId
+          ? { ...prev, lot: event.lot, winner: event.winner }
+          : prev,
+      );
     });
     socket.on(AUCTION_SOCKET_EVENTS.closed, (event: AuctionClosedEvent) => {
-      // Итог приходит в событии: отменённый лот — «Отменён», иначе «Завершён»;
-      // свежий срез следом подтвердит его (issue #386 — отмена из карточки).
+      // Итог приходит в событии: отменённый лот — «Отменён», с победителем —
+      // «Ожидает выдачи», без ставок — «Завершён»; свежий срез следом
+      // подтвердит его (issue #386 — отмена из карточки).
       setState((prev) =>
         prev && event.auctionId === lotId
           ? {
               ...prev,
               lot: {
                 ...prev.lot,
-                status: event.reason === 'CANCELLED' ? ('CANCELLED' as const) : ('CLOSED' as const),
+                status: statusAfterTradingEnded({ winner: event.winner, reason: event.reason }),
               },
               winner: event.winner,
             }

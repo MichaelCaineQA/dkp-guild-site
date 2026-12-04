@@ -56,7 +56,7 @@ suite('Lot result notifications on PostgreSQL', () => {
   });
   afterEach(async () => {
     await db.discordNotification.deleteMany({
-      where: { kind: 'LOT_RESULT', subjectId: { in: lotIds } },
+      where: { kind: { in: ['LOT_RESULT', 'LOT_HANDOFF'] }, subjectId: { in: lotIds } },
     });
     await db.discordLotCursor.deleteMany({
       where: { auctionId: { in: lotIds.flatMap((id) => [`100:${id}`, `999:${id}`]) } },
@@ -278,6 +278,90 @@ suite('Lot result notifications on PostgreSQL', () => {
     const current = await lot();
     await manage.extend(current.id, { extendSec: 120, comment: secret }, actor);
     expect(await db.discordNotification.count({ where: { subjectId: current.id } })).toBe(0);
+  });
+
+  it('publishes the handoff fact once, after the trading result, and does not repeat the result (#388)', async () => {
+    const current = await lot(true);
+    await bid(current.id);
+    await closer.closeExpiredLot(current.id);
+    await manage.confirmHandoff(current.id, { winnerId }, actor);
+    const rows = await db.discordNotification.findMany({
+      where: { subjectId: current.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(rows.map((row) => row.kind)).toEqual(['LOT_RESULT', 'LOT_HANDOFF']);
+    // факт передачи встаёт в цепочку лота после итога торгов
+    expect(rows[1].predecessorId).toBe(rows[0].id);
+    expect(rows[0].content).toContain('Итог лота');
+
+    // Повтор подтверждения (второй оператор) — без нового сообщения.
+    await manage.confirmHandoff(current.id, { winnerId }, actor);
+    expect(await db.discordNotification.count({ where: { subjectId: current.id } })).toBe(2);
+
+    // Итог торгов ещё не отправлен: факт передачи ждёт своей очереди.
+    await db.discordNotification.update({
+      where: { id: rows[0].id },
+      data: { availableAt: new Date(Date.now() + 60000) },
+    });
+    await delivery.run();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    // Канал лотов сменили до отправки: оба сообщения идут в текущий канал.
+    await db.setting.update({
+      where: { key: 'discord.channels' },
+      data: { value: { guildId: '100', channels: { lots: '402' } } },
+    });
+    await db.discordNotification.update({
+      where: { id: rows[0].id },
+      data: { availableAt: new Date(0) },
+    });
+    await delivery.run();
+    await db.discordNotification.update({
+      where: { id: rows[1].id },
+      data: { availableAt: new Date(0) },
+    });
+    await delivery.run();
+    await delivery.run();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy.mock.calls.every((call) => String(call[0]).includes('/channels/402/'))).toBe(
+      true,
+    );
+    const result = JSON.parse(fetchSpy.mock.calls[0][1].body as string).content as string;
+    const handoff = JSON.parse(fetchSpy.mock.calls[1][1].body as string).content as string;
+    expect(result).toContain('Итог лота');
+    expect(result).toContain('Победитель: winner-');
+    expect(result).toContain('Цена: 225 ДКП');
+    // факт передачи — отдельное сообщение об уже опубликованном итоге
+    expect(handoff).toContain('Предмет передан');
+    expect(handoff).toContain('\nПредмет: Предмет-');
+    expect(handoff).toContain('Получатель: winner-');
+    expect(handoff).not.toContain('Итог лота');
+    expect(handoff).not.toContain('Цена:');
+    expect(handoff).not.toContain(secret);
+  });
+
+  it('discards an undelivered handoff when the lot is reassigned while notifications are disabled', async () => {
+    const current = await lot();
+    await manage.assignWinner(
+      current.id,
+      { requestId: randomUUID(), winnerId, price: 120, comment: secret },
+      actor,
+    );
+    await manage.confirmHandoff(current.id, { winnerId }, actor);
+    await db.setting.update({
+      where: { key: 'discord.channels' },
+      data: { value: { guildId: '100', channels: { lots: null } } },
+    });
+    await manage.assignWinner(
+      current.id,
+      { requestId: randomUUID(), winnerId: secondId, price: 80, comment: secret },
+      actor,
+    );
+    // Устаревший факт передачи (и итог) не должен уйти позже с неверным получателем.
+    const rows = await db.discordNotification.findMany({ where: { subjectId: current.id } });
+    expect(rows.map((row) => [row.kind, row.status]).sort()).toEqual([
+      ['LOT_HANDOFF', 'CANCELLED'],
+      ['LOT_RESULT', 'CANCELLED'],
+    ]);
   });
 
   it('rolls back the notification and ordering cursor with its transaction', async () => {

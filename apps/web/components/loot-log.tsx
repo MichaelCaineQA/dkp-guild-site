@@ -1,7 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import type { LootLogPage, LootLogRow } from '@dkp/shared';
+import {
+  isLootAwaitingHandoff,
+  lootHandoffAt,
+  type LootLogPage,
+  type LootLogRow,
+} from '@dkp/shared';
 import { api } from '../lib/api';
 import { Badge, Button, Card, ErrorText, Field, Muted, SectionTitle, Select, Table } from './ui';
 
@@ -214,15 +219,24 @@ export function LootLog({ initialMember = initialMemberFilter() }: { initialMemb
 }
 
 function LootRow({ row }: { row: LootLogRow }) {
+  // «Когда» — момент подтверждённой передачи; ожидающей выдаче времени
+  // передачи ещё нет, у исторических записей оно неизвестно (#388).
+  const awaiting = isLootAwaitingHandoff(row);
   return (
     <tr>
-      <Table.Td className="whitespace-nowrap">{formatDateTime(row.createdAt)}</Table.Td>
+      <Table.Td className="whitespace-nowrap">{formatDateTime(lootHandoffAt(row))}</Table.Td>
       <Table.Td className="font-medium">
         {row.itemName}
         {row.rarity && (
           <>
             {' '}
             <Badge tone="neutral">{row.rarity}</Badge>
+          </>
+        )}
+        {awaiting && (
+          <>
+            {' '}
+            <Badge tone="warning">Ожидает выдачи</Badge>
           </>
         )}
       </Table.Td>

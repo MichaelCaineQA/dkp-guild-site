@@ -41,6 +41,7 @@ const DKP_TYPE_CSV: Record<string, string> = {
 };
 const LOT_STATUS_CSV: Record<string, string> = {
   OPEN: 'Лот ещё разыгрывается',
+  PENDING_HANDOFF: 'Победитель определён — ожидает выдачи',
   CLOSED: 'Лот закрыт',
   CANCELLED: 'Лот отменён',
 };

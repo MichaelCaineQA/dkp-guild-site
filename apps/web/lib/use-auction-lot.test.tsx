@@ -148,7 +148,7 @@ describe('useAuctionLot (realtime лота, #97)', () => {
     expect(result.current.state).toEqual(fresh);
   });
 
-  it('закрытие лота меняет статус на CLOSED', async () => {
+  it('окончание торгов с победителем переводит лот в ожидание выдачи (#388)', async () => {
     const { result } = renderHook(() => useAuctionLot(LOT_ID));
     act(() => socket.connect());
     act(() => socket.emit(AUCTION_SOCKET_EVENTS.state, SNAPSHOT));
@@ -156,13 +156,78 @@ describe('useAuctionLot (realtime лота, #97)', () => {
     act(() =>
       socket.emit(AUCTION_SOCKET_EVENTS.closed, {
         auctionId: LOT_ID,
-        winner: { memberId: 'm-2', memberName: 'Соперник', finalPrice: 150, markupPct: 0 },
+        winner: {
+          memberId: 'm-2',
+          memberName: 'Соперник',
+          finalPrice: 150,
+          markupPct: 0,
+          discountPct: 0,
+          handedOffAt: null,
+          handedOffBy: null,
+        },
+        reason: 'EXPIRED',
+        serverTime: '2026-11-10T18:01:31.000Z',
+      }),
+    );
+    expect(result.current.state?.lot.status).toBe('PENDING_HANDOFF');
+    expect(result.current.state?.winner).toMatchObject({
+      memberName: 'Соперник',
+      handedOffAt: null,
+    });
+  });
+
+  it('окончание торгов без ставок закрывает лот без ожидания выдачи (#388)', async () => {
+    const { result } = renderHook(() => useAuctionLot(LOT_ID));
+    act(() => socket.connect());
+    act(() => socket.emit(AUCTION_SOCKET_EVENTS.state, SNAPSHOT));
+
+    act(() =>
+      socket.emit(AUCTION_SOCKET_EVENTS.closed, {
+        auctionId: LOT_ID,
+        winner: null,
         reason: 'EXPIRED',
         serverTime: '2026-11-10T18:01:31.000Z',
       }),
     );
     expect(result.current.state?.lot.status).toBe('CLOSED');
-    expect(result.current.state?.winner).toMatchObject({ memberName: 'Соперник' });
+    expect(result.current.state?.winner).toBeNull();
+  });
+
+  it('подтверждение выдачи приходит событием лота: статус, отметка и получатель (#388)', async () => {
+    const { result } = renderHook(() => useAuctionLot(LOT_ID));
+    act(() => socket.connect());
+    const pending: AuctionLiveState = {
+      ...SNAPSHOT,
+      lot: { ...SNAPSHOT.lot, status: 'PENDING_HANDOFF' },
+      winner: {
+        memberId: 'm-2',
+        memberName: 'Соперник',
+        finalPrice: 150,
+        markupPct: 0,
+        discountPct: 0,
+        handedOffAt: null,
+        handedOffBy: null,
+      },
+    };
+    act(() => socket.emit(AUCTION_SOCKET_EVENTS.state, pending));
+    const delivered = {
+      ...pending.winner!,
+      handedOffAt: '2026-11-10T19:00:00.000Z',
+      handedOffBy: 'Глава',
+    };
+
+    act(() =>
+      socket.emit(AUCTION_SOCKET_EVENTS.lot, {
+        auctionId: LOT_ID,
+        lot: { ...pending.lot, status: 'CLOSED' },
+        winner: delivered,
+        serverTime: '2026-11-10T19:00:00.000Z',
+      }),
+    );
+    expect(result.current.state?.lot.status).toBe('CLOSED');
+    expect(result.current.state?.winner).toEqual(delivered);
+    // история ставок событием не трогается
+    expect(result.current.state?.bids).toEqual(pending.bids);
   });
 
   it('отмена лота меняет статус на CANCELLED, а не на «завершён» (#386)', async () => {

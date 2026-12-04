@@ -140,6 +140,10 @@ enum AuctionStatus {
   OPEN
   CLOSED
   CANCELLED
+  // Ожидает выдачи (#388, решение 28): торги окончены, победитель и цена
+  // зафиксированы, ДКП списаны — ждёт подтверждения фактической передачи
+  // предмета. Добавлено в конец — порядок значений как в базе.
+  PENDING_HANDOFF
 }
 
 enum ItemTargetRole {
@@ -302,6 +306,7 @@ model Member {
   seenAbsences AbsenceSeen[]
   bids Bid[]
   awards LootAward[]
+  confirmedHandoffs LootAward[] @relation("LotHandoffBy")
   dkpEntries DkpEntry[]
   manualDkpEntries DkpEntry[] @relation("ManualDkpBy")
   gsRecords GearScoreRecord[]
@@ -613,6 +618,16 @@ model LootAward {
   finalPrice Int
   markupPct Int @default(0) // применённая наценка «чужому» классу, %
   discountPct Int @default(0) // применённая скидка за предпочитаемый предмет, %
+
+  /// Подтверждение фактической передачи предмета (#388, решение 28): кто и когда
+  /// отметил выдачу. null — предмет ещё не передан (лот «Ожидает выдачи») либо
+  /// лот завершён до появления отметки: исторические данные не выдумываются.
+  /// При смене получателя отметка снимается — новый победитель ждёт своего
+  /// подтверждения. handedOffById пуст у резервного админа (тогда флаг isAdmin).
+  handedOffAt DateTime?
+  handedOffById String?
+  handedOffBy Member? @relation("LotHandoffBy", fields: [handedOffById], references: [id], onDelete: SetNull)
+  handedOffByAdmin Boolean @default(false)
   createdAt DateTime @default(now())
 }
 

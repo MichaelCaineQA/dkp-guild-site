@@ -45,6 +45,7 @@ const EXPECTED: Record<Permission, Rank[]> = {
   'items.manage': ['GUILD_LEADER', 'ADMIN', 'OFFICER'],
   'auction.bid': ALL_RANKS,
   'auctions.create': ['GUILD_LEADER', 'ADMIN'],
+  'auctions.confirm_handoff': ['GUILD_LEADER', 'ADMIN', 'OFFICER'],
   'profile.view': ALL_RANKS,
   'profile.edit_own': ALL_RANKS,
   'audit.view': ['GUILD_LEADER', 'ADMIN', 'OFFICER'],
@@ -218,5 +219,23 @@ describe('canDecideLotOutcome: досрочное завершение и руч
   it('резервный админ без Member решает, не привязанный к Member — нет', () => {
     expect(canDecideLotOutcome(actor({ rank: null, isAdmin: true }))).toBe(true);
     expect(canDecideLotOutcome(actor({ rank: null, isAdmin: false }))).toBe(false);
+  });
+});
+
+describe('подтверждение выдачи предмета лота (auctions.confirm_handoff, #388)', () => {
+  it('право у Главы, Админа и Офицера; рядовой — даже назначенный РЛ — его не получает', () => {
+    for (const rank of ['GUILD_LEADER', 'ADMIN', 'OFFICER'] as const) {
+      expect(can(actor({ rank }), 'auctions.confirm_handoff')).toBe(true);
+    }
+    // Назначение РЛ не входит в право: для лота вне ивента РЛ нет (план 2.4/2.6).
+    expect(
+      can(actor({ rank: 'MEMBER' }), 'auctions.confirm_handoff', { raidLeadId: 'm-self' }),
+    ).toBe(false);
+    expect(RAID_LEAD_ACTIONS.has('auctions.confirm_handoff')).toBe(false);
+  });
+
+  it('резервный админ и привязанный участник без ранга', () => {
+    expect(can(actor({ rank: null, isAdmin: true }), 'auctions.confirm_handoff')).toBe(true);
+    expect(can(actor({ rank: null }), 'auctions.confirm_handoff')).toBe(false);
   });
 });

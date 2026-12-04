@@ -29,7 +29,7 @@ suite('AuctionsService: PostgreSQL', () => {
   });
 
   const makeLot = async (options: {
-    status?: 'OPEN' | 'CLOSED' | 'CANCELLED';
+    status?: 'OPEN' | 'PENDING_HANDOFF' | 'CLOSED' | 'CANCELLED';
     endsAt?: Date | null;
     bids?: Array<{ memberId: string; amount: number; fullCost?: number }>;
   }) => {
@@ -152,7 +152,8 @@ suite('AuctionsService: PostgreSQL', () => {
 
     const rows = await service.list('CLOSED', null);
     const row = rows.find((item) => item.id === closed.id)!;
-    expect(row.winner).toMatchObject({ finalPrice: 200 });
+    // завершён до появления отметки о передаче (#388): автор и время не выдумываются
+    expect(row.winner).toMatchObject({ finalPrice: 200, handedOffAt: null, handedOffBy: null });
     expect(row.status).toBe('CLOSED');
   });
 
@@ -175,6 +176,8 @@ suite('AuctionsService: PostgreSQL', () => {
       markupPct: 50,
       eventId: expect.any(String),
       eventName: 'Аукцион-тест',
+      lotStatus: 'CLOSED',
+      handedOffAt: null,
     });
     const excluded = [cancelled.id, noAward.id];
     expect(page.entries.some((row) => excluded.includes(row.lotId))).toBe(false);

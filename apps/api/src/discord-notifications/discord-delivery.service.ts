@@ -93,7 +93,9 @@ export class DiscordDeliveryService implements OnModuleInit, OnModuleDestroy {
             content = absence.content;
             channelId = absence.channelId;
           }
-          if (item.kind === 'LOT_RESULT') {
+          // Итог торгов и факт передачи предмета (#388) идут в канал лотов
+          // текущей настройки и ждут отправки предыдущего сообщения лота.
+          if (item.kind === 'LOT_RESULT' || item.kind === 'LOT_HANDOFF') {
             await tx.$queryRaw`SELECT key FROM "Setting" WHERE key = 'discord.channels' FOR SHARE`;
             const setting = await tx.setting.findUnique({ where: { key: 'discord.channels' } });
             const value = setting?.value;
