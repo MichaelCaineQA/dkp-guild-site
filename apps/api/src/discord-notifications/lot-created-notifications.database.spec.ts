@@ -8,6 +8,7 @@ import {
 import { AuctionsService, type AuctionsDb } from '../auctions/auctions.service';
 import { BidsService, type BidsDb } from '../bids/bids.service';
 import type { EventsActor } from '../events/events.service';
+import { ItemsService, type ItemsDb } from '../items/items.service';
 import { LootService, type LootDb } from '../loot/loot.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { DiscordDeliveryService } from './discord-delivery.service';
@@ -222,11 +223,15 @@ suite('Lot created announcements on PostgreSQL', () => {
     ).toEqual({ parse: [] });
   });
 
-  it('announces a lot from an event drop with a zero start price; a drop alone announces nothing', async () => {
+  it('announces a lot from an event drop with a zero start price; a catalog item or a drop alone announces nothing', async () => {
+    const catalogItem = await new ItemsService(db as unknown as ItemsDb).create(
+      { name: `Справочник-${randomUUID()}`, targetRoles: ['DPS'] },
+      { memberId: LEADER.memberId, isAdmin: false },
+    );
+    itemIds.push(catalogItem.id);
+    expect(await db.discordNotification.count({ where: { guildId: '100' } })).toBe(0);
     const drop = await loot.createDrop(eventId, { itemId }, RAID_LEAD, 'MEMBER');
-    expect(
-      await db.discordNotification.count({ where: { guildId: '100', kind: 'LOT_CREATED' } }),
-    ).toBe(0);
+    expect(await db.discordNotification.count({ where: { guildId: '100' } })).toBe(0);
     const lot = await loot.createLot(
       eventId,
       drop.id,
