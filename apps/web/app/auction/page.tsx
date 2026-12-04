@@ -30,12 +30,20 @@ import {
   Muted,
   Page,
   PageHeader,
+  PanelTabs,
   SectionTitle,
   Select,
   Table,
+  type TabItem,
 } from '../../components/ui';
 
 type Tab = 'lots' | 'log' | 'items';
+
+const TABS: Array<TabItem<Tab>> = [
+  { key: 'lots', label: 'Лоты' },
+  { key: 'log', label: 'Лут-лог' },
+  { key: 'items', label: 'Справочник предметов' },
+];
 
 interface ItemFormState {
   id: string | null;
@@ -68,7 +76,8 @@ function errorMessage(error: unknown, fallback: string): string {
 /**
  * «Аукцион» (issue #92, план 2.4): справочник предметов читают все члены
  * гильдии, ведут Офицер/Глава/Админ (право items.manage). Экран лотов —
- * отдельная задача этапа 2 (#98).
+ * отдельная задача этапа 2 (#98). Разделы экрана — вкладки «Лоты / Лут-лог /
+ * Справочник предметов» в одном контейнере (#387), у лотов свои подвкладки.
  */
 export default function AuctionPage() {
   const { user, loading: sessionLoading } = useSession();
@@ -235,119 +244,112 @@ export default function AuctionPage() {
     <Page width="wide">
       <PageHeader title="Аукцион" subtitle="Открытый аукцион лута: справочник предметов и торги." />
 
-      <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="Разделы аукциона">
-        {(
-          [
-            ['lots', 'Лоты'],
-            ['log', 'Лут-лог'],
-            ['items', 'Справочник предметов'],
-          ] as Array<[Tab, string]>
-        ).map(([key, label]) => (
-          <Button
-            key={key}
-            onClick={() => {
-              setTab(key);
-              if (key === 'items') void load();
-            }}
-            aria-pressed={tab === key}
-          >
-            {label}
-          </Button>
-        ))}
-      </div>
-
-      {tab === 'lots' && (
-        <AuctionLots
-          viewerMemberId={user.memberId}
-          viewerRole={viewerRole}
-          canCreateLot={canCreateLot}
-          canDecideLot={canDecideLot}
-        />
-      )}
-
-      {tab === 'log' && <LootLog />}
-
-      {tab === 'items' && (
-        <Card>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <SectionTitle>Справочник предметов</SectionTitle>
-            <div className="flex flex-wrap items-center gap-3">
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Поиск по названию"
-                aria-label="Поиск по названию"
-              />
-              {canManage && <Button onClick={openCreate}>Добавить предмет</Button>}
-            </div>
-          </div>
-          {error && <ErrorText>{error}</ErrorText>}
-          {loading ? (
-            <Muted>Загрузка…</Muted>
+      <PanelTabs
+        items={TABS}
+        value={tab}
+        onChange={(key) => {
+          setTab(key);
+          if (key === 'items') void load();
+        }}
+        label="Разделы аукциона"
+      >
+        {(key) =>
+          key === 'lots' ? (
+            <AuctionLots
+              viewerMemberId={user.memberId}
+              viewerRole={viewerRole}
+              canCreateLot={canCreateLot}
+              canDecideLot={canDecideLot}
+            />
+          ) : key === 'log' ? (
+            <LootLog />
           ) : (
-            <Table>
-              <thead>
-                <tr>
-                  <Table.Th>Название</Table.Th>
-                  {canManage && <Table.Th>Действия</Table.Th>}
-                  <Table.Th>Редкость</Table.Th>
-                  <Table.Th>Архибосс</Table.Th>
-                  <Table.Th>Слот</Table.Th>
-                  <Table.Th>Кому нужна</Table.Th>
-                  <Table.Th>Стартовая цена</Table.Th>
-                  <Table.Th>Лотов</Table.Th>
-                </tr>
-              </thead>
-              <tbody>
-                {visible.map((item) => (
-                  <tr key={item.id}>
-                    <Table.Td className="font-medium">{item.name}</Table.Td>
-                    {canManage && (
-                      <Table.Td>
-                        <Button onClick={() => openEdit(item)}>Изменить</Button>{' '}
-                        {item.lotsCount > 0 ? (
-                          <Muted>Удаление недоступно из-за связи с лотами</Muted>
-                        ) : (
-                          <Button
-                            onClick={() => {
-                              setDeleteComment('');
-                              setDeleteError(null);
-                              setItemToDelete(item);
-                            }}
-                          >
-                            Удалить
-                          </Button>
+            <Card>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <SectionTitle>Справочник предметов</SectionTitle>
+                <div className="flex flex-wrap items-center gap-3">
+                  <Input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Поиск по названию"
+                    aria-label="Поиск по названию"
+                  />
+                  {canManage && <Button onClick={openCreate}>Добавить предмет</Button>}
+                </div>
+              </div>
+              {error && <ErrorText>{error}</ErrorText>}
+              {loading ? (
+                <Muted>Загрузка…</Muted>
+              ) : (
+                <Table>
+                  <thead>
+                    <tr>
+                      <Table.Th>Название</Table.Th>
+                      {canManage && <Table.Th>Действия</Table.Th>}
+                      <Table.Th>Редкость</Table.Th>
+                      <Table.Th>Архибосс</Table.Th>
+                      <Table.Th>Слот</Table.Th>
+                      <Table.Th>Кому нужна</Table.Th>
+                      <Table.Th>Стартовая цена</Table.Th>
+                      <Table.Th>Лотов</Table.Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visible.map((item) => (
+                      <tr key={item.id}>
+                        <Table.Td className="font-medium">{item.name}</Table.Td>
+                        {canManage && (
+                          <Table.Td>
+                            <Button onClick={() => openEdit(item)}>Изменить</Button>{' '}
+                            {item.lotsCount > 0 ? (
+                              <Muted>Удаление недоступно из-за связи с лотами</Muted>
+                            ) : (
+                              <Button
+                                onClick={() => {
+                                  setDeleteComment('');
+                                  setDeleteError(null);
+                                  setItemToDelete(item);
+                                }}
+                              >
+                                Удалить
+                              </Button>
+                            )}
+                          </Table.Td>
                         )}
-                      </Table.Td>
+                        <Table.Td>{item.rarity ?? <Muted>—</Muted>}</Table.Td>
+                        <Table.Td>
+                          {item.isArchboss ? (
+                            <Badge tone="accent">Архибосс</Badge>
+                          ) : (
+                            <Muted>—</Muted>
+                          )}
+                        </Table.Td>
+                        <Table.Td>{item.slot ?? <Muted>—</Muted>}</Table.Td>
+                        <Table.Td>
+                          <Badge tone={item.targetRoles.includes('ALL') ? 'neutral' : 'accent'}>
+                            {formatTargetRoles(item.targetRoles)}
+                          </Badge>
+                        </Table.Td>
+                        <Table.Td className="tabular-nums">
+                          {item.defaultStartPrice ?? <Muted>0</Muted>}
+                        </Table.Td>
+                        <Table.Td className="tabular-nums">{item.lotsCount}</Table.Td>
+                      </tr>
+                    ))}
+                    {visible.length === 0 && (
+                      <tr>
+                        <Table.Td colSpan={canManage ? 8 : 7}>
+                          <Muted>{search ? 'Ничего не найдено' : 'Справочник пока пуст'}</Muted>
+                        </Table.Td>
+                      </tr>
                     )}
-                    <Table.Td>{item.rarity ?? <Muted>—</Muted>}</Table.Td>
-                    <Table.Td>
-                      {item.isArchboss ? <Badge tone="accent">Архибосс</Badge> : <Muted>—</Muted>}
-                    </Table.Td>
-                    <Table.Td>{item.slot ?? <Muted>—</Muted>}</Table.Td>
-                    <Table.Td>
-                      <Badge tone={item.targetRoles.includes('ALL') ? 'neutral' : 'accent'}>
-                        {formatTargetRoles(item.targetRoles)}
-                      </Badge>
-                    </Table.Td>
-                    <Table.Td className="tabular-nums">
-                      {item.defaultStartPrice ?? <Muted>0</Muted>}
-                    </Table.Td>
-                    <Table.Td className="tabular-nums">{item.lotsCount}</Table.Td>
-                  </tr>
-                ))}
-                {visible.length === 0 && (
-                  <tr>
-                    <Table.Td colSpan={canManage ? 8 : 7}>
-                      <Muted>{search ? 'Ничего не найдено' : 'Справочник пока пуст'}</Muted>
-                    </Table.Td>
-                  </tr>
-                )}
-              </tbody>
-            </Table>
-          )}
-        </Card>
-      )}
+                  </tbody>
+                </Table>
+              )}
+            </Card>
+          )
+        }
+      </PanelTabs>
 
       {canManage && itemToDelete && (
         <ConfirmDialog

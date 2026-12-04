@@ -86,7 +86,7 @@ describe('AuctionPage (issue #92)', () => {
     mockSession(MEMBER);
     render(<AuctionPage />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Справочник предметов' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Справочник предметов' }));
     expect(await screen.findByText('Клинок рассвета')).toBeTruthy();
     expect(screen.getByText('ДД, Танк')).toBeTruthy();
     expect(screen.getByText('Все')).toBeTruthy();
@@ -101,7 +101,7 @@ describe('AuctionPage (issue #92)', () => {
       mockSession({ ...OFFICER, rank });
       render(<AuctionPage />);
 
-      fireEvent.click(await screen.findByRole('button', { name: 'Справочник предметов' }));
+      fireEvent.click(await screen.findByRole('tab', { name: 'Справочник предметов' }));
       expect(await screen.findByRole('button', { name: 'Добавить предмет' })).toBeTruthy();
       expect(screen.getAllByRole('button', { name: 'Изменить' })).toHaveLength(3);
 
@@ -121,7 +121,7 @@ describe('AuctionPage (issue #92)', () => {
     });
     render(<AuctionPage />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Справочник предметов' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Справочник предметов' }));
     const row = await screen.findByRole('row', { name: /Боевой клинок Тевента/ });
     fireEvent.click(within(row).getByRole('button', { name: 'Изменить' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Изменить предмет' }));
@@ -156,7 +156,7 @@ describe('AuctionPage (issue #92)', () => {
   async function openRemoveDialog() {
     mockSession(OFFICER);
     render(<AuctionPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Справочник предметов' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Справочник предметов' }));
     const row = await screen.findByRole('row', { name: /Плащ тени/ });
     fireEvent.click(within(row).getByRole('button', { name: 'Удалить' }));
     return within(screen.getByRole('dialog', { name: 'Удалить предмет?' }));
@@ -218,7 +218,7 @@ describe('AuctionPage (issue #92)', () => {
     mockSession(OFFICER);
     render(<AuctionPage />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Справочник предметов' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Справочник предметов' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Добавить предмет' }));
 
     const nameInput = document.querySelector('dialog input')!;
@@ -247,7 +247,7 @@ describe('AuctionPage (issue #92)', () => {
     mockSession(OFFICER);
     vi.mocked(api).mockResolvedValue([{ ...ITEMS[0], slot: 'Плечи' }]);
     render(<AuctionPage />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Справочник предметов' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Справочник предметов' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Изменить' }));
 
     expect(screen.getByRole('combobox', { name: 'Слот' })).toHaveProperty('value', 'Плечи');
@@ -257,7 +257,7 @@ describe('AuctionPage (issue #92)', () => {
     mockSession(OFFICER);
     render(<AuctionPage />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Справочник предметов' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Справочник предметов' }));
     // Уже отмеченный предмет виден бейджем в таблице.
     expect(await screen.findAllByText('Архибосс')).not.toHaveLength(0);
 
@@ -289,7 +289,7 @@ describe('AuctionPage (issue #92)', () => {
     mockSession(OFFICER);
     render(<AuctionPage />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Справочник предметов' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Справочник предметов' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Добавить предмет' }));
     fireEvent.click(screen.getByLabelText('Все'));
 
@@ -360,5 +360,133 @@ describe('AuctionPage (issue #92)', () => {
       expectActions(allowed);
       unmount();
     }
+  });
+});
+
+describe('AuctionPage: вкладки двух уровней (#387)', () => {
+  const PROFILE_MEMBER = { id: 'm-9', nickname: 'Игрок из профиля' };
+
+  /** Ответы API по путям: лоты пусты, в лут-логе одна запись выборки фильтров. */
+  function mockAuctionApi() {
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path === '/items') return ITEMS.map((item) => ({ ...item }));
+      if (path.startsWith('/auctions?status=')) return [];
+      if (path === '/members') return [PROFILE_MEMBER];
+      if (path === '/events') return [];
+      if (path.startsWith('/auctions/loot-log?')) return { entries: [], total: 0 };
+      if (path.startsWith('/profiles/')) return { combatRole: null };
+      throw new Error(`unexpected path ${path}`);
+    });
+  }
+  const requested = () => vi.mocked(api).mock.calls.map(([path]) => String(path));
+  const lootLogLoads = () => requested().filter((path) => path.startsWith('/auctions/loot-log?'));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuctionApi();
+  });
+
+  afterEach(() => {
+    cleanup();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('«Лоты / Лут-лог / Справочник предметов» — один список вкладок, каждой отвечает свой список', async () => {
+    mockSession(MEMBER);
+    render(<AuctionPage />);
+
+    const list = screen.getByRole('tablist', { name: 'Разделы аукциона' });
+    expect(
+      within(list)
+        .getAllByRole('tab')
+        .map((tab) => tab.textContent),
+    ).toEqual(['Лоты', 'Лут-лог', 'Справочник предметов']);
+    expect(await screen.findByText(/Открытых лотов нет/)).toBeDefined();
+    expect(requested()).toContain('/auctions?status=OPEN');
+    expect(lootLogLoads()).toHaveLength(0);
+
+    fireEvent.click(within(list).getByRole('tab', { name: 'Лут-лог' }));
+    expect(await screen.findByText(/Кто что взял и за сколько/)).toBeDefined();
+    expect(screen.queryByText(/Открытых лотов нет/)).toBeNull();
+    expect(await waitFor(() => lootLogLoads())).toHaveLength(1);
+
+    fireEvent.click(within(list).getByRole('tab', { name: 'Справочник предметов' }));
+    expect(await screen.findByText('Клинок рассвета')).toBeDefined();
+    expect(screen.queryByText(/Кто что взял и за сколько/)).toBeNull();
+
+    fireEvent.click(within(list).getByRole('tab', { name: 'Лоты' }));
+    expect(await screen.findByText(/Открытых лотов нет/)).toBeDefined();
+    expect(screen.queryByText('Клинок рассвета')).toBeNull();
+  });
+
+  it('стрелка выбирает соседнюю вкладку, переводит фокус и открывает её панель', async () => {
+    mockSession(MEMBER);
+    render(<AuctionPage />);
+    const lots = await screen.findByRole('tab', { name: 'Лоты' });
+    lots.focus();
+
+    fireEvent.keyDown(lots, { key: 'ArrowRight' });
+
+    const log = screen.getByRole('tab', { name: 'Лут-лог' });
+    expect(log.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(log);
+    expect(await screen.findByText(/Кто что взял и за сколько/)).toBeDefined();
+  });
+
+  it('внутри «Лотов» состояния лотов — свой список вкладок; «Создать лот» — отдельная кнопка', async () => {
+    mockSession({ ...MEMBER, rank: 'GUILD_LEADER' });
+    render(<AuctionPage />);
+    expect(await screen.findByText(/Открытых лотов нет/)).toBeDefined();
+
+    const sections = screen.getByRole('tablist', { name: 'Разделы аукциона' });
+    const statuses = screen.getByRole('tablist', { name: 'Состояния лотов' });
+    expect(sections.contains(statuses)).toBe(false);
+    expect(
+      within(statuses)
+        .getAllByRole('tab')
+        .map((tab) => tab.textContent),
+    ).toEqual(['Открытые', 'Завершённые', 'Отменённые']);
+    // создание лота — действие, а не пункт навигации
+    for (const list of [sections, statuses]) {
+      expect(within(list).getAllByRole('tab')).toHaveLength(3);
+      expect(within(list).queryByRole('button', { name: 'Создать лот' })).toBeNull();
+    }
+    expect(screen.getByRole('button', { name: 'Создать лот' })).toBeDefined();
+
+    fireEvent.click(within(statuses).getByRole('tab', { name: 'Отменённые' }));
+    expect(await screen.findByText('Отменённых лотов пока нет.')).toBeDefined();
+    expect(requested()).toContain('/auctions?status=CANCELLED');
+    // верхний уровень при этом не изменился
+    expect(within(sections).getByRole('tab', { name: 'Лоты' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Создать лот' })).toBeDefined();
+  });
+
+  it('переход из профиля по ?loot-member открывает лут-лог с фильтром и хранит его при возврате на вкладку', async () => {
+    window.history.replaceState(null, '', '/auction?loot-member=m-9');
+    mockSession(MEMBER);
+    render(<AuctionPage />);
+
+    const log = await screen.findByRole('tab', { name: 'Лут-лог' });
+    await waitFor(() => expect(log.getAttribute('aria-selected')).toBe('true'));
+    expect(await screen.findByRole('option', { name: 'Игрок из профиля' })).toBeDefined();
+    expect(screen.getByRole('combobox', { name: 'Фильтр по игроку' })).toHaveProperty(
+      'value',
+      'm-9',
+    );
+    await waitFor(() => expect(lootLogLoads()).toHaveLength(1));
+    expect(lootLogLoads()[0]).toContain('memberId=m-9');
+
+    // ушёл на лоты и вернулся — фильтр из ссылки сохранён
+    fireEvent.click(screen.getByRole('tab', { name: 'Лоты' }));
+    expect(await screen.findByText(/Открытых лотов нет/)).toBeDefined();
+    fireEvent.click(screen.getByRole('tab', { name: 'Лут-лог' }));
+    await waitFor(() => expect(lootLogLoads()).toHaveLength(2));
+    expect(lootLogLoads()[1]).toContain('memberId=m-9');
+    expect(await screen.findByRole('combobox', { name: 'Фильтр по игроку' })).toHaveProperty(
+      'value',
+      'm-9',
+    );
   });
 });

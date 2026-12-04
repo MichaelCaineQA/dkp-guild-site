@@ -5,6 +5,7 @@ import type {
   ReactNode,
   SelectHTMLAttributes,
 } from 'react';
+import { TABS_CONTAINER_CLASS, TABS_ITEM_CLASS, tabsItemStateClass } from './tabs';
 
 /*
  * Телефон (экран уже md): цель касания у кнопок и полей — не меньше 44px,
@@ -101,10 +102,7 @@ export function RosterTabs({
     { key: 'blocked', label: 'Заблокированные', href: '/roster/blocked', visible: blocked },
   ];
   return (
-    <nav
-      aria-label="Вкладки состава"
-      className="mb-6 flex w-fit max-w-full flex-wrap gap-1 rounded-xl border border-line bg-surface-elevated p-1"
-    >
+    <nav aria-label="Вкладки состава" className={`mb-6 ${TABS_CONTAINER_CLASS}`}>
       {tabs
         .filter((tab) => tab.visible)
         .map((tab) => (
@@ -112,7 +110,7 @@ export function RosterTabs({
             key={tab.key}
             href={tab.href}
             aria-current={current === tab.key ? 'page' : undefined}
-            className={`inline-flex min-h-11 items-center rounded-lg px-4 py-1.5 text-sm font-semibold transition-colors md:min-h-0 ${current === tab.key ? 'bg-accent-soft text-accent shadow-sm' : 'text-secondary hover:text-primary'}`}
+            className={`${TABS_ITEM_CLASS} ${tabsItemStateClass(current === tab.key)}`}
           >
             {tab.label}
           </a>

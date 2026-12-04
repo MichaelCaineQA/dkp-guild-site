@@ -29,16 +29,18 @@ import {
   Modal,
   Muted,
   Notice,
+  PanelTabs,
   SectionTitle,
   Table,
+  type TabItem,
 } from './ui';
 
 type StatusTab = AuctionListStatus;
 
-const STATUS_TABS: Array<[StatusTab, string]> = [
-  ['OPEN', 'Открытые'],
-  ['CLOSED', 'Завершённые'],
-  ['CANCELLED', 'Отменённые'],
+const STATUS_TABS: Array<TabItem<StatusTab>> = [
+  { key: 'OPEN', label: 'Открытые' },
+  { key: 'CLOSED', label: 'Завершённые' },
+  { key: 'CANCELLED', label: 'Отменённые' },
 ];
 
 const TIMER_KIND_LABELS: Record<LotTimerKind, string> = {
@@ -130,42 +132,41 @@ export function AuctionLots({
     <Card>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <SectionTitle>Лоты</SectionTitle>
-        <div className="flex flex-wrap items-center gap-2">
-          {canCreateLot && (
-            <Button variant="primary" onClick={() => setCreating(true)}>
-              Создать лот
-            </Button>
-          )}
-          <div className="flex flex-wrap gap-2" role="tablist" aria-label="Состояния лотов">
-            {STATUS_TABS.map(([key, label]) => (
-              <Button key={key} onClick={() => setStatus(key)} aria-pressed={status === key}>
-                {label}
-              </Button>
-            ))}
-          </div>
-        </div>
+        {canCreateLot && (
+          <Button variant="primary" onClick={() => setCreating(true)}>
+            Создать лот
+          </Button>
+        )}
       </div>
 
-      {error && <ErrorText>{error}</ErrorText>}
-      {rows === null ? (
-        <Muted>Загрузка…</Muted>
-      ) : rows.length === 0 ? (
-        <Muted>
-          {status === 'OPEN'
-            ? 'Открытых лотов нет — торги появятся, когда управляющие ивентов создадут лоты.'
-            : status === 'CLOSED'
-              ? 'Завершённых лотов пока нет.'
-              : 'Отменённых лотов пока нет.'}
-        </Muted>
-      ) : (
-        <ul className="flex flex-col gap-3">
-          {rows.map((row) => (
-            <li key={row.id}>
-              <LotCard row={row} onOpen={() => setSelected(row)} />
-            </li>
-          ))}
-        </ul>
-      )}
+      {/* Подвкладки — свой контейнер внутри вкладки «Лоты» (#387); создание
+          лота — отдельное действие, а не пункт навигации. */}
+      <PanelTabs items={STATUS_TABS} value={status} onChange={setStatus} label="Состояния лотов">
+        {() => (
+          <>
+            {error && <ErrorText>{error}</ErrorText>}
+            {rows === null ? (
+              <Muted>Загрузка…</Muted>
+            ) : rows.length === 0 ? (
+              <Muted>
+                {status === 'OPEN'
+                  ? 'Открытых лотов нет — торги появятся, когда управляющие ивентов создадут лоты.'
+                  : status === 'CLOSED'
+                    ? 'Завершённых лотов пока нет.'
+                    : 'Отменённых лотов пока нет.'}
+              </Muted>
+            ) : (
+              <ul className="flex flex-col gap-3">
+                {rows.map((row) => (
+                  <li key={row.id}>
+                    <LotCard row={row} onOpen={() => setSelected(row)} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </PanelTabs>
 
       {selected && (
         <LotModal

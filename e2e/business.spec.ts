@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 
 test(
   'участник входит, открывает расписание и свой профиль; чужой GS закрыт',
@@ -595,5 +595,146 @@ test(
     await row.getByRole('button', { name: 'Отменить', exact: true }).tap();
     await expect(page.getByText('Заявка отменена')).toBeVisible();
     await expect(row).toHaveCount(0);
+  },
+);
+
+test(
+  'вкладки аукциона: два уровня, клавиатура, уменьшенное движение и ширина экрана (#387)',
+  { tag: '@mobile' },
+  async ({ browser, context, page, isMobile }) => {
+    /** Все пункты списка видны в ширину окна, страница не прокручивается вбок. */
+    const fitsViewport = async (target: Page, list: Locator) => {
+      const width = target.viewportSize()!.width;
+      const boxes = await list
+        .getByRole('tab')
+        .evaluateAll((tabs) => tabs.map((tab) => tab.getBoundingClientRect().toJSON()));
+      expect(boxes.length).toBeGreaterThan(0);
+      for (const box of boxes) {
+        expect(box.left, 'пункт начинается в пределах экрана').toBeGreaterThanOrEqual(0);
+        expect(box.right, 'пункт заканчивается в пределах экрана').toBeLessThanOrEqual(width);
+      }
+      expect(await target.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+    };
+    /** Тень вкладки после окончания её CSS-переходов: у пункта в фокусе с клавиатуры она своя. */
+    const settledShadow = (tab: Locator) =>
+      tab.evaluate(async (node) => {
+        // Ждём только переходы самой вкладки; отменённый переход даёт отказ —
+        // это не ошибка, читаем итоговую тень.
+        await Promise.allSettled(node.getAnimations().map((animation) => animation.finished));
+        return getComputedStyle(node).boxShadow;
+      });
+
+    expect(
+      (
+        await context.request.post('/api/auth/test-login', { data: { username: 'test-member' } })
+      ).ok(),
+    ).toBe(true);
+    const { user: me } = await (await context.request.get('/api/auth/me')).json();
+    await page.goto('/auction');
+
+    // Верхний уровень: «Лоты / Лут-лог / Справочник предметов» — один список.
+    const sections = page.getByRole('tablist', { name: 'Разделы аукциона' });
+    const lotsTab = sections.getByRole('tab', { name: 'Лоты' });
+    await expect(sections.getByRole('tab')).toHaveCount(3);
+    await expect(lotsTab).toHaveAttribute('aria-selected', 'true');
+    // Внутри панели «Лоты» состояния лотов — свой список, отдельный от первого.
+    const statuses = page
+      .getByRole('tabpanel', { name: 'Лоты', exact: true })
+      .getByRole('tablist', { name: 'Состояния лотов' });
+    await expect(statuses.getByRole('tab')).toHaveCount(3);
+    await expect(statuses.getByRole('tab', { name: 'Открытые' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    // Рядовому действие создания лота недоступно — его и нет среди пунктов.
+    await expect(page.getByRole('button', { name: 'Создать лот' })).toHaveCount(0);
+    await fitsViewport(page, sections);
+    await fitsViewport(page, statuses);
+
+    // Клавиатура: стрелка выбирает соседнюю вкладку и переводит фокус.
+    await lotsTab.focus();
+    await page.keyboard.press('ArrowRight');
+    const logTab = sections.getByRole('tab', { name: 'Лут-лог' });
+    await expect(logTab).toBeFocused();
+    await expect(logTab).toHaveAttribute('aria-selected', 'true');
+    await expect(
+      page
+        .getByRole('tabpanel', { name: 'Лут-лог', exact: true })
+        .getByRole('heading', { name: 'Лут-лог' }),
+    ).toBeVisible();
+    expect(await logTab.evaluate((node) => node.matches(':focus-visible'))).toBe(true);
+
+    // Подсветка переходит коротким плавным переходом, а при системной настройке
+    // уменьшенного движения — без анимации.
+    const transition = () =>
+      logTab.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return `${style.transitionProperty} ${style.transitionDuration}`;
+      });
+    expect(await transition()).toBe('all 0.2s');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    expect(await transition()).toBe('none 0.2s');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+    // Переключение вкладок показывает соответствующий список.
+    await sections.getByRole('tab', { name: 'Справочник предметов' }).click();
+    await expect(
+      page
+        .getByRole('tabpanel', { name: 'Справочник предметов', exact: true })
+        .getByRole('columnheader', { name: 'Название' }),
+    ).toBeVisible();
+    await fitsViewport(page, sections);
+    await lotsTab.click();
+    await expect(statuses).toBeVisible();
+
+    // Переход из профиля: ?loot-member открывает лут-лог с фильтром по игроку.
+    await page.goto(`/auction?loot-member=${me.memberId}`);
+    await expect(logTab).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByLabel('Фильтр по игроку')).toHaveValue(me.memberId);
+
+    // Глава: создание лота — отдельная кнопка; второй уровень работает стрелками.
+    const leader = await browser.newContext({
+      baseURL: 'http://localhost:3090',
+      viewport: page.viewportSize() ?? undefined,
+    });
+    try {
+      expect(
+        (
+          await leader.request.post('/api/auth/test-login', {
+            data: { username: 'test-leader' },
+          })
+        ).ok(),
+      ).toBe(true);
+      expect((await leader.request.get('/api/auth/me')).ok()).toBe(true);
+      const leaderPage = await leader.newPage();
+      await leaderPage.goto('/auction');
+      const leaderSections = leaderPage.getByRole('tablist', { name: 'Разделы аукциона' });
+      const leaderLotsTab = leaderSections.getByRole('tab', { name: 'Лоты' });
+      const leaderStatuses = leaderPage.getByRole('tablist', { name: 'Состояния лотов' });
+      await expect(leaderStatuses.getByRole('tab')).toHaveCount(3);
+      await expect(leaderStatuses.getByRole('button')).toHaveCount(0);
+      await expect(
+        leaderPage.getByRole('tabpanel', { name: 'Лоты', exact: true }).getByRole('button', {
+          name: 'Создать лот',
+        }),
+      ).toBeVisible();
+
+      await leaderStatuses.getByRole('tab', { name: 'Открытые' }).focus();
+      await leaderPage.keyboard.press('ArrowLeft');
+      const cancelledTab = leaderStatuses.getByRole('tab', { name: 'Отменённые' });
+      await expect(cancelledTab).toBeFocused();
+      await expect(cancelledTab).toHaveAttribute('aria-selected', 'true');
+      // верхний уровень при этом не меняется
+      await expect(leaderLotsTab).toHaveAttribute('aria-selected', 'true');
+      // фокус с клавиатуры виден: тень пункта в фокусе отличается от такой же
+      // подсветки пункта без фокуса
+      expect(await cancelledTab.evaluate((node) => node.matches(':focus-visible'))).toBe(true);
+      expect(await settledShadow(cancelledTab)).not.toBe(await settledShadow(leaderLotsTab));
+      await fitsViewport(leaderPage, leaderStatuses);
+    } finally {
+      await leader.close();
+    }
   },
 );
