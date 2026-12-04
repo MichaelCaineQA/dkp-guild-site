@@ -8,6 +8,7 @@ import {
   ITEM_TARGET_ROLES,
   ITEM_TARGET_ROLE_LABELS,
   type ItemTargetRole,
+  type ItemOption,
   type ItemRow,
   type LotDefaults,
 } from '@dkp/shared';
@@ -38,7 +39,7 @@ export function CreateLotDialog({
   onClose: () => void;
   onCreated: () => void;
 }) {
-  const [items, setItems] = useState<ItemRow[]>([]);
+  const [items, setItems] = useState<ItemOption[]>([]);
   const [itemsError, setItemsError] = useState<string | null>(null);
   const [itemId, setItemId] = useState('');
   const [defaults, setDefaults] = useState<LotDefaults | null>(null);
@@ -53,8 +54,9 @@ export function CreateLotDialog({
   const [price, setPrice] = useState('');
   const [roles, setRoles] = useState<ItemTargetRole[]>(['ALL']);
 
+  // Полный список для выбора: страницы справочника не должны обрезать выбор предмета (#389).
   useEffect(() => {
-    api<ItemRow[]>('/items')
+    api<ItemOption[]>('/items/options')
       .then((loaded) =>
         setItems((current) => [
           ...loaded,

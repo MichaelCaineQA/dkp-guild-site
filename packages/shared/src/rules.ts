@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { paginationFields, type Page } from './pagination';
 
 export const RULES_SLUGS = ['guild-rules', 'site-rules'] as const;
 export type RulesSlug = (typeof RULES_SLUGS)[number];
@@ -39,3 +40,8 @@ export interface RulesVersionDto {
   createdAt: string;
 }
 export type RulesVersionSummary = Omit<RulesVersionDto, 'contentMd'>;
+
+/** Страница истории версий (issue #389): версии по убыванию номера. */
+export const rulesVersionsQuerySchema = z.object({ ...paginationFields(100, 20) });
+export type RulesVersionsQuery = z.infer<typeof rulesVersionsQuerySchema>;
+export type RulesVersionPage = Page<RulesVersionSummary>;

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AbsencesPage from './page';
 
@@ -49,17 +49,39 @@ const ALL = [
   },
 ];
 
+type Absence = (typeof MINE)[number];
+
+/** Ответ списков /absences (#389): заявки приходят страницей. */
+const page = (entries: Absence[]) => ({ entries, total: entries.length });
+
+/** Ряд из count заявок с разными игроками — для страниц списков. */
+function rows(idPrefix: string, name: string, count: number, memberId = 'm-4'): Absence[] {
+  return Array.from({ length: count }, (_, index) => ({
+    ...ALL[1]!,
+    id: `${idPrefix}-${index}`,
+    memberName: `${name} ${index}`,
+    memberId,
+  }));
+}
+
+const offsetOf = (path: string) => Number(new URL(path, 'http://local').searchParams.get('offset'));
+
+const LEADER = {
+  userId: 'u1',
+  username: 'test-leader',
+  memberId: 'm-off',
+  rank: 'GUILD_LEADER',
+  isAdmin: false,
+  blocked: false,
+};
+
 describe('AbsencesPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api).mockImplementation(async (path: string) => {
       if (path === '/absences/candidates') return [];
-      if (path === '/absences/mine') {
-        return [...MINE];
-      }
-      if (path === '/absences') {
-        return ALL.map((row) => ({ ...row }));
-      }
+      if (path.startsWith('/absences/mine?')) return page([...MINE]);
+      if (path.startsWith('/absences?')) return page(ALL.map((row) => ({ ...row })));
       throw new Error(`unexpected path ${path}`);
     });
   });
@@ -70,7 +92,7 @@ describe('AbsencesPage', () => {
 
   it('рядовый видит форму, свои заявки, но не список гильдии', async () => {
     vi.mocked(api).mockImplementation(async (path: string) =>
-      path === '/absences/mine' ? [...MINE] : [],
+      path.startsWith('/absences/mine?') ? page([...MINE]) : page([]),
     );
     mockSession({
       userId: 'u3',
@@ -88,18 +110,12 @@ describe('AbsencesPage', () => {
     expect(screen.getByText('1 видели')).toBeDefined(); // «Увидели» в своей заявке
     expect(screen.getByText('Отменить')).toBeDefined();
     expect(screen.queryByText('Все заявки гильдии')).toBeNull();
-    expect(api).toHaveBeenCalledWith('/absences');
+    // список группы тоже спрашивает у сервера — страницами
+    expect(api).toHaveBeenCalledWith('/absences?limit=20&offset=0');
   });
 
   it('глава видит и список всех заявок с кнопкой «Увидел» (офицер — нет, решение владельца)', async () => {
-    mockSession({
-      userId: 'u1',
-      username: 'test-leader',
-      memberId: 'm-off',
-      rank: 'GUILD_LEADER',
-      isAdmin: false,
-      blocked: false,
-    });
+    mockSession(LEADER);
 
     render(<AbsencesPage />);
 
@@ -121,7 +137,7 @@ describe('AbsencesPage', () => {
     vi.mocked(api).mockImplementation(async (path, init) => {
       if (path === '/absences/candidates') return [{ id: 'target', nickname: 'Участник' }];
       if (path === '/absences' && init?.method === 'POST') return { id: 'new' };
-      return [];
+      return page([]);
     });
     render(<AbsencesPage />);
     fireEvent.change(await screen.findByLabelText('Игрок'), { target: { value: 'target' } });
@@ -157,8 +173,10 @@ describe('AbsencesPage', () => {
     });
     render(<AbsencesPage />);
     expect(await screen.findByText('Все заявки гильдии')).toBeDefined();
-    expect(api).toHaveBeenCalledWith('/absences');
-    expect(api).not.toHaveBeenCalledWith('/absences/mine');
+    expect(api).toHaveBeenCalledWith('/absences?limit=20&offset=0');
+    expect(
+      vi.mocked(api).mock.calls.some(([path]) => String(path).startsWith('/absences/mine')),
+    ).toBe(false);
     expect(screen.queryByRole('button', { name: 'Подать' })).toBeNull();
   });
   it('отправляет точный интервал через полночь в UTC', async () => {
@@ -172,9 +190,8 @@ describe('AbsencesPage', () => {
     });
     vi.mocked(api).mockImplementation(async (path, init) => {
       if (path === '/absences' && init?.method === 'POST') return { id: 'new' };
-      if (path === '/absences/mine') return [];
-      if (path === '/absences' || path === '/absences/candidates') return [];
-      throw new Error(`unexpected path ${path}`);
+      if (path === '/absences/candidates') return [];
+      return page([]);
     });
     render(<AbsencesPage />);
     fireEvent.change(screen.getByLabelText('Режим'), { target: { value: 'interval' } });
@@ -202,5 +219,128 @@ describe('AbsencesPage', () => {
         }),
       ),
     );
+  });
+
+  describe('страницы списков (#389)', () => {
+    const nav = (label: string) => screen.findByRole('navigation', { name: `Страницы: ${label}` });
+    const urls = (prefix: string) =>
+      vi
+        .mocked(api)
+        .mock.calls.map(([path]) => String(path))
+        .filter((path) => path.startsWith(prefix));
+
+    it('общий список листается на сервере; список на одну страницу — без навигации', async () => {
+      const guild = rows('g', 'Игрок', 25);
+      mockSession(LEADER);
+      vi.mocked(api).mockImplementation(async (path: string) => {
+        if (path === '/absences/candidates') return [];
+        if (path.startsWith('/absences/mine?')) return page([...MINE]);
+        if (path.startsWith('/absences?')) {
+          const offset = offsetOf(path);
+          return { entries: guild.slice(offset, offset + 20), total: guild.length };
+        }
+        throw new Error(`unexpected path ${path}`);
+      });
+      render(<AbsencesPage />);
+
+      const all = await nav('Все заявки гильдии');
+      expect(all.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+      expect(within(all).getByRole('button', { name: 'Назад' })).toHaveProperty('disabled', true);
+      // одна заявка умещается на страницу — навигации у этого списка нет
+      expect(screen.queryByRole('navigation', { name: 'Страницы: Мои заявки' })).toBeNull();
+      // общий список попросили страницами, а не целиком
+      expect(urls('/absences?')).toEqual(['/absences?limit=20&offset=0']);
+
+      fireEvent.click(within(all).getByRole('button', { name: 'Далее' }));
+
+      expect(await screen.findByText('Игрок 24')).toBeDefined();
+      expect(screen.queryByText('Игрок 0')).toBeNull();
+      expect(urls('/absences?')).toEqual([
+        '/absences?limit=20&offset=0',
+        '/absences?limit=20&offset=20',
+      ]);
+      // после смены страницы фокус и прокрутка возвращаются к началу списка
+      expect(document.activeElement).toBe(document.getElementById('absences-all'));
+      const second = await nav('Все заявки гильдии');
+      expect(second.textContent).toContain('21–25 из 25 · Страница 2 из 2');
+      expect(within(second).getByRole('button', { name: 'Далее' })).toHaveProperty(
+        'disabled',
+        true,
+      );
+      expect(within(second).getByRole('button', { name: 'Назад' })).toHaveProperty(
+        'disabled',
+        false,
+      );
+    });
+
+    it('после отмены заявки на последней странице открывается существующая страница', async () => {
+      const own = rows('own', 'Своя', 21, 'm-3');
+      let gone = false;
+      mockSession({ ...LEADER, username: 'test-member', memberId: 'm-3', rank: 'MEMBER' });
+      vi.mocked(api).mockImplementation(async (path: string, init) => {
+        if (path === '/absences/candidates') return [];
+        if (path === '/absences/own-20' && init?.method === 'DELETE') {
+          gone = true;
+          return { ok: true };
+        }
+        if (path.startsWith('/absences/mine?')) {
+          const list = gone ? own.slice(0, 20) : own;
+          const offset = offsetOf(path);
+          return { entries: list.slice(offset, offset + 20), total: list.length };
+        }
+        if (path.startsWith('/absences?')) return page([]);
+        throw new Error(`unexpected path ${path}`);
+      });
+      render(<AbsencesPage />);
+
+      expect(await screen.findByText('Своя 0')).toBeDefined();
+      fireEvent.click(within(await nav('Мои заявки')).getByRole('button', { name: 'Далее' }));
+      const last = await screen.findByRole('row', { name: /Своя 20/ });
+      expect(within(last).getByRole('button', { name: 'Отменить' })).toBeDefined();
+
+      fireEvent.click(within(last).getByRole('button', { name: 'Отменить' }));
+
+      // перечитана та же страница → на ней пусто → открыта предыдущая
+      expect(await screen.findByText('Своя 0')).toBeDefined();
+      expect(screen.queryByText('Своя 20')).toBeNull();
+      expect(screen.getByText('Заявка отменена')).toBeDefined();
+      expect(urls('/absences/mine?')).toEqual([
+        '/absences/mine?limit=20&offset=0',
+        '/absences/mine?limit=20&offset=20',
+        '/absences/mine?limit=20&offset=20',
+        '/absences/mine?limit=20&offset=0',
+      ]);
+    });
+
+    it('ошибка загрузки общего списка — сообщение и повтор того же запроса', async () => {
+      let fail = true;
+      const guild = rows('g', 'Игрок', 25);
+      mockSession(LEADER);
+      vi.mocked(api).mockImplementation(async (path: string) => {
+        if (path === '/absences/candidates') return [];
+        if (path.startsWith('/absences/mine?')) return page([...MINE]);
+        if (path.startsWith('/absences?')) {
+          if (fail) throw new Error('network');
+          return { entries: guild.slice(0, 20), total: guild.length };
+        }
+        throw new Error(`unexpected path ${path}`);
+      });
+      render(<AbsencesPage />);
+
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain('Не удалось загрузить заявки');
+      // свои заявки при этом загружены — ошибка одного списка не убирает другой
+      expect(await screen.findByText('Отпуск')).toBeDefined();
+
+      fail = false;
+      fireEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
+
+      expect(await screen.findByText('Игрок 0')).toBeDefined();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(urls('/absences?')).toEqual([
+        '/absences?limit=20&offset=0',
+        '/absences?limit=20&offset=0',
+      ]);
+    });
   });
 });

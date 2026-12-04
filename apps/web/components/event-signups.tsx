@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import type { DashboardEvent, EventSignupState } from '@dkp/shared';
 import { api } from '../lib/api';
 import { useSession } from './session-context';
-import { Badge, Button, ErrorText, Field, Input, Muted, SectionTitle } from './ui';
+import { Badge, Button, ErrorText, Field, Input, Muted, Pagination, SectionTitle } from './ui';
+import { useClientPage } from '../lib/pagination';
 
 type EventDetail = DashboardEvent & { signups: EventSignupState | null };
 
@@ -85,6 +86,8 @@ export function EventSignups({
   }
 
   const signups = detail?.signups ?? null;
+  // записавшиеся листаются по страницам (#389): занятые места считаются по всему набору
+  const listPage = useClientPage(signups?.signups ?? [], { resetKey: event.id });
   const status = detail?.status ?? event.status;
   const editable = status === 'PLANNED' || status === 'RUNNING';
   const beforeStart = status === 'PLANNED';
@@ -136,7 +139,12 @@ export function EventSignups({
   }
 
   return (
-    <section className="mt-4 border-t border-line pt-3" aria-label="Набор участников">
+    <section
+      className="mt-4 scroll-mt-24 border-t border-line pt-3"
+      aria-label="Набор участников"
+      id={`event-signups-${event.id}`}
+      tabIndex={-1}
+    >
       <SectionTitle>Набор</SectionTitle>
       {error && <ErrorText>{error}</ErrorText>}
       {!signups && !error && <Muted>Загрузка состава…</Muted>}
@@ -162,7 +170,7 @@ export function EventSignups({
             <Muted>Пока никто не записался.</Muted>
           ) : (
             <ul className="mt-2 flex flex-col gap-1">
-              {signups.signups.map((row) => (
+              {listPage.rows.map((row) => (
                 <li key={row.id} className="flex min-w-0 items-center gap-2 text-sm">
                   <a className="min-w-0 break-words font-medium" href={`/profiles/${row.memberId}`}>
                     {row.nickname}
@@ -190,6 +198,12 @@ export function EventSignups({
               ))}
             </ul>
           )}
+          <Pagination
+            {...listPage.pagination}
+            label="Записавшиеся"
+            hideOnSinglePage
+            anchorId={`event-signups-${event.id}`}
+          />
 
           {user?.memberId && beforeStart && (
             <div className="mt-3">

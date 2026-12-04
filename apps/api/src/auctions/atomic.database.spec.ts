@@ -126,9 +126,12 @@ const url = process.env.ONBOARDING_TEST_DATABASE_URL;
     );
     expect(result.bid).toMatchObject({ fullCost: 90, markupPct: 0, discountPct: 10 });
     expect(
-      (await new AuctionsService(db as unknown as AuctionsDb).list('OPEN', memberId)).find(
-        (row) => row.id === lot.id,
-      )?.myPreferred,
+      (
+        await new AuctionsService(db as unknown as AuctionsDb).list(
+          { status: 'OPEN', limit: 100 },
+          memberId,
+        )
+      ).entries.find((row) => row.id === lot.id)?.myPreferred,
     ).toBe(true);
   });
 });

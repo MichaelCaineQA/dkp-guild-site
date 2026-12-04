@@ -1,47 +1,73 @@
+'use client';
+
+import { useMemo } from 'react';
 import type { ReactNode } from 'react';
 import type { WeekEvent } from '@dkp/shared';
 import { EVENT_PARTICIPATION_LABELS, formatEventTimeRange } from '@dkp/shared';
+import { useClientPage } from '../../lib/pagination';
 import { Button } from './controls';
 import { Badge } from './data';
+import { Pagination } from './pagination';
 import type { DashboardEvent } from '@dkp/shared';
 /** Метка режима участия для добровольных ивентов (#354). */
 export function ParticipationBadge({ event }: { event: DashboardEvent }) {
   if (event.participation !== 'VOLUNTARY') return null;
   return <Badge tone="success">{EVENT_PARTICIPATION_LABELS.VOLUNTARY}</Badge>;
 }
+/**
+ * Список событий месяца на телефоне (вместо сетки дней): по времени, страницами
+ * (#389); смена месяца открывает первую страницу.
+ */
 export function MobileCalendarList({
   events,
   onSelect,
+  monthKey,
 }: {
   events: DashboardEvent[];
   onSelect: (event: DashboardEvent) => void;
+  /** Ключ месяца: его смена открывает первую страницу списка. */
+  monthKey: string;
 }) {
+  const sorted = useMemo(
+    () => [...events].sort((a, b) => +new Date(a.startsAt) - +new Date(b.startsAt)),
+    [events],
+  );
+  const page = useClientPage(sorted, { resetKey: monthKey });
   return (
-    <div className="mt-3 flex flex-col gap-2 sm:hidden" aria-label="События месяца">
+    <div
+      className="mt-3 flex flex-col gap-2 sm:hidden"
+      aria-label="События месяца"
+      id="month-events"
+      tabIndex={-1}
+    >
       {events.length === 0 && <p>В этом месяце нет событий.</p>}
-      {[...events]
-        .sort((a, b) => +new Date(a.startsAt) - +new Date(b.startsAt))
-        .map((event) => (
-          <button
-            key={event.id}
-            type="button"
-            onClick={() => onSelect(event)}
-            className={`w-full rounded-lg border border-line bg-surface p-3 text-left ${+new Date(event.endsAt) <= Date.now() || event.status === 'FINISHED' ? 'opacity-60' : ''}`}
-          >
-            <span className="block text-xs text-secondary">
-              {new Date(event.startsAt).toLocaleString('ru-RU', {
-                day: 'numeric',
-                month: 'long',
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
-            </span>
-            <span className="block break-words font-medium">
-              {event.name || event.eventTypeName} <ParticipationBadge event={event} />
-            </span>
-            <span className="block text-xs text-secondary">РЛ: {event.raidLeadName}</span>
-          </button>
-        ))}
+      {page.rows.map((event) => (
+        <button
+          key={event.id}
+          type="button"
+          onClick={() => onSelect(event)}
+          className={`w-full rounded-lg border border-line bg-surface p-3 text-left ${+new Date(event.endsAt) <= Date.now() || event.status === 'FINISHED' ? 'opacity-60' : ''}`}
+        >
+          <span className="block text-xs text-secondary">
+            {new Date(event.startsAt).toLocaleString('ru-RU', {
+              day: 'numeric',
+              month: 'long',
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </span>
+          <span className="block break-words font-medium">
+            {event.name || event.eventTypeName} <ParticipationBadge event={event} />
+          </span>
+          <span className="block text-xs text-secondary">РЛ: {event.raidLeadName}</span>
+        </button>
+      ))}
+      <Pagination
+        {...page.pagination}
+        label="События месяца"
+        hideOnSinglePage
+        anchorId="month-events"
+      />
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   absenceCoversEvent,
   absenceSeenActorKey,
   absenceDeadlineError,
+  absencesQuerySchema,
   canCancelAbsence,
   can,
   createAbsenceSchema,
@@ -18,6 +19,7 @@ import {
   isEventInvitee,
   type EventScopeInput,
   type CreateAbsenceInput,
+  type Page,
 } from '@dkp/shared';
 import type { AuditWriter } from '../members/members.service';
 
@@ -53,6 +55,54 @@ export interface AbsenceRow {
   seenBy: string[];
 }
 
+/** Строка выборки заявки: с игроком, отметками и ивентом, если заявка на ивент. */
+export interface AbsenceListRow {
+  id: string;
+  eventId?: string | null;
+  event?: { startsAt: Date; endsAt: Date; name: string } | null;
+  memberId: string;
+  member: { nickname: string };
+  dateFrom: Date;
+  dateTo: Date;
+  allDay?: boolean;
+  reason: string;
+  status: string;
+  seenBy: Array<{ actorKey: string }>;
+}
+
+/** Строка списка в виде API: период и название — от ивента, если заявка на ивент. */
+export function toAbsenceRow(row: AbsenceListRow): AbsenceRow {
+  return {
+    id: row.id,
+    eventId: row.eventId ?? null,
+    eventName: row.event?.name ?? null,
+    memberId: row.memberId,
+    memberName: row.member.nickname,
+    dateFrom: row.event?.startsAt ?? row.dateFrom,
+    dateTo: row.event?.endsAt ?? row.dateTo,
+    allDay: row.allDay ?? false,
+    reason: row.reason,
+    status: row.status,
+    seenBy: row.seenBy.map((s) => s.actorKey),
+  };
+}
+
+/**
+ * Фильтр списка заявок: свои / активные; member — только заявки игроков,
+ * которыми руководит действующий (лидер пака, КП или прямой группы).
+ */
+export type AbsenceListWhere = {
+  memberId?: string;
+  status?: string;
+  member?: {
+    OR: Array<
+      | { pack: { leaderId: string } }
+      | { pack: { kp: { leaderId: string } } }
+      | { pack: null; directKp: { leaderId: string } }
+    >;
+  };
+};
+
 /** Минимальный интерфейс БД — для юнит-тестов без Prisma. */
 export interface AbsencesDb {
   member: {
@@ -87,8 +137,11 @@ export interface AbsencesDb {
   ): Promise<T>;
   absence: {
     findMany(args: {
-      where?: { memberId?: string; status?: string };
-      orderBy: { dateFrom: 'desc' };
+      where?: AbsenceListWhere;
+      orderBy: [{ dateFrom: 'desc' }, { id: 'desc' }];
+      /** Страница списка (issue #389); без них — все подходящие заявки. */
+      skip?: number;
+      take?: number;
       include: {
         member: {
           select: { nickname: true } & typeof absenceGroupFields;
@@ -112,6 +165,8 @@ export interface AbsencesDb {
         seenBy: Array<{ actorKey: string }>;
       }>
     >;
+    /** Общее число заявок под фильтром списка. */
+    count(args: { where: AbsenceListWhere }): Promise<number>;
     findUnique(args: {
       where: { id: string };
       include?: {
@@ -225,42 +280,67 @@ export class AbsencesService {
       .map(({ id, nickname }) => ({ id, nickname }));
   }
 
-  /** Свои заявки (или все — для списка Главы/Админа). */
-  async list(memberId?: string, actor?: AbsencesActor): Promise<AbsenceRow[]> {
-    const rows = await this.db.absence.findMany({
-      where: memberId ? { memberId, status: 'ACTIVE' } : { status: 'ACTIVE' },
-      orderBy: { dateFrom: 'desc' },
-      include: {
-        member: {
-          select: {
-            nickname: true,
-            ...absenceGroupFields,
+  /** Право видеть все заявки с причинами (план 2.3). */
+  private canSeeAll(actor: AbsencesActor | undefined): boolean {
+    return !!actor && can({ ...actor, rank: actor.rank as never }, 'absence.see');
+  }
+
+  /**
+   * Список заявок — страницей (issue #389): свои (memberId) или все
+   * активные. Права применяются до среза: без absence.see в базе отбираются
+   * только заявки игроков своих пака, КП или группы (то же правило, что
+   * leadsMember, — проверка повторно на строках страницы). Новые сверху,
+   * id в конце сортировки — порядок между страницами стабилен.
+   */
+  async list(
+    memberId?: string | null,
+    actor?: AbsencesActor,
+    query: unknown = {},
+  ): Promise<Page<AbsenceRow>> {
+    const { limit, offset } = absencesQuerySchema.parse(query);
+    // «Свои» без игрового персонажа — пусто; без права и без персонажа — тоже.
+    const limited = !memberId && !!actor && !this.canSeeAll(actor);
+    const leaderId = limited ? actor.memberId : null;
+    if (memberId === null || (limited && !leaderId)) return { entries: [], total: 0 };
+    const where = {
+      status: 'ACTIVE',
+      ...(memberId ? { memberId } : {}),
+      ...(leaderId
+        ? {
+            member: {
+              OR: [
+                { pack: { leaderId } },
+                { pack: { kp: { leaderId } } },
+                { pack: null, directKp: { leaderId } },
+              ],
+            },
+          }
+        : {}),
+      // форма фильтра сверяется с настоящей Prisma на этапе компиляции
+    } satisfies Prisma.AbsenceWhereInput;
+    const [rows, total] = await Promise.all([
+      this.db.absence.findMany({
+        where,
+        orderBy: [{ dateFrom: 'desc' }, { id: 'desc' }],
+        skip: offset,
+        take: limit,
+        include: {
+          member: {
+            select: {
+              nickname: true,
+              ...absenceGroupFields,
+            },
           },
+          seenBy: { select: { actorKey: true } },
+          event: { select: { startsAt: true, endsAt: true, name: true } },
         },
-        seenBy: { select: { actorKey: true } },
-        event: { select: { startsAt: true, endsAt: true, name: true } },
-      },
-    });
-    return rows
-      .filter(
-        (row) =>
-          !actor ||
-          can({ ...actor, rank: actor.rank as never }, 'absence.see') ||
-          leadsMember(actor.memberId, row.member),
-      )
-      .map((row) => ({
-        id: row.id,
-        eventId: row.eventId ?? null,
-        eventName: row.event?.name ?? null,
-        memberId: row.memberId,
-        memberName: row.member.nickname,
-        dateFrom: row.event?.startsAt ?? row.dateFrom,
-        dateTo: row.event?.endsAt ?? row.dateTo,
-        allDay: row.allDay ?? false,
-        reason: row.reason,
-        status: row.status,
-        seenBy: row.seenBy.map((s) => s.actorKey),
-      }));
+      }),
+      this.db.absence.count({ where }),
+    ]);
+    const entries = rows
+      .filter((row) => !limited || leadsMember(actor!.memberId, row.member))
+      .map(toAbsenceRow);
+    return { entries, total };
   }
 
   /**
@@ -427,7 +507,7 @@ export class AbsencesService {
     // заявки с dateFrom <= старт и фильтруем по dateTo в памяти.
     const candidates = await this.db.absence.findMany({
       where: { status: 'ACTIVE' },
-      orderBy: { dateFrom: 'desc' },
+      orderBy: [{ dateFrom: 'desc' }, { id: 'desc' }],
       include: {
         member: {
           select: {

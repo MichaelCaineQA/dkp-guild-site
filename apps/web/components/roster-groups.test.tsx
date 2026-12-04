@@ -96,3 +96,29 @@ it('офицер без назначения может выбрать КП пр
     });
   });
 });
+
+it('участники выбранной группы листаются по страницам (#389)', async () => {
+  const many = Array.from({ length: 25 }, (_, index) => ({
+    ...member,
+    id: `m${index}`,
+    nickname: `Участник ${String(index).padStart(2, '0')}`,
+  }));
+  vi.mocked(api).mockImplementation(async (path) => ({
+    groups,
+    members: path.includes('?') ? many : [],
+  }));
+  render(<RosterGroups user={user} mode="kp" />);
+  fireEvent.change(await screen.findByLabelText('КП:'), { target: { value: 'kp' } });
+
+  const nav = await screen.findByRole('navigation', { name: 'Страницы: Участники КП' });
+  expect(nav.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+  expect(screen.getByText('Участник 00')).toBeDefined();
+  expect(screen.queryByText('Участник 24')).toBeNull();
+
+  fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+
+  expect(await screen.findByText('Участник 24')).toBeDefined();
+  expect(screen.queryByText('Участник 00')).toBeNull();
+  expect(nav.textContent).toContain('21–25 из 25 · Страница 2 из 2');
+  expect(within(nav).getByRole('button', { name: 'Далее' })).toHaveProperty('disabled', true);
+});

@@ -12,15 +12,17 @@ import {
 } from '@dkp/shared';
 import { useSession } from '../../../components/session-context';
 import { api } from '../../../lib/api';
+import { useClientPage } from '../../../lib/pagination';
 import {
   Button,
   Card,
-  ErrorText,
   Input,
+  LoadError,
   Muted,
   Notice,
   Page,
   PageHeader,
+  Pagination,
   RosterTabs,
   Table,
 } from '../../../components/ui';
@@ -42,7 +44,8 @@ interface BlockedRow {
 export default function BlockedMembersPage() {
   const { user, loading: sessionLoading } = useSession();
   const [rows, setRows] = useState<BlockedRow[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState<BlockedRow | null>(null);
 
   const canManage = useMemo(
@@ -51,13 +54,18 @@ export default function BlockedMembersPage() {
       can({ rank: user.rank, isAdmin: user.isAdmin, memberId: user.memberId }, 'members.manage'),
     [user],
   );
+  // список покинувших листается по страницам (#389); после разблокировки
+  // последней строки остаётся существующая страница
+  const page = useClientPage(rows);
 
   const loadBlocked = useCallback(async () => {
     try {
       setRows(await api<BlockedRow[]>('/members/blocked'));
-      setError(null);
+      setLoadFailed(false);
     } catch {
-      setError('Не удалось загрузить заблокированных');
+      setLoadFailed(true);
+    } finally {
+      setLoaded(true);
     }
   }, []);
 
@@ -101,54 +109,65 @@ export default function BlockedMembersPage() {
         blocked
         current="blocked"
       />
-      {error && <ErrorText>{error}</ErrorText>}
+      {loadFailed && (
+        <LoadError message="Не удалось загрузить заблокированных" onRetry={loadBlocked} />
+      )}
 
-      <Card className="p-0">
-        <Table className="p-5">
-          <thead>
-            <tr>
-              <Table.Th>Ник</Table.Th>
-              <Table.Th>Ранг</Table.Th>
-              <Table.Th>Роль</Table.Th>
-              <Table.Th>Класс (оружия)</Table.Th>
-              <Table.Th>Discord</Table.Th>
-              <Table.Th>Заблокирован</Table.Th>
-              <Table.Th> </Table.Th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <Table.Row key={row.id}>
-                <Table.Td className="font-medium">
-                  <Avatar
-                    avatar={row.avatar}
-                    avatarColor={row.avatarColor}
-                    nickname={row.nickname}
-                  />
-                  {row.nickname}
-                </Table.Td>
-                <Table.Td>{RANK_LABELS[row.rank]}</Table.Td>
-                <Table.Td>
-                  {row.combatRole ? COMBAT_ROLE_LABELS[row.combatRole] : <Muted>—</Muted>}
-                </Table.Td>
-                <Table.Td>{formatWeapons(row.weapons ?? [])}</Table.Td>
-                <Table.Td>{row.discord ?? <Muted>—</Muted>}</Table.Td>
-                <Table.Td>{new Date(row.blockedAt).toLocaleString('ru-RU')}</Table.Td>
-                <Table.Td>
-                  <Button onClick={() => setSelected(row)}>Разблокировать</Button>
-                </Table.Td>
-              </Table.Row>
-            ))}
-            {rows.length === 0 && (
+      {!loaded ? (
+        <p role="status">Загрузка…</p>
+      ) : loadFailed ? null : (
+        <Card className="p-0" id="blocked-members" focusAnchor>
+          <Table className="p-5">
+            <thead>
               <tr>
-                <Table.Td colSpan={7}>
-                  <Muted>Заблокированных нет</Muted>
-                </Table.Td>
+                <Table.Th>Ник</Table.Th>
+                <Table.Th>Ранг</Table.Th>
+                <Table.Th>Роль</Table.Th>
+                <Table.Th>Класс (оружия)</Table.Th>
+                <Table.Th>Discord</Table.Th>
+                <Table.Th>Заблокирован</Table.Th>
+                <Table.Th> </Table.Th>
               </tr>
-            )}
-          </tbody>
-        </Table>
-      </Card>
+            </thead>
+            <tbody>
+              {page.rows.map((row) => (
+                <Table.Row key={row.id}>
+                  <Table.Td className="font-medium">
+                    <Avatar
+                      avatar={row.avatar}
+                      avatarColor={row.avatarColor}
+                      nickname={row.nickname}
+                    />
+                    {row.nickname}
+                  </Table.Td>
+                  <Table.Td>{RANK_LABELS[row.rank]}</Table.Td>
+                  <Table.Td>
+                    {row.combatRole ? COMBAT_ROLE_LABELS[row.combatRole] : <Muted>—</Muted>}
+                  </Table.Td>
+                  <Table.Td>{formatWeapons(row.weapons ?? [])}</Table.Td>
+                  <Table.Td>{row.discord ?? <Muted>—</Muted>}</Table.Td>
+                  <Table.Td>{new Date(row.blockedAt).toLocaleString('ru-RU')}</Table.Td>
+                  <Table.Td>
+                    <Button onClick={() => setSelected(row)}>Разблокировать</Button>
+                  </Table.Td>
+                </Table.Row>
+              ))}
+              {rows.length === 0 && (
+                <tr>
+                  <Table.Td colSpan={7}>
+                    <Muted>Заблокированных нет</Muted>
+                  </Table.Td>
+                </tr>
+              )}
+            </tbody>
+          </Table>
+          {rows.length > page.limit && (
+            <div className="border-t border-line px-5 pb-5">
+              <Pagination {...page.pagination} label="Заблокированные" anchorId="blocked-members" />
+            </div>
+          )}
+        </Card>
+      )}
 
       {selected && (
         <UnblockCard

@@ -51,11 +51,26 @@ export function ProfileDetails({ profile }: { profile: PlayerProfile }) {
   );
 }
 
-export function ProfileHistory({ entries }: { entries: PlayerProfile['recentEntries'] }) {
+export function ProfileHistory({
+  entries,
+  memberId,
+}: {
+  entries: PlayerProfile['recentEntries'];
+  /** Игрок профиля: последние операции — вырезка, весь журнал открывается ссылкой (#389). */
+  memberId: string;
+}) {
   return (
     <Card>
       <SectionTitle>Последние операции ДКП</SectionTitle>
-      <Muted>Последние 10 операций. Баланс учитывает весь журнал.</Muted>
+      <Muted>
+        Последние 10 операций. Баланс учитывает весь журнал.{' '}
+        <a
+          className="text-accent hover:underline"
+          href={`/dkp?memberId=${encodeURIComponent(memberId)}`}
+        >
+          Весь журнал игрока
+        </a>
+      </Muted>
       {!entries.length ? (
         <p>Операций пока нет</p>
       ) : (

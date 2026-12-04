@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { LotStatus } from './auction';
+import { paginationFields, type Page } from './pagination';
 
 /**
  * Лут-лог (issue #99, план 2.4/2.9/6): публичная история полученного лута —
@@ -15,16 +16,12 @@ export const lootLogQuerySchema = z.object({
   memberId: z.string().min(1).optional(),
   eventId: z.string().min(1).optional(),
   itemId: z.string().min(1).optional(),
-  limit: z.coerce.number().int().min(1).max(200).default(50),
-  offset: z.coerce.number().int().min(0).default(0),
+  ...paginationFields(200, 50),
 });
 export type LootLogQuery = z.infer<typeof lootLogQuerySchema>;
 
 /** Страница лут-лога с общим числом выдач под фильтром. */
-export interface LootLogPage {
-  entries: LootLogRow[];
-  total: number;
-}
+export type LootLogPage = Page<LootLogRow>;
 
 /** Когда предмет фактически передан получателю; null — ожидает выдачи либо выдан до появления отметки (#388). */
 export interface LootHandoffFields {

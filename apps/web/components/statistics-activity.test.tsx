@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { StatisticsActivityTab } from './statistics-activity';
 import {
@@ -300,4 +300,92 @@ it('ошибка отчёта отличима и повторяется', async
   fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
   await screen.findByText('Активность по типам ивентов');
   await waitFor(() => expect(mock.paths('/statistics/activity').length).toBe(2));
+});
+
+it('ивенты листаются; срез типа и его снятие открывают первую страницу (#389)', async () => {
+  const base = activityReportFixture().events[0]!;
+  const events = Array.from({ length: 25 }, (_, index) => ({
+    ...base,
+    id: `e${index}`,
+    name: `Ивент ${index}`,
+    startsAt: new Date(Date.UTC(2026, 11, 1, 18, 0) + index * 3_600_000).toISOString(),
+  }));
+  const mock = statisticsApiMock({ activity: activityReportFixture({ events }) });
+  vi.mocked(api).mockImplementation(mock.implementation as typeof api);
+  const view = (focus: Parameters<typeof StatisticsActivityTab>[0]['focus']) => (
+    <StatisticsActivityTab query={QUERY} focus={focus} options={OPTIONS} />
+  );
+  const { rerender } = render(view(null));
+
+  const nav = await screen.findByRole('navigation', { name: 'Страницы: Ивенты' });
+  expect(nav.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+  fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+  expect(nav.textContent).toContain('Страница 2 из 2');
+  expect(screen.getByText('Ивент 24')).toBeDefined();
+  expect(screen.queryByText('Ивент 0')).toBeNull();
+
+  // Срез типа — та же таблица с первой страницы; снятие среза — тоже первая.
+  rerender(view({ kind: 'activityType', eventTypeId: 't1', name: 'Гильдбосс' }));
+  expect(await screen.findByText('Ивент 0')).toBeDefined();
+  expect(screen.getByRole('navigation', { name: 'Страницы: Ивенты' }).textContent).toContain(
+    'Страница 1 из 2',
+  );
+  fireEvent.click(
+    within(screen.getByRole('navigation', { name: 'Страницы: Ивенты' })).getByRole('button', {
+      name: 'Далее',
+    }),
+  );
+  rerender(view(null));
+  expect(screen.getByText('Ивент 0')).toBeDefined();
+  expect(screen.getByRole('navigation', { name: 'Страницы: Ивенты' }).textContent).toContain(
+    'Страница 1 из 2',
+  );
+});
+
+it('игроки и участия игрока листаются; выгрузка остаётся полной (#389)', async () => {
+  const base = activityReportFixture();
+  const details = Array.from({ length: 25 }, (_, index) => ({
+    ...base.members[0]!.details[0]!,
+    eventId: `e${index}`,
+    eventName: `Рейд ${index}`,
+  }));
+  const members = Array.from({ length: 25 }, (_, index) => ({
+    ...base.members[0]!,
+    id: `m${index}`,
+    nickname: `Игрок ${index}`,
+    details,
+  }));
+  const mock = statisticsApiMock({ activity: activityReportFixture({ members }) });
+  vi.mocked(api).mockImplementation(mock.implementation as typeof api);
+  render(<StatisticsActivityTab query={QUERY} focus={null} options={OPTIONS} />);
+
+  const nav = await screen.findByRole('navigation', { name: 'Страницы: Игроки' });
+  expect(nav.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+  fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+  fireEvent.click(screen.getByRole('row', { name: 'Детали активности: Игрок 24' }));
+
+  // Раскрытая строка второй страницы: её участия считаются все, показаны страницами.
+  const detailsNav = await screen.findByRole('navigation', {
+    name: 'Страницы: Участия: Игрок 24',
+  });
+  expect(detailsNav.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+  fireEvent.click(within(detailsNav).getByRole('button', { name: 'Далее' }));
+  expect(detailsNav.textContent).toContain('Страница 2 из 2');
+  expect(screen.getByText('Рейд 24')).toBeDefined();
+  expect(screen.queryByText('Рейд 4')).toBeNull();
+
+  // Выгрузка участий — вся выборка периода и фильтров, без параметров страницы.
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response('a;b', {
+      status: 200,
+      headers: { 'Content-Disposition': 'attachment; filename=details.csv' },
+    }),
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  fireEvent.click(screen.getByRole('button', { name: 'Скачать CSV: участия игроков' }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  expect(fetchMock.mock.calls[0]![0]).toBe(
+    '/api/statistics/activity/export.csv?from=2026-12-01&to=2026-12-31&table=member-details',
+  );
+  vi.unstubAllGlobals();
 });

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   bidFullCost,
   isForeignBidder,
@@ -19,6 +19,7 @@ import {
 } from '@dkp/shared';
 import { api } from '../lib/api';
 import { useAuctionLot } from '../lib/use-auction-lot';
+import { usePagedQuery, useClientPage } from '../lib/pagination';
 import { CreateLotDialog } from './create-lot-dialog';
 import {
   describeLotHandoff,
@@ -34,9 +35,12 @@ import {
   Card,
   ErrorText,
   Input,
+  LoadError,
   Modal,
   Muted,
   Notice,
+  PageAnchor,
+  Pagination,
   PanelTabs,
   SectionTitle,
   Table,
@@ -139,40 +143,23 @@ export function AuctionLots({
   canConfirmHandoff?: boolean;
 }) {
   const [status, setStatus] = useState<StatusTab>('OPEN');
-  const [rows, setRows] = useState<AuctionListRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<AuctionListRow | null>(null);
   const [creating, setCreating] = useState(false);
-  // Ответы списков идут по вкладкам не по порядку: опоздавший ответ прежней
-  // вкладки не должен перетирать показанную (замечено в прогоне #388, когда
-  // медленные «Открытые» опустошали выбранные «Завершённые»).
-  const latestLoad = useRef(0);
-
-  const load = useCallback(async (tab: StatusTab) => {
-    const seq = ++latestLoad.current;
-    try {
-      const fetched = await api<AuctionListRow[]>(`/auctions?status=${tab}`);
-      if (seq !== latestLoad.current) return;
-      setRows(fetched);
-      setError(null);
-    } catch {
-      if (seq !== latestLoad.current) return;
-      setError('Не удалось загрузить лоты');
-      setRows([]);
-    }
-  }, []);
-
-  useEffect(() => {
-    setRows(null);
-    void load(status);
-  }, [status, load]);
+  // Вкладка листается на сервере (#389): смена вкладки открывает первую
+  // страницу, ответ прежней вкладки не перетирает показанную (замечено в
+  // прогоне #388, когда медленные «Открытые» опустошали выбранные «Завершённые»).
+  const lots = usePagedQuery<AuctionListRow>({
+    url: (page) => `/auctions?status=${status}&limit=${page.limit}&offset=${page.offset}`,
+    resetKey: status,
+  });
+  const { entries: rows, loading, error, reload } = lots;
 
   // лот закрылся в realtime — обновляем список фоновой вкладки
   useEffect(() => {
     if (!selected) return;
     if (selected.status !== 'OPEN') return;
-    void load(status);
-  }, [selected, status, load]);
+    reload();
+  }, [selected, reload]);
 
   // Подтверждение выдачи из карточки списка: после ответа (или отказа —
   // получатель мог смениться) список перечитывается.
@@ -180,13 +167,10 @@ export function AuctionLots({
     open: openHandoff,
     busy: handoffBusy,
     dialog: handoffDialog,
-  } = useLotHandoff({
-    onDone: () => void load(status),
-    onError: () => void load(status),
-  });
+  } = useLotHandoff({ onDone: reload, onError: reload });
 
   return (
-    <Card>
+    <Card id="auction-lots" focusAnchor>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <SectionTitle>Лоты</SectionTitle>
         {canCreateLot && (
@@ -201,10 +185,10 @@ export function AuctionLots({
       <PanelTabs items={STATUS_TABS} value={status} onChange={setStatus} label="Состояния лотов">
         {() => (
           <>
-            {error && <ErrorText>{error}</ErrorText>}
-            {rows === null ? (
+            {error && <LoadError message="Не удалось загрузить лоты" onRetry={reload} />}
+            {loading ? (
               <Muted>Загрузка…</Muted>
-            ) : rows.length === 0 ? (
+            ) : error ? null : rows.length === 0 ? (
               <Muted>
                 {status === 'OPEN'
                   ? 'Открытых лотов нет — торги появятся, когда управляющие ивентов создадут лоты.'
@@ -213,22 +197,30 @@ export function AuctionLots({
                     : 'Отменённых лотов пока нет.'}
               </Muted>
             ) : (
-              <ul className="flex flex-col gap-3">
-                {rows.map((row) => (
-                  <li key={row.id}>
-                    <LotCard
-                      row={row}
-                      canConfirmHandoff={canConfirmHandoff}
-                      handoffBusy={handoffBusy}
-                      onOpen={() => setSelected(row)}
-                      onHandoff={() => {
-                        const target = handoffTargetOf(row);
-                        if (target) openHandoff(target);
-                      }}
-                    />
-                  </li>
-                ))}
-              </ul>
+              <>
+                <ul className="flex flex-col gap-3">
+                  {rows.map((row) => (
+                    <li key={row.id}>
+                      <LotCard
+                        row={row}
+                        canConfirmHandoff={canConfirmHandoff}
+                        handoffBusy={handoffBusy}
+                        onOpen={() => setSelected(row)}
+                        onHandoff={() => {
+                          const target = handoffTargetOf(row);
+                          if (target) openHandoff(target);
+                        }}
+                      />
+                    </li>
+                  ))}
+                </ul>
+                <Pagination
+                  {...lots.pagination}
+                  label="Лоты"
+                  hideOnSinglePage
+                  anchorId="auction-lots"
+                />
+              </>
             )}
           </>
         )}
@@ -241,14 +233,12 @@ export function AuctionLots({
           viewerRole={viewerRole}
           canDecideLot={canDecideLot}
           canConfirmHandoff={canConfirmHandoff}
-          onChanged={() => void load(status)}
+          onChanged={reload}
           onClose={() => setSelected(null)}
         />
       )}
 
-      {creating && (
-        <CreateLotDialog onClose={() => setCreating(false)} onCreated={() => void load(status)} />
-      )}
+      {creating && <CreateLotDialog onClose={() => setCreating(false)} onCreated={reload} />}
       {handoffDialog}
     </Card>
   );
@@ -574,47 +564,69 @@ function LotModal({
           <Muted>Ставки доступны членам гильдии с привязанным профилем.</Muted>
         )}
 
-        <div>
-          <SectionTitle>История ставок</SectionTitle>
-          {bids === null ? (
-            <Muted>Загрузка…</Muted>
-          ) : bids.length === 0 ? (
-            // «Будете первым» — только действующему лоту: отменённый ставки не примет
-            <Muted>
-              {status === 'OPEN' ? 'Ставок пока нет — будете первым.' : 'Ставок не было.'}
-            </Muted>
-          ) : (
-            <Table>
-              <thead>
-                <tr>
-                  <Table.Th>Участник</Table.Th>
-                  <Table.Th>Сумма</Table.Th>
-                  <Table.Th>Полная стоимость</Table.Th>
-                  <Table.Th>Время</Table.Th>
-                </tr>
-              </thead>
-              <tbody>
-                {[...bids].reverse().map((bid) => (
-                  <tr key={bid.id}>
-                    <Table.Td className="font-medium">{bid.memberName}</Table.Td>
-                    <Table.Td className="tabular-nums">{bid.amount}</Table.Td>
-                    <Table.Td className="tabular-nums">
-                      {bid.fullCost}
-                      {bid.markupPct > 0 && <Muted> (+{bid.markupPct}%)</Muted>}
-                      {bid.discountPct > 0 && <Muted> (−{bid.discountPct}%)</Muted>}
-                    </Table.Td>
-                    <Table.Td>{new Date(bid.createdAt).toLocaleTimeString('ru-RU')}</Table.Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-          )}
-        </div>
+        <BidHistory bids={bids} status={status} />
 
         {manageDialog}
         {handoffDialog}
       </div>
     </Modal>
+  );
+}
+
+/** Ставок на странице истории в карточке лота: окно остаётся компактным. */
+const BID_PAGE_SIZE = 10;
+
+/**
+ * История ставок в карточке лота — страницей по полному срезу (#389),
+ * новые сверху. Лидер, таймер и форма ставки читают тот же срез напрямую:
+ * страница меняет только показанную часть истории.
+ */
+function BidHistory({ bids, status }: { bids: BidRow[] | null; status: LotStatus }) {
+  const history = useMemo(() => (bids ? [...bids].reverse() : []), [bids]);
+  const page = useClientPage(history, { limit: BID_PAGE_SIZE });
+  return (
+    <PageAnchor id="bid-history">
+      <SectionTitle>История ставок</SectionTitle>
+      {bids === null ? (
+        <Muted>Загрузка…</Muted>
+      ) : history.length === 0 ? (
+        // «Будете первым» — только действующему лоту: отменённый ставки не примет
+        <Muted>{status === 'OPEN' ? 'Ставок пока нет — будете первым.' : 'Ставок не было.'}</Muted>
+      ) : (
+        <>
+          <Table>
+            <thead>
+              <tr>
+                <Table.Th>Участник</Table.Th>
+                <Table.Th>Сумма</Table.Th>
+                <Table.Th>Полная стоимость</Table.Th>
+                <Table.Th>Время</Table.Th>
+              </tr>
+            </thead>
+            <tbody>
+              {page.rows.map((bid) => (
+                <tr key={bid.id}>
+                  <Table.Td className="font-medium">{bid.memberName}</Table.Td>
+                  <Table.Td className="tabular-nums">{bid.amount}</Table.Td>
+                  <Table.Td className="tabular-nums">
+                    {bid.fullCost}
+                    {bid.markupPct > 0 && <Muted> (+{bid.markupPct}%)</Muted>}
+                    {bid.discountPct > 0 && <Muted> (−{bid.discountPct}%)</Muted>}
+                  </Table.Td>
+                  <Table.Td>{new Date(bid.createdAt).toLocaleTimeString('ru-RU')}</Table.Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+          <Pagination
+            {...page.pagination}
+            label="История ставок"
+            hideOnSinglePage
+            anchorId="bid-history"
+          />
+        </>
+      )}
+    </PageAnchor>
   );
 }
 

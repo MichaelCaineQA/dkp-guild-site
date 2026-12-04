@@ -1,6 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import type { AuditWriter } from '../members/members.service';
-import type { ItemTargetRole } from '@dkp/shared';
+import type { AuctionListRow, ItemTargetRole } from '@dkp/shared';
 import { AuctionsService, type AuctionsDb } from './auctions.service';
 
 /** Настройки аукциона как Map Setting-строк (как в loot.service.spec). */
@@ -57,6 +57,31 @@ interface LotSeed {
   } | null;
 }
 
+type Order = Array<Record<string, 'asc' | 'desc'>>;
+
+/** Сортировка как в базе: ключи по порядку, NULL — в конце по возрастанию. */
+function sortLikeDb<T extends Record<string, unknown>>(rows: T[], orderBy: Order): T[] {
+  const compare = (a: unknown, b: unknown) => {
+    if (a instanceof Date && b instanceof Date) return a.getTime() - b.getTime();
+    const left = String(a);
+    const right = String(b);
+    return left < right ? -1 : left > right ? 1 : 0;
+  };
+  return [...rows].sort((a, b) => {
+    for (const [key, dir] of orderBy.flatMap((order) => Object.entries(order))) {
+      const av = a[key];
+      const bv = b[key];
+      if (av == null || bv == null) {
+        if (av === bv) continue;
+        return av == null ? 1 : -1;
+      }
+      const result = compare(av, bv);
+      if (result !== 0) return dir === 'desc' ? -result : result;
+    }
+    return 0;
+  });
+}
+
 /** Просматривающий со снимком предпочтения (решение 18). */
 function makeDb(
   lots: LotSeed[],
@@ -69,10 +94,20 @@ function makeDb(
     prevPreferredArchbossItemId?: string | null;
     preferredArchbossItemChangedAt?: Date | null;
   },
-): AuctionsDb & { queries: string[] } {
+): AuctionsDb & { queries: string[]; counts: string[] } {
   const queries: string[] = [];
+  const counts: string[] = [];
+  const stored = (lot: LotSeed) => ({
+    id: lot.id,
+    status: lot.status ?? 'OPEN',
+    createdAt: lot.createdAt ?? new Date('2026-11-10T17:00:00Z'),
+    endsAt: lot.endsAt ?? null,
+  });
+  const countOf = (where: { status: string }) =>
+    lots.filter((lot) => (lot.status ?? 'OPEN') === where.status).length;
   return {
     queries,
+    counts,
     async $transaction(work) {
       return work(this);
     },
@@ -88,71 +123,66 @@ function makeDb(
       create: async () => {
         throw new Error('не должен вызываться');
       },
-      findMany: async ({ where, orderBy }) => {
-        queries.push(JSON.stringify({ where, orderBy }));
-        // статус вкладки — один или список («Завершённые», #388)
-        const statuses = typeof where.status === 'string' ? [where.status] : where.status.in;
-        const matched = lots.filter((lot) => statuses.includes(lot.status ?? 'OPEN'));
-        // применяем orderBy как настоящая БД (иначе тесты врут о порядке)
-        if (JSON.stringify(orderBy).includes('"createdAt":"desc"')) {
-          matched.sort(
-            (a, b) =>
-              (b.createdAt ?? new Date('2026-11-10T17:00:00Z')).getTime() -
-              (a.createdAt ?? new Date('2026-11-10T17:00:00Z')).getTime(),
-          );
-        } else {
-          matched.sort((a, b) => {
-            const ae = a.endsAt?.getTime() ?? Number.POSITIVE_INFINITY;
-            const be = b.endsAt?.getTime() ?? Number.POSITIVE_INFINITY;
-            return ae - be;
-          });
-        }
-        return matched.map((lot) => ({
-          id: lot.id,
-          status: lot.status ?? 'OPEN',
-          startPrice: 100,
-          step: 5,
-          timerFromFirstBid: true,
-          durationSec: 90,
-          antiSnipeSec: 30,
-          antiSnipeExtendSec: 30,
-          noBidTimeoutSec: 120,
-          markupPct: 50,
-          discountPct: 10,
-          firstBidAt: lot.bids?.length ? new Date('2026-11-10T18:00:00Z') : null,
-          endsAt: lot.endsAt ?? null,
-          createdAt: lot.createdAt ?? new Date('2026-11-10T17:00:00Z'),
-          lootDrop: {
-            itemId: lot.itemId ?? 'item-1',
-            item: {
-              name: lot.itemName ?? 'Предмет',
-              rarity: lot.rarity ?? null,
-              targetRoles: lot.targetRoles ?? (['ALL'] as ItemTargetRole[]),
+      findMany: async ({ where, orderBy, skip = 0, take }) => {
+        queries.push(JSON.stringify({ where, orderBy, skip, take }));
+        // как настоящая база: фильтр статуса, порядок и срез страницы
+        const matched = sortLikeDb(
+          lots.map(stored).filter((lot) => lot.status === where.status),
+          orderBy,
+        ).slice(skip, take === undefined ? undefined : skip + take);
+        return matched.map(({ id }) => {
+          const lot = lots.find((seed) => seed.id === id)!;
+          return {
+            id: lot.id,
+            status: lot.status ?? 'OPEN',
+            startPrice: 100,
+            step: 5,
+            timerFromFirstBid: true,
+            durationSec: 90,
+            antiSnipeSec: 30,
+            antiSnipeExtendSec: 30,
+            noBidTimeoutSec: 120,
+            markupPct: 50,
+            discountPct: 10,
+            firstBidAt: lot.bids?.length ? new Date('2026-11-10T18:00:00Z') : null,
+            endsAt: lot.endsAt ?? null,
+            createdAt: lot.createdAt ?? new Date('2026-11-10T17:00:00Z'),
+            lootDrop: {
+              itemId: lot.itemId ?? 'item-1',
+              item: {
+                name: lot.itemName ?? 'Предмет',
+                rarity: lot.rarity ?? null,
+                targetRoles: lot.targetRoles ?? (['ALL'] as ItemTargetRole[]),
+              },
             },
-          },
-          bids: (lot.bids ?? []).map((bid, index) => ({
-            id: `${lot.id}-b${index + 1}`,
-            memberId: bid.memberId,
-            amount: bid.amount,
-            fullCost: bid.fullCost ?? bid.amount,
-            member: { nickname: bid.nickname },
-          })),
-          award: lot.award
-            ? {
-                winnerId: lot.award.winnerId,
-                finalPrice: lot.award.finalPrice,
-                markupPct: 0,
-                discountPct: 0,
-                handedOffAt: lot.award.handedOffAt ?? null,
-                handedOffBy:
-                  lot.award.handedOffAt && lot.award.handedOffBy
-                    ? { nickname: lot.award.handedOffBy }
-                    : null,
-                handedOffByAdmin: false,
-                winner: { nickname: lot.award.nickname },
-              }
-            : null,
-        }));
+            bids: (lot.bids ?? []).map((bid, index) => ({
+              id: `${lot.id}-b${index + 1}`,
+              memberId: bid.memberId,
+              amount: bid.amount,
+              fullCost: bid.fullCost ?? bid.amount,
+              member: { nickname: bid.nickname },
+            })),
+            award: lot.award
+              ? {
+                  winnerId: lot.award.winnerId,
+                  finalPrice: lot.award.finalPrice,
+                  markupPct: 0,
+                  discountPct: 0,
+                  handedOffAt: lot.award.handedOffAt ?? null,
+                  handedOffBy:
+                    lot.award.handedOffAt && lot.award.handedOffBy
+                      ? { nickname: lot.award.handedOffBy }
+                      : null,
+                  handedOffByAdmin: false,
+                  winner: { nickname: lot.award.nickname },
+                }
+              : null,
+          };
+        });
+      },
+      count: async ({ where }) => {
+        counts.push(where.status);
+        return countOf(where);
       },
     },
     member: {
@@ -171,12 +201,26 @@ function makeDb(
           : null,
     },
     lootAward: { findMany: async () => [], count: async () => 0 },
-  } as AuctionsDb & { queries: string[] };
+  } as AuctionsDb & { queries: string[]; counts: string[] };
+}
+
+/** Страница вкладки целиком, как её читает экран аукциона. */
+async function listAll(
+  db: AuctionsDb,
+  status: 'OPEN' | 'CLOSED' | 'CANCELLED',
+  viewerMemberId: string | null = null,
+) {
+  const first = await new AuctionsService(db).list({ status }, viewerMemberId);
+  const rest: AuctionListRow[] = [];
+  for (let offset = first.total === 0 ? 0 : 20; offset < first.total; offset += 20) {
+    rest.push(...(await new AuctionsService(db).list({ status, offset }, viewerMemberId)).entries);
+  }
+  return { ...first, entries: [...first.entries, ...rest] };
 }
 
 describe('AuctionsService (issue #98)', () => {
   it('открытые лоты: ведущая ставка, моя ставка и лидирую ли я', async () => {
-    const db = makeDb([
+    const db0 = makeDb([
       {
         id: 'a-1',
         endsAt: new Date('2026-11-10T18:01:30Z'),
@@ -186,22 +230,30 @@ describe('AuctionsService (issue #98)', () => {
         ],
       },
     ]);
-    const rows = await new AuctionsService(db).list('OPEN', 'm-1');
+    const { entries: rows } = await listAll(db0, 'OPEN', 'm-1');
 
     expect(rows).toHaveLength(1);
     expect(rows[0]!.topBid).toMatchObject({ memberName: 'Целитель', amount: 150, fullCost: 225 });
     expect(rows[0]!.myBid).toEqual({ amount: 100, leading: false });
     // та же ставка максимальная у автора — leading: true
-    const mineLead = await new AuctionsService(
-      makeDb([{ id: 'a-1', bids: [{ memberId: 'm-1', nickname: 'Воин', amount: 100 }] }]),
-    ).list('OPEN', 'm-1');
+    const mineLead = (
+      await listAll(
+        makeDb([{ id: 'a-1', bids: [{ memberId: 'm-1', nickname: 'Воин', amount: 100 }] }]),
+        'OPEN',
+        'm-1',
+      )
+    ).entries;
     expect(mineLead[0]!.myBid).toEqual({ amount: 100, leading: true });
   });
 
   it('без ставок просматривающего myBid=null; без входа — тоже', async () => {
-    const rows = await new AuctionsService(
-      makeDb([{ id: 'a-1', bids: [{ memberId: 'm-2', nickname: 'Хил', amount: 10 }] }]),
-    ).list('OPEN', null);
+    const rows = (
+      await listAll(
+        makeDb([{ id: 'a-1', bids: [{ memberId: 'm-2', nickname: 'Хил', amount: 10 }] }]),
+        'OPEN',
+        null,
+      )
+    ).entries;
     expect(rows[0]!.myBid).toBeNull();
   });
 
@@ -217,7 +269,7 @@ describe('AuctionsService (issue #98)', () => {
       prevPreferredItemId: 'item-1',
       preferredItemChangedAt: new Date('2026-11-10T10:00:00Z'),
     };
-    const rows = await new AuctionsService(makeDb(lots, viewer)).list('OPEN', 'm-1');
+    const rows = (await listAll(makeDb(lots, viewer), 'OPEN', 'm-1')).entries;
     expect(rows.map((row) => row.myPreferred)).toEqual([true, true]);
     expect(rows.map((row) => row.discountPct)).toEqual([10, 10]);
 
@@ -228,12 +280,12 @@ describe('AuctionsService (issue #98)', () => {
       prevPreferredItemId: 'item-1',
       preferredItemChangedAt: new Date('2026-11-05T10:00:00Z'),
     };
-    const rows2 = await new AuctionsService(makeDb(lots, viewer2)).list('OPEN', 'm-1');
+    const rows2 = (await listAll(makeDb(lots, viewer2), 'OPEN', 'm-1')).entries;
     expect(rows2.map((row) => row.myPreferred)).toEqual([true, false]);
 
     // Другой предмет в предпочтениях — скидки нет на любом лоте.
     const viewer3 = { id: 'm-1', preferredItemId: 'item-other' };
-    const rows3 = await new AuctionsService(makeDb(lots, viewer3)).list('OPEN', 'm-1');
+    const rows3 = (await listAll(makeDb(lots, viewer3), 'OPEN', 'm-1')).entries;
     expect(rows3.map((row) => row.myPreferred)).toEqual([false, false]);
   });
 
@@ -249,7 +301,7 @@ describe('AuctionsService (issue #98)', () => {
       prevPreferredArchbossItemId: null,
       preferredArchbossItemChangedAt: null,
     };
-    const rows = await new AuctionsService(makeDb(lots, viewer)).list('OPEN', 'm-1');
+    const rows = (await listAll(makeDb(lots, viewer), 'OPEN', 'm-1')).entries;
     expect(rows.map((row) => row.myPreferred)).toEqual([true, true]);
   });
 
@@ -263,10 +315,15 @@ describe('AuctionsService (issue #98)', () => {
       },
       { id: 'new', status: 'CLOSED', createdAt: new Date('2026-11-10T10:00:00Z') },
     ]);
-    const rows = await new AuctionsService(db).list('CLOSED', 'm-2');
+    const rows = (await listAll(db, 'CLOSED', 'm-2')).entries;
     expect(rows.map((row) => row.id)).toEqual(['new', 'old']);
     expect(rows[1]!.winner).toMatchObject({ memberName: 'Хил', finalPrice: 300 });
-    expect(db.queries[0]).toContain('"createdAt":"desc"');
+    // архив читается страницей: срез в базе, порядок — новые сверху с id в конце
+    expect(JSON.parse(db.queries[0]!)).toMatchObject({
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: 0,
+      take: 20,
+    });
   });
 
   it('«Завершённые» — общая вкладка ожидающих выдачи и завершённых: ожидающие впереди (#388)', async () => {
@@ -301,8 +358,12 @@ describe('AuctionsService (issue #98)', () => {
       { id: 'live', status: 'OPEN', createdAt: new Date('2026-11-11T10:00:00Z') },
       { id: 'gone', status: 'CANCELLED', createdAt: new Date('2026-11-11T10:00:00Z') },
     ]);
-    const rows = await new AuctionsService(db).list('CLOSED', null);
-    expect(db.queries[0]).toContain('"status":{"in":["PENDING_HANDOFF","CLOSED"]}');
+    const { entries: rows, total } = await listAll(db, 'CLOSED', null);
+    // обе группы вкладки посчитаны и прочитаны каждая своим запросом
+    expect(db.counts.slice(0, 2)).toEqual(['PENDING_HANDOFF', 'CLOSED']);
+    expect(db.queries[0]).toContain('"status":"PENDING_HANDOFF"');
+    expect(db.queries[1]).toContain('"status":"CLOSED"');
+    expect(total).toBe(4);
     expect(rows.map((row) => [row.id, row.status])).toEqual([
       ['wait-new', 'PENDING_HANDOFF'],
       ['wait-old', 'PENDING_HANDOFF'],
@@ -324,8 +385,88 @@ describe('AuctionsService (issue #98)', () => {
     });
 
     // отменённые остаются в своём разделе
-    const cancelled = await new AuctionsService(db).list('CANCELLED', null);
-    expect(cancelled.map((row) => row.id)).toEqual(['gone']);
+    const cancelled = await listAll(db, 'CANCELLED', null);
+    expect(cancelled.entries.map((row) => row.id)).toEqual(['gone']);
+  });
+
+  it('страницы лотов: срез в базе, общее число вкладки, без пропусков и дублей (#389)', async () => {
+    const db = makeDb(
+      Array.from({ length: 25 }, (_, index) => ({
+        id: `open-${index}`,
+        createdAt: new Date(Date.UTC(2026, 10, 1 + index)),
+        endsAt: new Date(Date.UTC(2026, 10, 1 + index, 12)),
+      })),
+    );
+    const service = new AuctionsService(db);
+    const first = await service.list({ status: 'OPEN' });
+    expect(first.total).toBe(25);
+    expect(first.entries).toHaveLength(20);
+    // id — последний ключ сортировки: строки не прыгают между страницами
+    expect(JSON.parse(db.queries[0]!).orderBy).toEqual([
+      { endsAt: 'asc' },
+      { createdAt: 'asc' },
+      { id: 'asc' },
+    ]);
+    expect(db.counts).toEqual(['OPEN']);
+
+    const second = await service.list({ status: 'OPEN', offset: '20', limit: '20' });
+    expect(second.entries).toHaveLength(5);
+    expect(second.total).toBe(25);
+    const ids = [...first.entries, ...second.entries].map((row) => row.id);
+    expect(new Set(ids).size).toBe(25);
+    // открытые — по ближайшему окончанию
+    expect(first.entries[0]!.id).toBe('open-0');
+    expect(second.entries.at(-1)!.id).toBe('open-24');
+  });
+
+  it('«Завершённые» листаются через стык групп: ожидающие, затем завершённые, без пропусков (#389)', async () => {
+    const day = (index: number) => new Date(Date.UTC(2026, 10, 1 + index));
+    const db = makeDb([
+      ...Array.from({ length: 3 }, (_, index) => ({
+        id: `wait-${index}`,
+        status: 'PENDING_HANDOFF',
+        createdAt: day(index),
+        award: { winnerId: 'm-1', nickname: 'Воин', finalPrice: 150 },
+      })),
+      ...Array.from({ length: 30 }, (_, index) => ({
+        id: `done-${index}`,
+        status: 'CLOSED',
+        createdAt: day(10 + index),
+      })),
+    ]);
+    const service = new AuctionsService(db);
+    const first = await service.list({ status: 'CLOSED' });
+    expect(first.total).toBe(33);
+    expect(first.entries).toHaveLength(20);
+    expect(first.entries.map((row) => row.id)).toEqual([
+      'wait-2',
+      'wait-1',
+      'wait-0',
+      ...Array.from({ length: 17 }, (_, index) => `done-${29 - index}`),
+    ]);
+    // окно на стыке делится между группами
+    expect(JSON.parse(db.queries[0])).toMatchObject({ skip: 0, take: 3 });
+    expect(JSON.parse(db.queries[1])).toMatchObject({ skip: 0, take: 17 });
+
+    const second = await service.list({ status: 'CLOSED', offset: 20 });
+    expect(second.entries.map((row) => row.id)).toEqual(
+      Array.from({ length: 13 }, (_, index) => `done-${12 - index}`),
+    );
+    // окно целиком во второй группе — первую базу не читаем
+    expect(db.queries.slice(2)).toHaveLength(1);
+    expect(JSON.parse(db.queries[2]!)).toMatchObject({ skip: 17, take: 20 });
+
+    const ids = [...first.entries, ...second.entries].map((row) => row.id);
+    expect(new Set(ids).size).toBe(33);
+  });
+
+  it('некорректные параметры страницы отклоняются до базы', async () => {
+    const db = makeDb([]);
+    await expect(new AuctionsService(db).list({ limit: 999 })).rejects.toThrow();
+    await expect(new AuctionsService(db).list({ status: 'GONE' })).rejects.toThrow();
+    await expect(new AuctionsService(db).list({ offset: -1 })).rejects.toThrow();
+    expect(db.queries).toHaveLength(0);
+    expect(db.counts).toHaveLength(0);
   });
 
   it('виджет «Мой аукцион»: открытый лот с ближайшим окончанием среди моих ставок', async () => {
@@ -407,6 +548,7 @@ function makeLootDb(awards: AwardSeed[]): AuctionsDb & {
         throw new Error('не должен вызываться');
       },
       findMany: async () => [],
+      count: async () => 0,
     },
     member: {
       findMany: async () => [],

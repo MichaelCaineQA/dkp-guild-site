@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import RulesPage from './page';
 import { api } from '../../../lib/api';
@@ -13,6 +13,11 @@ const current = {
   version: 2,
   updatedAt: '2026-11-06T12:00:00Z',
 };
+const VERSIONS = [
+  { version: 2, createdAt: current.updatedAt },
+  { version: 1, createdAt: current.updatedAt },
+];
+const pageOf = (entries: unknown[]) => ({ entries, total: entries.length });
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(useSession).mockReturnValue({
@@ -31,11 +36,7 @@ beforeEach(() => {
     if (init?.method === 'PUT')
       return { ...current, version: 3, contentMd: JSON.parse(init.body as string).contentMd };
     if (init?.method === 'POST') return { ...current, version: 3, contentMd: '# Прежний текст' };
-    if (path.endsWith('/versions'))
-      return [
-        { version: 2, createdAt: current.updatedAt },
-        { version: 1, createdAt: current.updatedAt },
-      ];
+    if (path.startsWith('/rules/guild-rules/versions?')) return pageOf(VERSIONS);
     if (path.endsWith('/versions/1'))
       return { version: 1, contentMd: '# Прежний текст', createdAt: current.updatedAt };
     return current;
@@ -104,8 +105,15 @@ it('глава редактирует с предпросмотром и пуб�
 it('просматривает и восстанавливает предыдущую версию новой публикацией', async () => {
   render(<RulesPage />);
   await screen.findByRole('button', { name: 'Редактировать' });
-  fireEvent.change(screen.getByLabelText('Версия'), { target: { value: '1' } });
+  fireEvent.click(await screen.findByRole('button', { name: /^Версия 1 ·/ }));
   expect(await screen.findByRole('heading', { name: 'Прежний текст' })).toBeDefined();
+  // выбранная версия отмечена нажатой кнопкой
+  expect(screen.getByRole('button', { name: /^Версия 1 ·/ }).getAttribute('aria-pressed')).toBe(
+    'true',
+  );
+  expect(screen.getByRole('button', { name: /^Версия 2 ·/ }).getAttribute('aria-pressed')).toBe(
+    'false',
+  );
   fireEvent.change(screen.getByLabelText('Причина восстановления'), {
     target: { value: 'Возвращаем прежний текст' },
   });
@@ -141,4 +149,85 @@ it('конфликт сохраняет черновик и требует яв�
   );
   fireEvent.click(screen.getByRole('button', { name: 'Продолжить с актуальной версией' }));
   expect(screen.getByRole('button', { name: 'Опубликовать' }).hasAttribute('disabled')).toBe(false);
+});
+
+it('история версий листается на сервере; после публикации открывается первая страница (#389)', async () => {
+  // на сервере 25 версий; публикация добавляет версию 26
+  let published = 2;
+  const versionUrls = () =>
+    vi
+      .mocked(api)
+      .mock.calls.map(([path]) => String(path))
+      .filter((path) => path.startsWith('/rules/guild-rules/versions?'));
+  vi.mocked(api).mockImplementation(async (path, init) => {
+    if (init?.method === 'PUT') {
+      published = 3;
+      return { ...current, version: 3, contentMd: JSON.parse(init.body as string).contentMd };
+    }
+    if (path.startsWith('/rules/guild-rules/versions?')) {
+      const offset = Number(new URL(path, 'http://local').searchParams.get('offset'));
+      // версии по убыванию номера; после публикации список сдвигается на одну
+      const total = 25 + (published === 3 ? 1 : 0);
+      return {
+        entries: Array.from({ length: Math.min(20, total - offset) }, (_, index) => ({
+          version: total - offset - index,
+          createdAt: current.updatedAt,
+        })),
+        total,
+      };
+    }
+    return { ...current, version: published };
+  });
+  render(<RulesPage />);
+
+  const nav = await screen.findByRole('navigation', { name: 'Страницы: История версий' });
+  expect(versionUrls()).toEqual(['/rules/guild-rules/versions?limit=20&offset=0']);
+  expect(nav.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+  expect(screen.getByRole('button', { name: /^Версия 25 ·/ })).toBeDefined();
+  expect(screen.queryByRole('button', { name: /^Версия 5 ·/ })).toBeNull();
+  // список на одну страницу — без навигации: проверено в сценарии восстановления выше
+
+  fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+
+  expect(await screen.findByRole('button', { name: /^Версия 1 ·/ })).toBeDefined();
+  expect(screen.queryByRole('button', { name: /^Версия 25 ·/ })).toBeNull();
+  expect(versionUrls()).toEqual([
+    '/rules/guild-rules/versions?limit=20&offset=0',
+    '/rules/guild-rules/versions?limit=20&offset=20',
+  ]);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Редактировать' }));
+  fireEvent.change(screen.getByLabelText('Комментарий'), { target: { value: 'Правка' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Опубликовать' }));
+
+  expect(await screen.findByRole('status')).toHaveProperty('textContent', 'Опубликована версия 3');
+  // новая версия в начале истории — открыта первая страница, где она видна
+  await waitFor(() =>
+    expect(versionUrls().at(-1)).toBe('/rules/guild-rules/versions?limit=20&offset=0'),
+  );
+  expect(await screen.findByRole('button', { name: /^Версия 26 ·/ })).toBeDefined();
+  expect(screen.queryByRole('button', { name: /^Версия 1 ·/ })).toBeNull();
+});
+
+it('ошибка загрузки истории — сообщение и повтор; текст правил при этом доступен', async () => {
+  let fail = true;
+  const base = vi.mocked(api).getMockImplementation()!;
+  vi.mocked(api).mockImplementation(async (path, init) => {
+    if (path.startsWith('/rules/guild-rules/versions?')) {
+      if (fail) throw new Error('network');
+      return pageOf(VERSIONS);
+    }
+    return base(path, init);
+  });
+  render(<RulesPage />);
+
+  expect(await screen.findByRole('heading', { name: 'Участие ✅' })).toBeDefined();
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('Не удалось загрузить историю версий');
+
+  fail = false;
+  fireEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
+
+  expect(await screen.findByRole('button', { name: /^Версия 2 ·/ })).toBeDefined();
+  expect(screen.queryByRole('alert')).toBeNull();
 });

@@ -324,4 +324,93 @@ describe('SchedulePage', () => {
       ).toBeGreaterThan(6 * 86400000);
     });
   });
+
+  it('список недели листается по времени под заголовками дней; смена фильтра открывает первую страницу (#389)', async () => {
+    mockSession({ userId: 'u', memberId: 'm3', rank: 'MEMBER', isAdmin: false });
+    const base = vi.mocked(api).getMockImplementation()!;
+    // три дня: 10 + 10 + 5 событий, в каждый час по одному
+    const many = Array.from({ length: 25 }, (_, index) =>
+      eventFixture({
+        id: `e-${index}`,
+        name: `Событие ${String(index).padStart(2, '0')}`,
+        startsAt: new Date(2026, 0, 5 + Math.floor(index / 10), 10 + (index % 10)).toISOString(),
+      }),
+    );
+    vi.mocked(api).mockImplementation(async (path) =>
+      path.startsWith('/schedule/week') ? many : base(path),
+    );
+    render(<SchedulePage />);
+
+    const nav = await screen.findByRole('navigation', { name: 'Страницы: События недели' });
+    expect(nav.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+    expect(await screen.findByRole('heading', { name: /понедельник, 5 января/i })).toBeDefined();
+    expect(screen.getByRole('heading', { name: /вторник, 6 января/i })).toBeDefined();
+    expect(screen.queryByRole('heading', { name: /среда, 7 января/i })).toBeNull();
+    expect(screen.getByRole('button', { name: /10:00.*Событие 00/ })).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Событие 20/ })).toBeNull();
+    // навигация по неделям — своя, страницы её не заменяют
+    expect(screen.getByRole('button', { name: 'Следующая неделя' })).toBeDefined();
+
+    fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+
+    // продолжение списка — под заголовками своих дней
+    expect(await screen.findByRole('button', { name: /Событие 24/ })).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Событие 00/ })).toBeNull();
+    expect(screen.getByRole('heading', { name: /среда, 7 января/i })).toBeDefined();
+    expect(screen.queryByRole('heading', { name: /понедельник, 5 января/i })).toBeNull();
+    expect(nav.textContent).toContain('21–25 из 25 · Страница 2 из 2');
+    expect(within(nav).getByRole('button', { name: 'Далее' })).toHaveProperty('disabled', true);
+
+    fireEvent.change(screen.getByLabelText('Режим:'), { target: { value: 'PVP' } });
+
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith(expect.stringMatching(/^\/schedule\/week\?.*mode=PVP/)),
+    );
+    const first = await screen.findByRole('navigation', { name: 'Страницы: События недели' });
+    expect(first.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+    expect(screen.getByRole('button', { name: /10:00.*Событие 00/ })).toBeDefined();
+  });
+
+  it('календарь на телефоне листает события месяца; смена месяца открывает первую страницу (#389)', async () => {
+    mockSession({ userId: 'u', memberId: 'm3', rank: 'MEMBER', isAdmin: false });
+    const base = vi.mocked(api).getMockImplementation()!;
+    const many = Array.from({ length: 23 }, (_, index) =>
+      eventFixture({
+        id: `m-${index}`,
+        name: `Месяц ${String(index).padStart(2, '0')}`,
+        // каждые пять минут — порядок списка совпадает с номерами
+        startsAt: new Date(Date.UTC(2026, 0, 6, 8, 0) + index * 5 * 60_000).toISOString(),
+      }),
+    );
+    vi.mocked(api).mockImplementation(async (path) =>
+      path.startsWith('/events?') ? many : base(path),
+    );
+    render(<SchedulePage />);
+    await screen.findByRole('button', { name: /10\s*\/12/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Календарь' }));
+
+    // список месяца на телефоне — рядом со своей навигацией по страницам;
+    // сетка дней на компьютере остаётся полной
+    const nav = await screen.findByRole('navigation', { name: 'Страницы: События месяца' });
+    const list = nav.parentElement!;
+    expect(nav.textContent).toContain('1–20 из 23 · Страница 1 из 2');
+    expect(within(list).getByRole('button', { name: /Месяц 00/ })).toBeDefined();
+    expect(within(list).queryByRole('button', { name: /Месяц 20/ })).toBeNull();
+    // сетка дней на компьютере остаётся полной: свёрнутые события дня открываются кнопкой «+N»
+    expect(screen.queryByTitle(/^Месяц 22 · /)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '+19' }));
+    expect(screen.getByTitle(/^Месяц 22 · /)).toBeDefined();
+
+    fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+
+    expect(within(list).getByRole('button', { name: /Месяц 22/ })).toBeDefined();
+    expect(within(list).queryByRole('button', { name: /Месяц 00/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Следующий месяц' }));
+
+    const again = (await screen.findByRole('navigation', { name: 'Страницы: События месяца' }))
+      .parentElement!;
+    expect(within(again).getByRole('button', { name: /Месяц 00/ })).toBeDefined();
+    expect(within(again).queryByRole('button', { name: /Месяц 22/ })).toBeNull();
+  });
 });

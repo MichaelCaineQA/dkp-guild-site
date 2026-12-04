@@ -1,4 +1,4 @@
-import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DkpPage from './page';
 
@@ -76,6 +76,97 @@ describe('DkpPage', () => {
 
   afterEach(() => {
     cleanup();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('ссылка из профиля открывает журнал игрока; фильтры остаются в адресе (#389)', async () => {
+    mockSession({
+      userId: 'u1',
+      username: 'test-member',
+      memberId: 'm-1',
+      rank: 'MEMBER',
+      isAdmin: false,
+      blocked: false,
+    });
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path.startsWith('/dkp/entries')) return { entries: ENTRIES.entries, total: 120 };
+      if (path === '/dkp/balances') return BALANCES;
+      if (path === '/members') return MEMBERS;
+      throw new Error(`unexpected path ${path}`);
+    });
+    window.history.replaceState(null, '', '/dkp?memberId=m-2&type=ADJUSTMENT');
+    render(<DkpPage />);
+
+    const nav = await screen.findByRole('navigation', { name: 'Страницы: Операции ДКП' });
+    expect(
+      vi
+        .mocked(api)
+        .mock.calls.map(([path]) => String(path))
+        .filter((path) => path.startsWith('/dkp/entries')),
+    ).toEqual(['/dkp/entries?limit=50&offset=0&memberId=m-2&type=ADJUSTMENT']);
+    expect((screen.getByLabelText('Игрок:') as HTMLSelectElement).value).toBe('m-2');
+    expect((screen.getByLabelText('Тип:') as HTMLSelectElement).value).toBe('ADJUSTMENT');
+    expect(nav.textContent).toContain('1–50 из 120 · Страница 1 из 3');
+
+    // страницы — общей навигацией; «Назад» недоступен на первой
+    expect((within(nav).getByRole('button', { name: 'Назад' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith(
+        '/dkp/entries?limit=50&offset=50&memberId=m-2&type=ADJUSTMENT',
+      ),
+    );
+    const second = await screen.findByRole('navigation', { name: 'Страницы: Операции ДКП' });
+    expect(second.textContent).toContain('Страница 2 из 3');
+
+    // плитка баланса: фильтр по игроку, первая страница и новый адрес
+    fireEvent.click(screen.getByRole('button', { name: 'Первый 2' }));
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith(
+        '/dkp/entries?limit=50&offset=0&memberId=m-1&type=ADJUSTMENT',
+      ),
+    );
+    expect(window.location.search).toBe('?memberId=m-1&type=ADJUSTMENT');
+    await waitFor(() =>
+      expect(
+        screen.getByRole('navigation', { name: 'Страницы: Операции ДКП' }).textContent,
+      ).toContain('Страница 1 из 3'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить' }));
+    await waitFor(() => expect(api).toHaveBeenCalledWith('/dkp/entries?limit=50&offset=0'));
+    expect(window.location.search).toBe('');
+  });
+
+  it('неизвестный игрок в адресе снимает фильтр; ошибка журнала повторяется (#389)', async () => {
+    mockSession({
+      userId: 'u1',
+      username: 'test-member',
+      memberId: 'm-1',
+      rank: 'MEMBER',
+      isAdmin: false,
+      blocked: false,
+    });
+    let fail = true;
+    const base = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path: string, init) => {
+      if (path.startsWith('/dkp/entries?') && fail) throw new Error('offline');
+      return base(path, init);
+    });
+    window.history.replaceState(null, '', '/dkp?memberId=gone-1');
+    render(<DkpPage />);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Не удалось загрузить журнал');
+    fail = false;
+    fireEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
+    expect(await screen.findByText('Чек-ин старт: код верный')).toBeDefined();
+
+    // Игрока нет в составе — журнал показывается целиком, адрес очищен.
+    await waitFor(() => expect(window.location.search).toBe(''));
+    await waitFor(() => expect(api).toHaveBeenCalledWith('/dkp/entries?limit=50&offset=0'));
+    expect((screen.getByLabelText('Игрок:') as HTMLSelectElement).value).toBe('');
   });
 
   it('рядовый видит балансы гильдии, свой баланс и цепочку операций', async () => {

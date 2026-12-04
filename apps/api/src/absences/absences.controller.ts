@@ -23,13 +23,13 @@ import { AbsencesService } from './absences.service';
 export class AbsencesController {
   constructor(private readonly absences: AbsencesService) {}
 
-  /** Свои заявки. */
+  /** Свои заявки — страницей (?limit=&offset=, #389). */
   @Get('mine')
   @Header('Cache-Control', 'private, no-store')
   @RequirePermission('members.view_roster')
-  mine(@Req() req: AuthedRequest) {
+  mine(@Query() query: Record<string, string>, @Req() req: AuthedRequest) {
     const user = req.session!.user!;
-    return this.absences.list(user.memberId!);
+    return this.absences.list(user.memberId, undefined, query);
   }
 
   /** Все активные заявки — Главе и Админу. */
@@ -45,16 +45,21 @@ export class AbsencesController {
     });
   }
 
+  /** Все активные заявки, видимые действующему, — страницей (?limit=&offset=, #389). */
   @Get()
   @Header('Cache-Control', 'private, no-store')
   @RequirePermission('members.view_roster')
-  list(@Req() req: AuthedRequest) {
+  list(@Query() query: Record<string, string>, @Req() req: AuthedRequest) {
     const user = req.session!.user!;
-    return this.absences.list(undefined, {
-      memberId: user.memberId,
-      isAdmin: user.isAdmin,
-      rank: user.rank,
-    });
+    return this.absences.list(
+      undefined,
+      {
+        memberId: user.memberId,
+        isAdmin: user.isAdmin,
+        rank: user.rank,
+      },
+      query,
+    );
   }
 
   /** Отсутствующие по конкретному ивенту (для карточки/проведения). */

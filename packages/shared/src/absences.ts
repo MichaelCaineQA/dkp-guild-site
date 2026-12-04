@@ -1,10 +1,15 @@
 import { z } from 'zod';
+import { paginationFields } from './pagination';
 
 /**
  * Отсутствия (issue #11, план 2.3, решение гильдии №6): заявка без апрува,
  * дедлайн за 3 минуты до старта ивента, задним числом нельзя, отмена —
  * только до начала. Отметка «Увидел» — фиксация, на статус не влияет.
  */
+
+/** Страница списка отсутствий — общего и «Мои» (issue #389). */
+export const absencesQuerySchema = z.object({ ...paginationFields(200, 20) });
+export type AbsencesQuery = z.infer<typeof absencesQuerySchema>;
 
 /** Создание заявки: период (с–по) и причина (видна всем членам гильдии). */
 export const createAbsenceSchema = z

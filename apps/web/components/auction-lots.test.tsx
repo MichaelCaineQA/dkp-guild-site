@@ -32,6 +32,9 @@ const row = (overrides: Partial<AuctionListRow> = {}): AuctionListRow => ({
   ...overrides,
 });
 
+/** Страница списка лотов — ответ /auctions (#389): строки и общее число вкладки. */
+const page = (entries: AuctionListRow[]) => ({ entries, total: entries.length });
+
 /** Победитель определён, предмет ждёт выдачи (issue #388). */
 const AWARDED: AuctionListRow['winner'] = {
   memberId: 'm-2',
@@ -119,7 +122,7 @@ afterEach(() => {
 describe('AuctionLots: список (issue #98)', () => {
   it('открытые лоты с ведущей ставкой и автором; пустой список — пояснение', async () => {
     vi.mocked(api).mockImplementation(async (path: string) =>
-      path === '/auctions?status=OPEN' ? [row()] : path === '/auctions?status=CLOSED' ? [] : [],
+      path === '/auctions?status=OPEN&limit=20&offset=0' ? page([row()]) : page([]),
     );
     render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" />);
 
@@ -132,7 +135,7 @@ describe('AuctionLots: список (issue #98)', () => {
   });
 
   it('карточка лота: параметры, родной класс, история ставок и форма', async () => {
-    vi.mocked(api).mockResolvedValue([row()]);
+    vi.mocked(api).mockResolvedValue(page([row()]));
     vi.mocked(useAuctionLot).mockReturnValue({
       state: state(),
       connection: { status: 'live' },
@@ -162,7 +165,7 @@ describe('AuctionLots: список (issue #98)', () => {
   });
 
   it('чужой класс: подсказка наценки и полная стоимость у формы', async () => {
-    vi.mocked(api).mockResolvedValue([row()]);
+    vi.mocked(api).mockResolvedValue(page([row()]));
     vi.mocked(useAuctionLot).mockReturnValue({
       state: state(),
       connection: { status: 'live' },
@@ -177,7 +180,7 @@ describe('AuctionLots: список (issue #98)', () => {
   });
 
   it('без Member форма скрыта пояснением', async () => {
-    vi.mocked(api).mockResolvedValue([row()]);
+    vi.mocked(api).mockResolvedValue(page([row()]));
     render(<AuctionLots viewerMemberId={null} viewerRole={null} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Открыть' }));
     expect(
@@ -200,7 +203,7 @@ describe('AuctionLots: список (issue #98)', () => {
         }
         return { bid: { id: 'b-3' }, endsAt: null };
       }
-      return [row()];
+      return page([row()]);
     });
     vi.mocked(useAuctionLot).mockReturnValue({
       state: state(),
@@ -225,7 +228,7 @@ describe('AuctionLots: список (issue #98)', () => {
   });
 
   it('до среза закрытого лота показывает загрузку результата', async () => {
-    vi.mocked(api).mockResolvedValue([row({ status: 'CLOSED' })]);
+    vi.mocked(api).mockResolvedValue(page([row({ status: 'CLOSED' })]));
     render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Открыть' }));
     expect(await screen.findByText('Загрузка результата…')).toBeDefined();
@@ -233,16 +236,18 @@ describe('AuctionLots: список (issue #98)', () => {
   });
 
   it('завершённый лот показывает победителя, формы нет', async () => {
-    vi.mocked(api).mockResolvedValue([
-      row({
-        status: 'CLOSED',
-        topBid: null,
-        myBid: null,
-        // закрыт до появления отметки выдачи: автор и время не выдумываются
-        winner: { ...AWARDED, handedOffAt: null, handedOffBy: null },
-        endsAt: '2026-11-10T18:01:31.000Z',
-      }),
-    ]);
+    vi.mocked(api).mockResolvedValue(
+      page([
+        row({
+          status: 'CLOSED',
+          topBid: null,
+          myBid: null,
+          // закрыт до появления отметки выдачи: автор и время не выдумываются
+          winner: { ...AWARDED, handedOffAt: null, handedOffBy: null },
+          endsAt: '2026-11-10T18:01:31.000Z',
+        }),
+      ]),
+    );
     vi.mocked(useAuctionLot).mockReturnValue({
       state: state({
         lot: { ...state().lot, status: 'CLOSED', endsAt: '2026-11-10T18:01:31.000Z' },
@@ -262,7 +267,7 @@ describe('AuctionLots: список (issue #98)', () => {
 
 describe('AuctionLots: создание лота вне ивента (#137)', () => {
   it('кнопка «Создать лот» видна только с правом auctions.create', async () => {
-    vi.mocked(api).mockResolvedValue([]);
+    vi.mocked(api).mockResolvedValue(page([]));
     const { unmount } = render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" />);
     await screen.findByText(/Открытых лотов нет/);
     expect(screen.queryByRole('button', { name: 'Создать лот' })).toBeNull();
@@ -275,7 +280,7 @@ describe('AuctionLots: создание лота вне ивента (#137)', ()
   it('диалог создаёт лот и обновляет список', async () => {
     let created = false;
     vi.mocked(api).mockImplementation(async (path: string, init?: RequestInit) => {
-      if (path === '/items')
+      if (path === '/items/options')
         return [
           {
             id: 'i-1',
@@ -310,7 +315,7 @@ describe('AuctionLots: создание лота вне ивента (#137)', ()
         created = true;
         return { id: 'a-9', status: 'OPEN' };
       }
-      if (path.startsWith('/auctions?status=')) return created ? [row()] : [];
+      if (path.startsWith('/auctions?status=')) return page(created ? [row()] : []);
       throw new Error(`unexpected ${path}`);
     });
     render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" canCreateLot />);
@@ -343,7 +348,7 @@ describe('AuctionLots: перезапуск и отмена из карточк�
     vi.mocked(api).mockImplementation(async (path: string, init?: RequestInit) => {
       if (path.startsWith('/auctions?status=')) {
         listLoads += 1;
-        return [row()];
+        return page([row()]);
       }
       if (path === '/auctions/a-1/restart') {
         if (restartFailure)
@@ -390,7 +395,7 @@ describe('AuctionLots: перезапуск и отмена из карточк�
 
   it('завершённый и отменённый лот действий не получает', async () => {
     for (const status of ['CLOSED', 'CANCELLED'] as const) {
-      vi.mocked(api).mockResolvedValue([row({ status })]);
+      vi.mocked(api).mockResolvedValue(page([row({ status })]));
       const { unmount } = render(
         <AuctionLots viewerMemberId="m-1" viewerRole="DPS" canDecideLot />,
       );
@@ -464,7 +469,7 @@ describe('AuctionLots: перезапуск и отмена из карточк�
       ...live,
       state: state({ lot: { ...state().lot, status: 'CANCELLED' }, bids: [] }),
     });
-    vi.mocked(api).mockResolvedValue([row({ status: 'CANCELLED' })]);
+    vi.mocked(api).mockResolvedValue(page([row({ status: 'CANCELLED' })]));
     render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" canDecideLot />);
     fireEvent.click(await screen.findByRole('button', { name: 'Открыть' }));
     await screen.findByText('Лот: Клинок рассвета');
@@ -498,7 +503,7 @@ describe('AuctionLots: подвкладки состояний (#387)', () => {
   const requested = () => vi.mocked(api).mock.calls.map(([path]) => String(path));
 
   it('стрелки выбирают соседнее состояние, фокус и список следуют за выбором', async () => {
-    vi.mocked(api).mockResolvedValue([]);
+    vi.mocked(api).mockResolvedValue(page([]));
     render(<AuctionLots viewerMemberId="m-1" viewerRole={null} />);
     const open = await screen.findByRole('tab', { name: 'Открытые' });
     open.focus();
@@ -509,15 +514,16 @@ describe('AuctionLots: подвкладки состояний (#387)', () => {
     expect(closed.getAttribute('aria-selected')).toBe('true');
     expect(document.activeElement).toBe(closed);
     expect(await screen.findByText('Завершённых лотов пока нет.')).toBeDefined();
-    expect(requested()).toContain('/auctions?status=CLOSED');
+    // каждая вкладка листается на сервере — запрос страницы с первой строки
+    expect(requested()).toContain('/auctions?status=CLOSED&limit=20&offset=0');
 
     fireEvent.keyDown(closed, { key: 'ArrowRight' });
     expect(await screen.findByText('Отменённых лотов пока нет.')).toBeDefined();
-    expect(requested()).toContain('/auctions?status=CANCELLED');
+    expect(requested()).toContain('/auctions?status=CANCELLED&limit=20&offset=0');
   });
 
   it('«Создать лот» — отдельная кнопка вне списка подвкладок', async () => {
-    vi.mocked(api).mockResolvedValue([]);
+    vi.mocked(api).mockResolvedValue(page([]));
     render(<AuctionLots viewerMemberId="m-1" viewerRole={null} canCreateLot />);
 
     const list = await screen.findByRole('tablist', { name: 'Состояния лотов' });
@@ -560,10 +566,12 @@ describe('AuctionLots: ожидание выдачи и подтверждени
     vi.mocked(api).mockImplementation(async (path: string, init?: RequestInit) => {
       if (path.startsWith('/auctions?status=')) {
         listLoads += 1;
-        return [PENDING, DONE].map((lot) =>
-          handedOff && lot.id === PENDING.id
-            ? { ...lot, status: 'CLOSED', winner: handedOff }
-            : lot,
+        return page(
+          [PENDING, DONE].map((lot) =>
+            handedOff && lot.id === PENDING.id
+              ? { ...lot, status: 'CLOSED', winner: handedOff }
+              : lot,
+          ),
         );
       }
       if (path === '/auctions/a-1/handoff') {
@@ -743,14 +751,16 @@ describe('AuctionLots: ожидание выдачи и подтверждени
   it('опоздавший ответ прежней вкладки не опустошает список текущей', async () => {
     // первый ответ «Открытых» зависает и приходит последним — как на медленной
     // загрузке страницы в браузерном прогоне
-    let resolveOpen: ((value: AuctionListRow[]) => void) | undefined;
-    const openPromise = new Promise<AuctionListRow[]>((resolve) => {
+    let resolveOpen: ((value: ReturnType<typeof page>) => void) | undefined;
+    const openPromise = new Promise<ReturnType<typeof page>>((resolve) => {
       resolveOpen = resolve;
     });
     vi.mocked(api).mockImplementation(async (path: string) => {
-      if (path === '/auctions?status=OPEN') return openPromise;
-      if (path === '/auctions?status=CLOSED')
-        return [row({ status: 'PENDING_HANDOFF', topBid: null, myBid: null, winner: AWARDED })];
+      if (path === '/auctions?status=OPEN&limit=20&offset=0') return openPromise;
+      if (path === '/auctions?status=CLOSED&limit=20&offset=0')
+        return page([
+          row({ status: 'PENDING_HANDOFF', topBid: null, myBid: null, winner: AWARDED }),
+        ]);
       throw new Error(`unexpected ${path}`);
     });
     render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" />);
@@ -761,9 +771,216 @@ describe('AuctionLots: ожидание выдачи и подтверждени
 
     // ответ «Открытых» приходит последним — список «Завершённых» остаётся как есть
     await act(async () => {
-      resolveOpen!([]);
+      resolveOpen!(page([]));
     });
     expect(screen.getByRole('group', { name: 'Лот Клинок рассвета' })).toBeDefined();
     expect(screen.queryByText('Завершённых лотов пока нет.')).toBeNull();
+  });
+});
+
+describe('AuctionLots: страницы списка и истории ставок (#389)', () => {
+  const urls = () => vi.mocked(api).mock.calls.map(([path]) => String(path));
+  const listUrls = () => urls().filter((path) => path.startsWith('/auctions?status='));
+  const lotsOf = <T,>(count: number, make: (index: number) => T) =>
+    Array.from({ length: count }, (_, index) => make(index));
+  const offsetOf = (path: string) =>
+    Number(new URL(path, 'http://local').searchParams.get('offset'));
+  const currentBid = (dialog: ReturnType<typeof within>, amount: number, name: string) =>
+    dialog.getByText(
+      (_: unknown, el: HTMLElement | null) =>
+        el?.textContent === `Текущая ставка: ${amount} ДКП — ${name}` && el.tagName === 'DIV',
+    );
+
+  it('вкладка листается на сервере: следующая страница, границы, смена вкладки — с первой', async () => {
+    const lots = lotsOf(25, (index) => row({ id: `a-${index}`, itemName: `Меч ${index}` }));
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (!path.startsWith('/auctions?status=OPEN')) return page([]);
+      return { entries: lots.slice(offsetOf(path), offsetOf(path) + 20), total: lots.length };
+    });
+    render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" />);
+
+    expect(await screen.findByRole('group', { name: 'Лот Меч 0' })).toBeDefined();
+    expect(screen.getAllByRole('group')).toHaveLength(20);
+    expect(screen.getByText('1–20 из 25 · Страница 1 из 2')).toBeDefined();
+    expect((screen.getByRole('button', { name: 'Назад' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Далее' }));
+    expect(await screen.findByRole('group', { name: 'Лот Меч 24' })).toBeDefined();
+    expect(screen.getAllByRole('group')).toHaveLength(5);
+    expect(screen.getByText('21–25 из 25 · Страница 2 из 2')).toBeDefined();
+    expect(listUrls().at(-1)).toBe('/auctions?status=OPEN&limit=20&offset=20');
+    expect((screen.getByRole('button', { name: 'Далее' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+
+    // после смены страницы фокус и прокрутка возвращаются к началу списка
+    expect(document.activeElement).toBe(document.getElementById('auction-lots'));
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Отменённые' }));
+    await screen.findByText('Отменённых лотов пока нет.');
+    expect(listUrls().at(-1)).toBe('/auctions?status=CANCELLED&limit=20&offset=0');
+  });
+
+  it('подтверждение выдачи на последней странице оставляет список на этой странице', async () => {
+    const HANDED: AuctionListRow['winner'] = {
+      memberId: 'm-2',
+      memberName: 'Целитель',
+      finalPrice: 225,
+      markupPct: 50,
+      discountPct: 0,
+      handedOffAt: '2026-11-10T19:00:00.000Z',
+      handedOffBy: 'Глава',
+    };
+    const done = (index: number): AuctionListRow => ({
+      ...row({
+        id: `d-${index}`,
+        itemName: `Щит ${index}`,
+        status: 'CLOSED',
+        topBid: null,
+        myBid: null,
+      }),
+      winner: HANDED,
+    });
+    const awaiting = row({
+      id: 'p-1',
+      itemName: 'Клинок',
+      status: 'PENDING_HANDOFF',
+      topBid: null,
+      myBid: null,
+      winner: { ...HANDED, handedOffAt: null, handedOffBy: null },
+    });
+    let handedOff = false;
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path.startsWith('/auctions?status=')) {
+        const rows = [
+          ...lotsOf(20, done),
+          handedOff ? { ...awaiting, status: 'CLOSED' as const, winner: HANDED } : awaiting,
+        ];
+        return { entries: rows.slice(offsetOf(path), offsetOf(path) + 20), total: rows.length };
+      }
+      if (path === '/auctions/p-1/handoff') {
+        handedOff = true;
+        return {
+          lot: { ...state().lot, id: 'p-1', status: 'CLOSED' },
+          winner: HANDED,
+          repeated: false,
+        };
+      }
+      throw new Error(`unexpected ${path}`);
+    });
+    render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" canConfirmHandoff />);
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Завершённые' }));
+    await screen.findByRole('group', { name: 'Лот Щит 0' });
+    fireEvent.click(screen.getByRole('button', { name: 'Далее' }));
+    const card = () => screen.getByRole('group', { name: 'Лот Клинок' });
+    await within(await screen.findByRole('group', { name: 'Лот Клинок' })).findByText(
+      'победитель Целитель',
+    );
+    expect(screen.getByText('21–21 из 21 · Страница 2 из 2')).toBeDefined();
+
+    fireEvent.click(within(card()).getByRole('button', { name: 'Отметить выдачу' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Отметить выдачу: Клинок' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Отметить выдачу' }));
+    await within(card()).findByText('получил Целитель');
+    // та же страница перечитана — на второй странице список и остался
+    expect(screen.getByText('21–21 из 21 · Страница 2 из 2')).toBeDefined();
+    expect(listUrls().at(-1)).toBe('/auctions?status=CLOSED&limit=20&offset=20');
+  });
+
+  it('отмена единственного лота последней страницы открывает существующую страницу', async () => {
+    let cancelled = false;
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path.startsWith('/auctions?status=')) {
+        if (!path.startsWith('/auctions?status=OPEN')) return page([]);
+        const rows = lotsOf(21, (index) =>
+          row({ id: `a-${index}`, itemName: `Меч ${index}` }),
+        ).filter((lot) => !cancelled || lot.id !== 'a-20');
+        return { entries: rows.slice(offsetOf(path), offsetOf(path) + 20), total: rows.length };
+      }
+      if (path === '/auctions/a-20/cancel') {
+        cancelled = true;
+        return {
+          lot: { ...state().lot, id: 'a-20', status: 'CANCELLED' },
+          winner: null,
+          refund: null,
+          repeated: false,
+        };
+      }
+      throw new Error(`unexpected ${path}`);
+    });
+    vi.mocked(useAuctionLot).mockReturnValue({
+      state: state({ lot: { ...state().lot, id: 'a-20' } }),
+      connection: { status: 'live' },
+      rejoin: vi.fn(),
+    });
+    render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" canDecideLot />);
+
+    await screen.findByRole('group', { name: 'Лот Меч 0' });
+    fireEvent.click(screen.getByRole('button', { name: 'Далее' }));
+    fireEvent.click(
+      within(await screen.findByRole('group', { name: 'Лот Меч 20' })).getByRole('button', {
+        name: 'Открыть',
+      }),
+    );
+    const card = within(await screen.findByRole('dialog', { name: 'Лот: Меч 20' }));
+    fireEvent.click(card.getByRole('button', { name: 'Отменить лот' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Отменить лот: Меч 20' }));
+    fireEvent.change(dialog.getByLabelText('Причина (попадёт в аудит)'), {
+      target: { value: 'торги остановлены' },
+    });
+    fireEvent.click(dialog.getByRole('button', { name: 'Отменить лот' }));
+
+    // лот ушёл из вкладки: страница за концом списка заменяется существующей
+    await waitFor(() => expect(listUrls().at(-1)).toBe('/auctions?status=OPEN&limit=20&offset=0'));
+    await waitFor(() => expect(screen.getAllByRole('group')).toHaveLength(20));
+    // всё поместилось на одну страницу — навигация скрыта
+    expect(screen.queryByRole('navigation', { name: 'Страницы: Лоты' })).toBeNull();
+  });
+
+  it('история ставок листается по срезу; лидер и минимум ставки — по всей истории', async () => {
+    const bids = lotsOf(23, (index) => ({
+      id: `b-${index + 1}`,
+      auctionId: 'a-1',
+      memberId: `m-${index}`,
+      memberName: `Игрок ${index + 1}`,
+      amount: 100 + index * 10,
+      fullCost: 100 + index * 10,
+      markupPct: 0,
+      discountPct: 0,
+      createdAt: new Date(Date.UTC(2026, 10, 10, 18, 0, index)).toISOString(),
+    }));
+    vi.mocked(api).mockResolvedValue(page([row()]));
+    vi.mocked(useAuctionLot).mockReturnValue({
+      state: state({ bids }),
+      connection: { status: 'live' },
+      rejoin: vi.fn(),
+    });
+    render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Открыть' }));
+    const card = within(await screen.findByRole('dialog', { name: 'Лот: Клинок рассвета' }));
+
+    // первая страница — свежие сверху, по 10 ставок
+    expect(await card.findByRole('cell', { name: 'Игрок 23' })).toBeDefined();
+    expect(card.getAllByRole('row')).toHaveLength(11); // 10 ставок + шапка
+    expect(card.queryByRole('cell', { name: 'Игрок 13' })).toBeNull();
+    expect(card.getByText('1–10 из 23 · Страница 1 из 3')).toBeDefined();
+    // лидер и форма ставки читают полный срез, а не показанную страницу
+    expect(currentBid(card, 320, 'Игрок 23')).toBeDefined();
+    expect(card.getByText('Ваша ставка (мин. 325 ДКП)')).toBeDefined();
+
+    fireEvent.click(card.getByRole('button', { name: 'Далее' }));
+    expect(await card.findByRole('cell', { name: 'Игрок 13' })).toBeDefined();
+    expect(card.queryByRole('cell', { name: 'Игрок 23' })).toBeNull();
+    expect(card.getByText('11–20 из 23 · Страница 2 из 3')).toBeDefined();
+
+    fireEvent.click(card.getByRole('button', { name: 'Далее' }));
+    expect(await card.findByRole('cell', { name: 'Игрок 3' })).toBeDefined();
+    expect(card.getByText('21–23 из 23 · Страница 3 из 3')).toBeDefined();
+    expect((card.getByRole('button', { name: 'Далее' }) as HTMLButtonElement).disabled).toBe(true);
+    // минимум ставки не изменился и на последней странице истории
+    expect(card.getByText('Ваша ставка (мин. 325 ДКП)')).toBeDefined();
   });
 });

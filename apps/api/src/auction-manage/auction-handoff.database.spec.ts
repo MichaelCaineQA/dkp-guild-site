@@ -243,7 +243,9 @@ suite('Подтверждение выдачи предмета: настоящ�
     });
 
     // Отметка видна в списке, лут-логе и снимке realtime.
-    const row = (await lists.list('CLOSED', null)).find((item) => item.id === lotId)!;
+    const row = (await lists.list({ status: 'CLOSED', limit: 100 }, null)).entries.find(
+      (item) => item.id === lotId,
+    )!;
     expect(row.status).toBe('CLOSED');
     expect(row.winner).toMatchObject({
       handedOffAt: award.handedOffAt!.toISOString(),
@@ -443,7 +445,7 @@ suite('Подтверждение выдачи предмета: настоящ�
     const cancelled = await makeLot({ status: 'CANCELLED' });
     const open = await makeLot();
 
-    const rows = await lists.list('CLOSED', null);
+    const rows = (await lists.list({ status: 'CLOSED', limit: 100 }, null)).entries;
     const position = (id: string) => rows.findIndex((row) => row.id === id);
     expect(position(awaiting)).toBeGreaterThanOrEqual(0);
     expect(position(awaiting)).toBeLessThan(position(delivered));
@@ -466,11 +468,13 @@ suite('Подтверждение выдачи предмета: настоящ�
     });
 
     // Отменённые и открытые остаются в своих вкладках, ожидающих там нет.
-    expect((await lists.list('CANCELLED', null)).map((row) => row.id)).toContain(cancelled);
-    const live = await lists.list('OPEN', null);
+    expect(
+      (await lists.list({ status: 'CANCELLED', limit: 100 }, null)).entries.map((row) => row.id),
+    ).toContain(cancelled);
+    const live = (await lists.list({ status: 'OPEN', limit: 100 }, null)).entries;
     expect(live.map((row) => row.id)).toContain(open);
     for (const tab of ['OPEN', 'CANCELLED'] as const) {
-      const other = await lists.list(tab, null);
+      const other = (await lists.list({ status: tab, limit: 100 }, null)).entries;
       expect(other.some((row) => row.id === awaiting || row.id === delivered)).toBe(false);
     }
   });

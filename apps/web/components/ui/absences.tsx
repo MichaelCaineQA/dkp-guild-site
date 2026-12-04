@@ -1,5 +1,7 @@
+import type { PageControl } from '../../lib/pagination';
 import { Button } from './controls';
 import { ErrorText, Muted } from './layout';
+import { Pagination } from './pagination';
 export interface EventAbsenceRow {
   id: string;
   memberId: string;
@@ -10,24 +12,35 @@ export interface EventAbsenceRow {
 }
 export function EventAbsences({
   rows,
+  count,
   actorKey,
   canSee,
   busyId,
   error,
   onSeen,
+  pagination,
 }: {
+  /** Строки показанной страницы. */
   rows: EventAbsenceRow[];
+  /** Отсутствующих игроков во всём списке — заголовок не зависит от страницы. */
+  count?: number;
   actorKey: string | null;
   canSee: boolean;
   busyId: string | null;
   error: string;
   onSeen: (id: string) => void;
+  /** Навигация по страницам, когда отсутствующих больше страницы (#389). */
+  pagination?: PageControl;
 }) {
   return (
-    <section className="mt-3 rounded-lg border border-warning/40 bg-warning-soft p-3">
+    <section
+      className="mt-3 scroll-mt-24 rounded-lg border border-warning/40 bg-warning-soft p-3"
+      id="event-absences"
+      tabIndex={pagination ? -1 : undefined}
+    >
       <p className="text-xs font-semibold text-warning">
-        Отсутствуют по уважительной ({new Set(rows.map((r) => r.memberId)).size}) — не отмечаются
-        вручную:
+        Отсутствуют по уважительной ({count ?? new Set(rows.map((r) => r.memberId)).size}) — не
+        отмечаются вручную:
       </p>
       {error && (
         <div role="alert">
@@ -60,6 +73,14 @@ export function EventAbsences({
           </li>
         ))}
       </ul>
+      {pagination && (
+        <Pagination
+          {...pagination}
+          label="Отсутствующие"
+          hideOnSinglePage
+          anchorId="event-absences"
+        />
+      )}
     </section>
   );
 }

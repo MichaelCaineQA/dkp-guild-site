@@ -1,15 +1,4 @@
-import {
-  BadRequestException,
-  Body,
-  Controller,
-  Get,
-  Param,
-  Post,
-  Query,
-  Req,
-  UseGuards,
-} from '@nestjs/common';
-import { AUCTION_LIST_STATUSES, type AuctionListStatus } from '@dkp/shared';
+import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { AuthGuard, type AuthedRequest } from '../auth/auth.guard';
 import { PermissionsGuard, RequirePermission } from '../permissions/permissions.guard';
 import { AuctionsService } from './auctions.service';
@@ -25,20 +14,14 @@ import { AuctionsService } from './auctions.service';
 export class AuctionsController {
   constructor(private readonly auctions: AuctionsService) {}
 
-  /** ?status=OPEN|CLOSED|CANCELLED (по умолчанию OPEN). */
+  /** ?status=OPEN|CLOSED|CANCELLED (по умолчанию OPEN) &limit=&offset= — страница лотов вкладки (#389). */
   @Get()
   @RequirePermission('members.view_roster')
   list(
-    @Query('status') status: string | undefined,
+    @Query() query: Record<string, string>,
     @Req() req: AuthedRequest,
   ): ReturnType<AuctionsService['list']> {
-    if (status !== undefined && !AUCTION_LIST_STATUSES.includes(status as AuctionListStatus)) {
-      throw new BadRequestException('Статус лота — OPEN, CLOSED или CANCELLED');
-    }
-    return this.auctions.list(
-      (status as AuctionListStatus | undefined) ?? 'OPEN',
-      req.session!.user!.memberId,
-    );
+    return this.auctions.list(query, req.session!.user!.memberId);
   }
 
   /**

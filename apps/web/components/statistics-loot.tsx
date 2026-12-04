@@ -15,8 +15,18 @@ import type { StatisticsFilterOptions } from './statistics-filters';
 import { csvPath, type StatisticsFocus } from './statistics-navigation';
 import { useSession } from './session-context';
 import { api } from '../lib/api';
+import { useClientPage } from '../lib/pagination';
 import { CsvButton, formatDkp, moscowDateTime } from './ui/charts';
-import { Badge, Card, Muted, SectionTitle, Table, TextLink } from './ui/index';
+import {
+  Badge,
+  Card,
+  Muted,
+  PageAnchor,
+  Pagination,
+  SectionTitle,
+  Table,
+  TextLink,
+} from './ui/index';
 
 /**
  * Вкладка «Лут» (#222, план 2.8): переключение «Выпало / Получено» по API #216.
@@ -81,6 +91,14 @@ export function StatisticsLootTab({
   // до него, доли остаются от всей выборки — как в срезе интерфейса.
   const itemQuery = focus?.kind === 'lootItem' ? { ...query, itemId: focus.itemId } : query;
 
+  // Таблицы листаются на клиенте (#389): отчёт периода загружен целиком,
+  // выгрузки CSV несят полную выборку; срез предмета открывает первую страницу.
+  const droppedPage = useClientPage(droppedItems, {
+    resetKey: focus?.kind === 'lootItem' ? focus.itemId : '',
+  });
+  const awardsPage = useClientPage(data?.awarded.awards ?? []);
+  const withoutEventAwardsPage = useClientPage(data?.awarded.withoutEvent.members ?? []);
+
   const openEventCard = async (eventId: string) => {
     setEventError(false);
     try {
@@ -141,7 +159,7 @@ export function StatisticsLootTab({
 
       {view === 'dropped' ? (
         <>
-          <Card>
+          <Card id="loot-dropped" focusAnchor>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <SectionTitle className="mb-0">Выпавшие предметы</SectionTitle>
               <span className="flex flex-wrap gap-2">
@@ -168,7 +186,7 @@ export function StatisticsLootTab({
                 </tr>
               </thead>
               <tbody>
-                {droppedItems.map((row) => (
+                {droppedPage.rows.map((row) => (
                   <Fragment key={row.itemId}>
                     <Table.Row
                       onClick={() =>
@@ -193,6 +211,7 @@ export function StatisticsLootTab({
                       <tr>
                         <td colSpan={3} className="border-b border-line bg-surface-muted p-3">
                           <DropDetails
+                            itemId={row.itemId}
                             details={row.details}
                             onOpenEvent={openEventCard}
                             options={options}
@@ -205,12 +224,18 @@ export function StatisticsLootTab({
               </tbody>
             </Table>
             {droppedItems.length === 0 && <Muted>Нет данных за выбранный период</Muted>}
+            <Pagination
+              {...droppedPage.pagination}
+              label="Выпавшие предметы"
+              hideOnSinglePage
+              anchorId="loot-dropped"
+            />
           </Card>
           <WithoutEventDrops report={data} query={query} />
         </>
       ) : (
         <>
-          <Card>
+          <Card id="loot-awards" focusAnchor>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <SectionTitle className="mb-0">Выдачи</SectionTitle>
               <CsvButton path={csvPath('loot', { table: 'awarded' }, query)} label="выдачи лута" />
@@ -231,7 +256,7 @@ export function StatisticsLootTab({
                 </tr>
               </thead>
               <tbody>
-                {data.awarded.awards.map((award) => (
+                {awardsPage.rows.map((award) => (
                   <tr key={award.id}>
                     <Table.Td className="font-medium">
                       <TextLink href={`/profiles/${encodeURIComponent(award.memberId)}`}>
@@ -268,9 +293,15 @@ export function StatisticsLootTab({
               </tbody>
             </Table>
             {data.awarded.awards.length === 0 && <Muted>Нет данных за выбранный период</Muted>}
+            <Pagination
+              {...awardsPage.pagination}
+              label="Выдачи"
+              hideOnSinglePage
+              anchorId="loot-awards"
+            />
           </Card>
 
-          <Card>
+          <Card id="loot-totals" focusAnchor>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
               <SectionTitle className="mb-0">Итоги по получателям</SectionTitle>
               <div className="flex flex-wrap items-center gap-2">
@@ -322,10 +353,12 @@ export function StatisticsLootTab({
                     }))
               }
               cut={awardCut}
+              resetKey={awardCut}
+              anchorId="loot-totals"
             />
           </Card>
 
-          <Card>
+          <Card id="loot-without-event" focusAnchor>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <SectionTitle className="mb-0">Получено без ивента</SectionTitle>
               <CsvButton
@@ -340,26 +373,34 @@ export function StatisticsLootTab({
             {data.awarded.withoutEvent.members.length === 0 ? (
               <Muted>Нет выдач без ивента</Muted>
             ) : (
-              <Table className="mt-3">
-                <thead>
-                  <tr>
-                    <Table.Th>Получатель</Table.Th>
-                    <Table.Th>Предметов</Table.Th>
-                    <Table.Th>Сумма фактических цен</Table.Th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.awarded.withoutEvent.members.map((row) => (
-                    <tr key={row.id}>
-                      <Table.Td className="font-medium">{row.nickname}</Table.Td>
-                      <Table.Td className="tabular-nums">{row.totals.awards}</Table.Td>
-                      <Table.Td className="tabular-nums">
-                        {formatDkp(row.totals.spent)} ДКП
-                      </Table.Td>
+              <>
+                <Table className="mt-3">
+                  <thead>
+                    <tr>
+                      <Table.Th>Получатель</Table.Th>
+                      <Table.Th>Предметов</Table.Th>
+                      <Table.Th>Сумма фактических цен</Table.Th>
                     </tr>
-                  ))}
-                </tbody>
-              </Table>
+                  </thead>
+                  <tbody>
+                    {withoutEventAwardsPage.rows.map((row) => (
+                      <tr key={row.id}>
+                        <Table.Td className="font-medium">{row.nickname}</Table.Td>
+                        <Table.Td className="tabular-nums">{row.totals.awards}</Table.Td>
+                        <Table.Td className="tabular-nums">
+                          {formatDkp(row.totals.spent)} ДКП
+                        </Table.Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+                <Pagination
+                  {...withoutEventAwardsPage.pagination}
+                  label="Получено без ивента"
+                  hideOnSinglePage
+                  anchorId="loot-without-event"
+                />
+              </>
             )}
           </Card>
         </>
@@ -379,62 +420,74 @@ export function StatisticsLootTab({
   );
 }
 
-/** Детали выпадений предмета: ивент на дату дропа, команда, статус лота. */
+/** Детали выпадений предмета: ивент на дату дропа, команда, статус лота, страницами (#389). */
 function DropDetails({
+  itemId,
   details,
   onOpenEvent,
   options,
 }: {
+  itemId: string;
   details: LootDropFact[];
   onOpenEvent: (eventId: string) => void;
   options: StatisticsFilterOptions | null;
 }) {
+  const anchorId = `loot-drops-${itemId}`;
+  const page = useClientPage(details);
   return (
-    <Table>
-      <thead>
-        <tr>
-          <Table.Th>Дата выпадения</Table.Th>
-          <Table.Th>Ивент</Table.Th>
-          <Table.Th>Команда ивента</Table.Th>
-          <Table.Th>Лот</Table.Th>
-        </tr>
-      </thead>
-      <tbody>
-        {details.map((detail) => (
-          <tr key={detail.id}>
-            <Table.Td className="tabular-nums">{moscowDateTime(detail.occurredAt)}</Table.Td>
-            <Table.Td>
-              {detail.eventId ? (
-                <button
-                  type="button"
-                  className="text-accent underline"
-                  onClick={() => onOpenEvent(detail.eventId!)}
-                >
-                  {detail.eventName ?? detail.eventId}
-                </button>
-              ) : (
-                <span className="text-secondary">Без ивента (хранилище)</span>
-              )}
-            </Table.Td>
-            <Table.Td>{teamOfDrop(detail, options)}</Table.Td>
-            <Table.Td>
-              {detail.lotId ? (
-                <>
-                  <TextLink href="/auction">лот</TextLink>
-                  {detail.lotStatus && (
-                    <span className="ml-2 text-secondary">
-                      {LOT_STATUS_LABELS[detail.lotStatus] ?? detail.lotStatus}
-                    </span>
-                  )}
-                </>
-              ) : (
-                <span className="text-secondary">не выставлялся</span>
-              )}
-            </Table.Td>
+    <PageAnchor id={anchorId}>
+      <Table>
+        <thead>
+          <tr>
+            <Table.Th>Дата выпадения</Table.Th>
+            <Table.Th>Ивент</Table.Th>
+            <Table.Th>Команда ивента</Table.Th>
+            <Table.Th>Лот</Table.Th>
           </tr>
-        ))}
-      </tbody>
-    </Table>
+        </thead>
+        <tbody>
+          {page.rows.map((detail) => (
+            <tr key={detail.id}>
+              <Table.Td className="tabular-nums">{moscowDateTime(detail.occurredAt)}</Table.Td>
+              <Table.Td>
+                {detail.eventId ? (
+                  <button
+                    type="button"
+                    className="text-accent underline"
+                    onClick={() => onOpenEvent(detail.eventId!)}
+                  >
+                    {detail.eventName ?? detail.eventId}
+                  </button>
+                ) : (
+                  <span className="text-secondary">Без ивента (хранилище)</span>
+                )}
+              </Table.Td>
+              <Table.Td>{teamOfDrop(detail, options)}</Table.Td>
+              <Table.Td>
+                {detail.lotId ? (
+                  <>
+                    <TextLink href="/auction">лот</TextLink>
+                    {detail.lotStatus && (
+                      <span className="ml-2 text-secondary">
+                        {LOT_STATUS_LABELS[detail.lotStatus] ?? detail.lotStatus}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-secondary">не выставлялся</span>
+                )}
+              </Table.Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+      <Pagination
+        {...page.pagination}
+        label="Факты выпадений"
+        hideOnSinglePage
+        anchorId={anchorId}
+      />
+    </PageAnchor>
   );
 }
 
@@ -453,8 +506,10 @@ function WithoutEventDrops({
   report: LootStatisticsReport;
   query: StatisticsQuery;
 }) {
+  const anchorId = 'loot-without-event-drops';
+  const page = useClientPage(report.dropped.withoutEvent.items);
   return (
-    <Card>
+    <Card id={anchorId} focusAnchor>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <SectionTitle className="mb-0">Выпало без ивента</SectionTitle>
         <CsvButton
@@ -469,22 +524,30 @@ function WithoutEventDrops({
       {report.dropped.withoutEvent.items.length === 0 ? (
         <Muted>Нет выпадений без ивента</Muted>
       ) : (
-        <Table className="mt-3">
-          <thead>
-            <tr>
-              <Table.Th>Предмет</Table.Th>
-              <Table.Th>Количество</Table.Th>
-            </tr>
-          </thead>
-          <tbody>
-            {report.dropped.withoutEvent.items.map((row) => (
-              <tr key={row.itemId}>
-                <Table.Td className="font-medium">{row.itemName}</Table.Td>
-                <Table.Td className="tabular-nums">{row.count}</Table.Td>
+        <>
+          <Table className="mt-3">
+            <thead>
+              <tr>
+                <Table.Th>Предмет</Table.Th>
+                <Table.Th>Количество</Table.Th>
               </tr>
-            ))}
-          </tbody>
-        </Table>
+            </thead>
+            <tbody>
+              {page.rows.map((row) => (
+                <tr key={row.itemId}>
+                  <Table.Td className="font-medium">{row.itemName}</Table.Td>
+                  <Table.Td className="tabular-nums">{row.count}</Table.Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+          <Pagination
+            {...page.pagination}
+            label="Выпало без ивента"
+            hideOnSinglePage
+            anchorId={anchorId}
+          />
+        </>
       )}
     </Card>
   );
@@ -493,34 +556,48 @@ function WithoutEventDrops({
 function AwardTotals({
   rows,
   cut,
+  resetKey,
+  anchorId,
 }: {
   rows: Array<{ id: string; name: string; totals: { awards: number; spent: number } }>;
   cut: AwardCut;
+  /** Смена разреза открывает первую страницу. */
+  resetKey: string;
+  anchorId: string;
 }) {
+  const page = useClientPage(rows, { resetKey });
   return (
-    <Table>
-      <thead>
-        <tr>
-          <Table.Th>{cut === 'members' ? 'Получатель' : 'Команда'}</Table.Th>
-          <Table.Th>Предметов</Table.Th>
-          <Table.Th>Сумма фактических цен</Table.Th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((row) => (
-          <tr key={row.id}>
-            <Table.Td className="font-medium">
-              {cut === 'members' ? (
-                <TextLink href={`/profiles/${encodeURIComponent(row.id)}`}>{row.name}</TextLink>
-              ) : (
-                row.name
-              )}
-            </Table.Td>
-            <Table.Td className="tabular-nums">{row.totals.awards}</Table.Td>
-            <Table.Td className="tabular-nums">{formatDkp(row.totals.spent)} ДКП</Table.Td>
+    <>
+      <Table>
+        <thead>
+          <tr>
+            <Table.Th>{cut === 'members' ? 'Получатель' : 'Команда'}</Table.Th>
+            <Table.Th>Предметов</Table.Th>
+            <Table.Th>Сумма фактических цен</Table.Th>
           </tr>
-        ))}
-      </tbody>
-    </Table>
+        </thead>
+        <tbody>
+          {page.rows.map((row) => (
+            <tr key={row.id}>
+              <Table.Td className="font-medium">
+                {cut === 'members' ? (
+                  <TextLink href={`/profiles/${encodeURIComponent(row.id)}`}>{row.name}</TextLink>
+                ) : (
+                  row.name
+                )}
+              </Table.Td>
+              <Table.Td className="tabular-nums">{row.totals.awards}</Table.Td>
+              <Table.Td className="tabular-nums">{formatDkp(row.totals.spent)} ДКП</Table.Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+      <Pagination
+        {...page.pagination}
+        label={`Итоги полученного: ${cut === 'members' ? 'игроки' : cut === 'packs' ? 'паки' : 'КП'}`}
+        hideOnSinglePage
+        anchorId={anchorId}
+      />
+    </>
   );
 }

@@ -25,10 +25,17 @@ function makeDb(entries: Entry[] = []) {
     dkpEntry: {
       // Один и тот же предикат для findMany и count — как в Prisma
       findMany: async ({ where, orderBy, take, skip }) => {
-        expect(orderBy).toEqual({ createdAt: 'desc' });
+        // список — срезом: новые сверху, при равном времени — по id (как в базе, #389);
+        // балансы читают весь журнал без среза — порядок для суммы не важен
+        const byId = Array.isArray(orderBy);
+        if (byId) expect(orderBy).toEqual([{ createdAt: 'desc' }, { id: 'desc' }]);
         const matches = entries.filter(matchesWhere(where));
         return matches
-          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+          .sort(
+            (a, b) =>
+              b.createdAt.getTime() - a.createdAt.getTime() ||
+              (byId ? b.id.localeCompare(a.id) : 0),
+          )
           .slice(skip, take === undefined ? undefined : skip + take);
       },
       count: async ({ where }) => entries.filter(matchesWhere(where)).length,
@@ -103,6 +110,23 @@ describe('DkpService.list', () => {
     expect((await service.list({ from: '2026-03-01' })).total).toBe(2); // мартовские
     expect((await service.list({ limit: '1' })).entries).toHaveLength(1);
     expect((await service.list({ limit: '1', offset: '1' })).entries[0]!.id).toBe('d-1');
+  });
+
+  it('массовое начисление: записи с одной меткой времени не дублируются между страницами (#389)', async () => {
+    const at = new Date('2026-03-03T17:00:00Z'); // одна метка — как у начисления всему составу
+    const { db } = makeDb(
+      Array.from({ length: 7 }, (_, index) => entry({ id: `b-${index}`, createdAt: at })),
+    );
+    const service = new DkpService(db);
+
+    const pages = [
+      await service.list({ limit: 3 }),
+      await service.list({ limit: 3, offset: 3 }),
+      await service.list({ limit: 3, offset: 6 }),
+    ];
+    expect(pages[0]!.total).toBe(7);
+    const ids = pages.flatMap((page) => page.entries.map((row) => row.id));
+    expect(ids.sort()).toEqual(['b-0', 'b-1', 'b-2', 'b-3', 'b-4', 'b-5', 'b-6']);
   });
 });
 

@@ -56,20 +56,27 @@ export function PageHeader({ title, subtitle }: { title: ReactNode; subtitle?: s
   );
 }
 
-/** Карточка — основной контейнер контента. id — якорь перехода (срезы статистики). */
+/**
+ * Карточка — основной контейнер контента. id — якорь перехода (срезы статистики).
+ * focusAnchor — карточка принимает фокус после смены страницы списка
+ * (Pagination с тем же id) и остаётся под липкой шапкой, а не под ней.
+ */
 export function Card({
   children,
   className = '',
   id,
+  focusAnchor = false,
 }: {
   children: ReactNode;
   className?: string;
   id?: string;
+  focusAnchor?: boolean;
 }) {
   return (
     <section
       id={id}
-      className={`min-w-0 rounded-xl border border-line bg-surface p-4 shadow-card sm:p-6 ${className}`}
+      tabIndex={focusAnchor ? -1 : undefined}
+      className={`min-w-0 rounded-xl border border-line bg-surface p-4 shadow-card sm:p-6 ${focusAnchor ? 'scroll-mt-24 ' : ''}${className}`}
     >
       {children}
     </section>

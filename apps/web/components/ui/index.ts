@@ -21,3 +21,6 @@ export * from './absences';
 export * from './event-summary';
 
 export * from './charts';
+
+export { Pagination, LoadError, PageAnchor } from './pagination';
+export type { PaginationProps } from './pagination';

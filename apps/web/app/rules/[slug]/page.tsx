@@ -14,18 +14,20 @@ import {
 } from '@dkp/shared';
 import { useSession } from '../../../components/session-context';
 import { api } from '../../../lib/api';
+import { pageParams, usePagedQuery } from '../../../lib/pagination';
 import {
   Button,
   Card,
   ErrorText,
   Field,
   Input,
+  LoadError,
   Muted,
   Notice,
   Page,
   PageHeader,
+  Pagination,
   SectionTitle,
-  Select,
 } from '../../../components/ui';
 import { RulesEditor, RulesLayout, RulesMarkdown } from '../../../components/ui/rules';
 
@@ -37,7 +39,6 @@ export default function RulesPage() {
   const allowed = !!user && can(actor, 'members.view_roster');
   const editable = !!user && can(actor, 'rules.edit');
   const [page, setPage] = useState<RulesPageDto | null>(null);
-  const [history, setHistory] = useState<RulesVersionSummary[]>([]);
   const [selected, setSelected] = useState('');
   const [version, setVersion] = useState<RulesVersionDto | null>(null);
   const [editing, setEditing] = useState(false);
@@ -51,6 +52,12 @@ export default function RulesPage() {
   const [conflict, setConflict] = useState(false);
   const validSlug = parsedSlug.success;
   const path = `/rules/${encodeURIComponent(slug)}`;
+  // История версий листается на сервере (#389): новая версия — в начале списка,
+  // поэтому после публикации открывается первая страница.
+  const history = usePagedQuery<RulesVersionSummary>({
+    url: (query) => (allowed && validSlug ? `${path}/versions?${pageParams(query)}` : null),
+    resetKey: String(page?.version ?? 0),
+  });
 
   useEffect(() => {
     if (!allowed || !validSlug) return;
@@ -62,12 +69,9 @@ export default function RulesPage() {
     setMessage('');
     setConflict(false);
     setComment('');
-    Promise.all([api<RulesPageDto>(path), api<RulesVersionSummary[]>(`${path}/versions`)])
-      .then(([current, versions]) => {
-        if (active) {
-          setPage(current);
-          setHistory(versions);
-        }
+    api<RulesPageDto>(path)
+      .then((current) => {
+        if (active) setPage(current);
       })
       .catch((err: { status?: number }) => {
         if (active)
@@ -125,11 +129,8 @@ export default function RulesPage() {
       setComment('');
       setSelected('');
       setMessage(`Опубликована версия ${current.version}`);
-      await api<RulesVersionSummary[]>(`${path}/versions`)
-        .then(setHistory)
-        .catch(() => {
-          setError('Правила опубликованы, но историю обновить не удалось. Обновите страницу.');
-        });
+      // Новая версия встаёт в начало истории — показываем её первую страницу.
+      history.reload();
     } catch (err) {
       if ((err as { status?: number }).status === 409) {
         setError(
@@ -256,23 +257,39 @@ export default function RulesPage() {
             </form>
           </Card>
         )}
-        <Card>
+        <Card id="rules-history" focusAnchor>
           <RulesLayout>
             <SectionTitle>История версий</SectionTitle>
-            <Field label="Версия">
-              <Select
-                value={selected}
-                disabled={busy}
-                onChange={(event) => setSelected(event.target.value)}
-              >
-                <option value="">Выберите версию</option>
-                {history.map((item) => (
-                  <option key={item.version} value={item.version}>
-                    {item.version} · {new Date(item.createdAt).toLocaleString('ru-RU')}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            {history.error && (
+              <LoadError message="Не удалось загрузить историю версий" onRetry={history.reload} />
+            )}
+            {history.loading ? (
+              <p role="status">Загрузка истории…</p>
+            ) : history.error ? null : history.entries.length === 0 ? (
+              <Muted>Прежних версий нет</Muted>
+            ) : (
+              <>
+                <ul className="flex flex-col gap-2">
+                  {history.entries.map((item) => (
+                    <li key={item.version}>
+                      <Button
+                        aria-pressed={selected === String(item.version)}
+                        disabled={busy}
+                        onClick={() => setSelected(String(item.version))}
+                      >
+                        Версия {item.version} · {new Date(item.createdAt).toLocaleString('ru-RU')}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+                <Pagination
+                  {...history.pagination}
+                  label="История версий"
+                  hideOnSinglePage
+                  anchorId="rules-history"
+                />
+              </>
+            )}
             {versionError && <ErrorText>{versionError}</ErrorText>}
             {selected && !version && !versionError && <Muted>Загрузка версии…</Muted>}
             {version && (

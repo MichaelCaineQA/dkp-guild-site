@@ -15,9 +15,20 @@ import type { StatisticsFilterOptions } from './statistics-filters';
 import { csvPath, type StatisticsFocus } from './statistics-navigation';
 import { useSession } from './session-context';
 import { api } from '../lib/api';
+import { useClientPage } from '../lib/pagination';
 import { BarChart, CsvButton, formatAttendancePct, weekLabel } from './ui/charts';
 import { ATTENDANCE_STATUS_LABELS } from './ui/event-summary';
-import { Badge, Card, Muted, Notice, SectionTitle, Table, TextLink } from './ui/index';
+import {
+  Badge,
+  Card,
+  Muted,
+  Notice,
+  PageAnchor,
+  Pagination,
+  SectionTitle,
+  Table,
+  TextLink,
+} from './ui/index';
 
 /**
  * Вкладка «Активность» (#220, план 2.8): участие по типам и режиму, недельная
@@ -102,6 +113,13 @@ export function StatisticsActivityTab({
     }
   }, [focus]);
 
+  // Таблицы листаются на клиенте (#389): отчёт периода загружен целиком,
+  // выгрузки CSV несут полную выборку; срез типа открывает первую страницу.
+  const typeKey = typeFocus?.eventTypeId ?? '';
+  const typePage = useClientPage(byType, { resetKey: typeKey });
+  const memberPage = useClientPage(members, { resetKey: typeKey });
+  const eventPage = useClientPage(events, { resetKey: typeKey });
+
   const openEventCard = async (eventId: string) => {
     setEventError(false);
     try {
@@ -146,33 +164,41 @@ export function StatisticsActivityTab({
             />
           </span>
         </div>
-        <Table>
-          <thead>
-            <tr>
-              <Table.Th>Тип</Table.Th>
-              <Table.Th>Завершено ивентов</Table.Th>
-              <Table.Th>Участия</Table.Th>
-              <Table.Th>Посещено</Table.Th>
-              <Table.Th>Отметки</Table.Th>
-              <Table.Th>Посещаемость</Table.Th>
-            </tr>
-          </thead>
-          <tbody>
-            {byType.map((row) => (
-              <tr key={row.eventTypeId} aria-label={`Активность: ${row.name}`}>
-                <Table.Td className="font-medium">{row.name}</Table.Td>
-                <Table.Td className="tabular-nums">{row.totals.events}</Table.Td>
-                <Table.Td className="tabular-nums">{row.totals.counted}</Table.Td>
-                <Table.Td className="tabular-nums">{row.totals.visited}</Table.Td>
-                <Table.Td className="tabular-nums">{row.totals.checks}</Table.Td>
-                <Table.Td className="tabular-nums">
-                  {formatAttendancePct(row.totals.attendance)}
-                </Table.Td>
+        <PageAnchor id="activity-types">
+          <Table>
+            <thead>
+              <tr>
+                <Table.Th>Тип</Table.Th>
+                <Table.Th>Завершено ивентов</Table.Th>
+                <Table.Th>Участия</Table.Th>
+                <Table.Th>Посещено</Table.Th>
+                <Table.Th>Отметки</Table.Th>
+                <Table.Th>Посещаемость</Table.Th>
               </tr>
-            ))}
-          </tbody>
-        </Table>
-        {byType.length === 0 && <Muted>Нет данных за выбранный период</Muted>}
+            </thead>
+            <tbody>
+              {typePage.rows.map((row) => (
+                <tr key={row.eventTypeId} aria-label={`Активность: ${row.name}`}>
+                  <Table.Td className="font-medium">{row.name}</Table.Td>
+                  <Table.Td className="tabular-nums">{row.totals.events}</Table.Td>
+                  <Table.Td className="tabular-nums">{row.totals.counted}</Table.Td>
+                  <Table.Td className="tabular-nums">{row.totals.visited}</Table.Td>
+                  <Table.Td className="tabular-nums">{row.totals.checks}</Table.Td>
+                  <Table.Td className="tabular-nums">
+                    {formatAttendancePct(row.totals.attendance)}
+                  </Table.Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+          {byType.length === 0 && <Muted>Нет данных за выбранный период</Muted>}
+          <Pagination
+            {...typePage.pagination}
+            label="Активность по типам ивентов"
+            hideOnSinglePage
+            anchorId="activity-types"
+          />
+        </PageAnchor>
         <p className="mt-3 mb-1 text-sm text-secondary">Режим</p>
         <Table>
           <thead>
@@ -273,7 +299,7 @@ export function StatisticsActivityTab({
         </Notice>
       )}
 
-      <Card id="activity-members">
+      <Card id="activity-members" focusAnchor>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <SectionTitle className="mb-0">Игроки</SectionTitle>
           <span className="flex flex-wrap gap-2">
@@ -297,7 +323,7 @@ export function StatisticsActivityTab({
             </tr>
           </thead>
           <tbody>
-            {members.map((row) => (
+            {memberPage.rows.map((row) => (
               <Fragment key={row.id}>
                 <Table.Row
                   onClick={() => setExpandedMember(expandedMember === row.id ? null : row.id)}
@@ -321,39 +347,7 @@ export function StatisticsActivityTab({
                 {expandedMember === row.id && (
                   <tr>
                     <td colSpan={4} className="border-b border-line bg-surface-muted p-3">
-                      <Table>
-                        <thead>
-                          <tr>
-                            <Table.Th>Дата</Table.Th>
-                            <Table.Th>Ивент</Table.Th>
-                            <Table.Th>Тип</Table.Th>
-                            <Table.Th>Режим</Table.Th>
-                            <Table.Th>Итог</Table.Th>
-                            <Table.Th>Отметки</Table.Th>
-                            <Table.Th>Команда на момент ивента</Table.Th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {row.details.map((detail) => (
-                            <tr key={`${row.id}:${detail.eventId}`}>
-                              {/* Дата одиночного ивента — один день Москвы (#254). */}
-                              <Table.Td className="tabular-nums">
-                                {formatMoscowDayShort(detail.startsAt)}
-                              </Table.Td>
-                              <Table.Td>{detail.eventName || detail.eventId}</Table.Td>
-                              <Table.Td>{detail.eventTypeName}</Table.Td>
-                              <Table.Td>{MODE_LABELS[detail.mode]}</Table.Td>
-                              <Table.Td>
-                                {ATTENDANCE_STATUS_LABELS[detail.status] ?? detail.status}
-                              </Table.Td>
-                              <Table.Td className="tabular-nums">{detail.checks}</Table.Td>
-                              <Table.Td>
-                                {teamNameOf(detail.packId, detail.kpId, detail.teamStatus, options)}
-                              </Table.Td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </Table>
+                      <ActivityMemberDetails row={row} options={options} />
                     </td>
                   </tr>
                 )}
@@ -362,9 +356,15 @@ export function StatisticsActivityTab({
           </tbody>
         </Table>
         {members.length === 0 && <Muted>Нет данных за выбранный период</Muted>}
+        <Pagination
+          {...memberPage.pagination}
+          label="Игроки"
+          hideOnSinglePage
+          anchorId="activity-members"
+        />
       </Card>
 
-      <Card id="activity-events">
+      <Card id="activity-events" focusAnchor>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <SectionTitle className="mb-0">Ивенты</SectionTitle>
           <CsvButton
@@ -386,7 +386,7 @@ export function StatisticsActivityTab({
             </tr>
           </thead>
           <tbody>
-            {events.map((row) => (
+            {eventPage.rows.map((row) => (
               <tr key={row.id} aria-label={`Ивент: ${row.name || row.eventTypeName}`}>
                 {/* Дата одиночного ивента — один день Москвы (#254). */}
                 <Table.Td className="tabular-nums">{formatMoscowDayShort(row.startsAt)}</Table.Td>
@@ -413,6 +413,12 @@ export function StatisticsActivityTab({
           </tbody>
         </Table>
         {events.length === 0 && <Muted>Нет данных за выбранный период</Muted>}
+        <Pagination
+          {...eventPage.pagination}
+          label="Ивенты"
+          hideOnSinglePage
+          anchorId="activity-events"
+        />
       </Card>
 
       {openEvent && user && (
@@ -426,6 +432,57 @@ export function StatisticsActivityTab({
         />
       )}
     </div>
+  );
+}
+
+/** Участия игрока: ивенты периода с отметкой и командой, страницами (#389). */
+function ActivityMemberDetails({
+  row,
+  options,
+}: {
+  row: ActivityReport['members'][number];
+  options: StatisticsFilterOptions | null;
+}) {
+  const anchorId = `activity-member-${row.id}`;
+  const page = useClientPage(row.details);
+  return (
+    <PageAnchor id={anchorId}>
+      <Table>
+        <thead>
+          <tr>
+            <Table.Th>Дата</Table.Th>
+            <Table.Th>Ивент</Table.Th>
+            <Table.Th>Тип</Table.Th>
+            <Table.Th>Режим</Table.Th>
+            <Table.Th>Итог</Table.Th>
+            <Table.Th>Отметки</Table.Th>
+            <Table.Th>Команда на момент ивента</Table.Th>
+          </tr>
+        </thead>
+        <tbody>
+          {page.rows.map((detail) => (
+            <tr key={`${row.id}:${detail.eventId}`}>
+              {/* Дата одиночного ивента — один день Москвы (#254). */}
+              <Table.Td className="tabular-nums">{formatMoscowDayShort(detail.startsAt)}</Table.Td>
+              <Table.Td>{detail.eventName || detail.eventId}</Table.Td>
+              <Table.Td>{detail.eventTypeName}</Table.Td>
+              <Table.Td>{MODE_LABELS[detail.mode]}</Table.Td>
+              <Table.Td>{ATTENDANCE_STATUS_LABELS[detail.status] ?? detail.status}</Table.Td>
+              <Table.Td className="tabular-nums">{detail.checks}</Table.Td>
+              <Table.Td>
+                {teamNameOf(detail.packId, detail.kpId, detail.teamStatus, options)}
+              </Table.Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+      <Pagination
+        {...page.pagination}
+        label={`Участия: ${row.nickname}`}
+        hideOnSinglePage
+        anchorId={anchorId}
+      />
+    </PageAnchor>
   );
 }
 

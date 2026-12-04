@@ -36,7 +36,7 @@ let posted: { path: string; body: unknown } | null = null;
 function mockApi(opts: { fail?: boolean } = {}) {
   posted = null;
   vi.mocked(api).mockImplementation(async (path: string, init?: RequestInit) => {
-    if (path === '/items') return ITEMS;
+    if (path === '/items/options') return ITEMS;
     if (path === '/auctions/lot-defaults/i-1') return DEFAULTS;
     if (path === '/auctions' && init?.method === 'POST') {
       if (opts.fail)
@@ -164,7 +164,7 @@ it.each(['Поножи', 'Прочее'])(
     mockApi();
     vi.mocked(api).mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === '/items' && init?.method === 'POST') return ITEMS[0];
-      if (path === '/items') return [];
+      if (path === '/items/options') return [];
       if (path === '/auctions/lot-defaults/i-1') return DEFAULTS;
       throw new Error(`unexpected ${path}`);
     });

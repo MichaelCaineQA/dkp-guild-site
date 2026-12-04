@@ -13,9 +13,10 @@ import {
 import { ReportError, useStatisticsEndpoint } from './statistics-report';
 import type { StatisticsFilterOptions } from './statistics-filters';
 import { csvPath, type StatisticsFocus } from './statistics-navigation';
+import { useClientPage } from '../lib/pagination';
 import { BarChart, CsvButton, formatAttendancePct, weekLabel } from './ui/charts';
 import { ATTENDANCE_STATUS_LABELS, CHECKIN_CODE_LABELS } from './ui/event-summary';
-import { Badge, Card, Muted, SectionTitle, Table } from './ui/index';
+import { Badge, Card, Muted, Pagination, SectionTitle, Table, PageAnchor } from './ui/index';
 
 /**
  * Вкладка «Посещаемость» (#220, план 2.8): разрезы игроки/паки/КП/гильдия,
@@ -64,6 +65,8 @@ export function StatisticsAttendanceTab({
   const report = useStatisticsEndpoint<AttendanceReport>('/statistics/attendance', query);
   const [cut, setCut] = useState<AttendanceCut>('members');
   const [expanded, setExpanded] = useState<string | null>(null);
+  // Строка, которую нужно раскрыть и показать (срез игрока из обзора).
+  const [reveal, setReveal] = useState<string | null>(null);
 
   const weekFocus = focus?.kind === 'week' ? focus : null;
   const memberFocus = focus?.kind === 'attendanceMember' ? focus : null;
@@ -72,7 +75,7 @@ export function StatisticsAttendanceTab({
   useEffect(() => {
     if (memberFocus) {
       setCut('members');
-      setExpanded(memberFocus.memberId);
+      setReveal(memberFocus.memberId);
     }
   }, [memberFocus?.memberId, memberFocus]);
 
@@ -147,6 +150,22 @@ export function StatisticsAttendanceTab({
       .sort(compareAttendanceGroups);
   }, [data, details, cut, options]);
 
+  // Таблица листается на клиенте (#389): отчёт периода загружен целиком,
+  // смена разреза или среза недели открывает первую страницу.
+  const page = useClientPage(rows, {
+    resetKey: `${cut}|${weekFocus?.start ?? ''}|${weekFocus?.end ?? ''}`,
+  });
+  // Раскрываемая строка может стоять не на первой странице — открываем её страницу.
+  const { setOffset, limit } = page;
+  useEffect(() => {
+    if (!reveal || !rows.length) return;
+    setReveal(null);
+    const index = rows.findIndex((row) => row.id === reveal);
+    if (index < 0) return;
+    setOffset(Math.floor(index / limit) * limit);
+    setExpanded(reveal);
+  }, [reveal, rows, setOffset, limit]);
+
   if (report.failed) {
     return (
       <Card>
@@ -168,7 +187,7 @@ export function StatisticsAttendanceTab({
 
   return (
     <div className="space-y-4">
-      <Card>
+      <Card id="attendance-table" focusAnchor>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <SectionTitle className="mb-0">Посещаемость</SectionTitle>
           <div className="flex flex-wrap items-center gap-2">
@@ -227,7 +246,7 @@ export function StatisticsAttendanceTab({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
+            {page.rows.map((row) => (
               <AttendanceTableRow
                 key={row.id}
                 row={row}
@@ -239,6 +258,12 @@ export function StatisticsAttendanceTab({
           </tbody>
         </Table>
         {rows.length === 0 && <Muted>Нет данных за выбранный период</Muted>}
+        <Pagination
+          {...page.pagination}
+          label={`Посещаемость: ${CUTS.find((item) => item.key === cut)?.label ?? cut}`}
+          hideOnSinglePage
+          anchorId="attendance-table"
+        />
       </Card>
 
       <Card>
@@ -313,48 +338,64 @@ function AttendanceTableRow({
       {expanded && (
         <tr>
           <td colSpan={8} className="border-b border-line bg-surface-muted p-3">
-            <p className="mb-2 text-sm text-secondary">
-              Ивенты и принятые отметки ({row.rows.length} пар игрок–ивент)
-            </p>
-            <Table>
-              <thead>
-                <tr>
-                  <Table.Th>Дата</Table.Th>
-                  <Table.Th>Ивент</Table.Th>
-                  <Table.Th>Старт</Table.Th>
-                  <Table.Th>Финал</Table.Th>
-                  <Table.Th>Итог</Table.Th>
-                  <Table.Th>Команда на момент ивента</Table.Th>
-                </tr>
-              </thead>
-              <tbody>
-                {row.rows
-                  .slice()
-                  .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
-                  .map((detail) => (
-                    <tr key={`${detail.eventId}:${detail.memberId}`}>
-                      {/* Дата одиночного ивента — один день Москвы, без диапазона (#254). */}
-                      <Table.Td className="tabular-nums">
-                        {formatMoscowDayShort(detail.startsAt)}
-                      </Table.Td>
-                      <Table.Td>{detail.eventName || detail.eventId}</Table.Td>
-                      <Table.Td>
-                        {CHECKIN_CODE_LABELS[detail.checkinStart ?? 'PENDING'] ?? '—'}
-                      </Table.Td>
-                      <Table.Td>
-                        {CHECKIN_CODE_LABELS[detail.checkinEnd ?? 'PENDING'] ?? '—'}
-                      </Table.Td>
-                      <Table.Td>
-                        {ATTENDANCE_STATUS_LABELS[detail.status] ?? detail.status}
-                      </Table.Td>
-                      <Table.Td>{teamLabel(detail, options)}</Table.Td>
-                    </tr>
-                  ))}
-              </tbody>
-            </Table>
+            <AttendanceDetails row={row} options={options} />
           </td>
         </tr>
       )}
     </>
+  );
+}
+
+/** Детали строки: пары игрок–ивент по времени, страницами (#389). */
+function AttendanceDetails({
+  row,
+  options,
+}: {
+  row: AttendanceRow;
+  options: StatisticsFilterOptions | null;
+}) {
+  const anchorId = `attendance-details-${row.id}`;
+  const sorted = useMemo(
+    () => row.rows.slice().sort((a, b) => a.startsAt.localeCompare(b.startsAt)),
+    [row.rows],
+  );
+  const page = useClientPage(sorted);
+  return (
+    <PageAnchor id={anchorId}>
+      <p className="mb-2 text-sm text-secondary">
+        Ивенты и принятые отметки ({row.rows.length} пар игрок–ивент)
+      </p>
+      <Table>
+        <thead>
+          <tr>
+            <Table.Th>Дата</Table.Th>
+            <Table.Th>Ивент</Table.Th>
+            <Table.Th>Старт</Table.Th>
+            <Table.Th>Финал</Table.Th>
+            <Table.Th>Итог</Table.Th>
+            <Table.Th>Команда на момент ивента</Table.Th>
+          </tr>
+        </thead>
+        <tbody>
+          {page.rows.map((detail) => (
+            <tr key={`${detail.eventId}:${detail.memberId}`}>
+              {/* Дата одиночного ивента — один день Москвы, без диапазона (#254). */}
+              <Table.Td className="tabular-nums">{formatMoscowDayShort(detail.startsAt)}</Table.Td>
+              <Table.Td>{detail.eventName || detail.eventId}</Table.Td>
+              <Table.Td>{CHECKIN_CODE_LABELS[detail.checkinStart ?? 'PENDING'] ?? '—'}</Table.Td>
+              <Table.Td>{CHECKIN_CODE_LABELS[detail.checkinEnd ?? 'PENDING'] ?? '—'}</Table.Td>
+              <Table.Td>{ATTENDANCE_STATUS_LABELS[detail.status] ?? detail.status}</Table.Td>
+              <Table.Td>{teamLabel(detail, options)}</Table.Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+      <Pagination
+        {...page.pagination}
+        label={`Ивенты и отметки: ${row.name}`}
+        hideOnSinglePage
+        anchorId={anchorId}
+      />
+    </PageAnchor>
   );
 }

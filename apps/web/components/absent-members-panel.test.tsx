@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AbsentMembersPanel } from './absent-members-panel';
 import { useSession } from './session-context';
@@ -72,4 +72,40 @@ it('ошибка записи остаётся видимой, кнопку мо
   expect((screen.getByRole('button', { name: 'Увидел' }) as HTMLButtonElement).disabled).toBe(
     false,
   );
+});
+
+it('отсутствующие листаются; заголовок считает всех, отметка на второй странице остаётся на ней (#389)', async () => {
+  session('GUILD_LEADER');
+  const many = Array.from({ length: 25 }, (_, index) => ({
+    ...row,
+    id: `a${index}`,
+    memberId: `m${index}`,
+    memberName: `Игрок ${String(index).padStart(2, '0')}`,
+  }));
+  let seen = false;
+  vi.mocked(api).mockImplementation(async (_path, options) => {
+    if (options?.method === 'POST') {
+      seen = true;
+      return { ok: true };
+    }
+    return many.map((entry) => ({ ...entry, seenBy: seen && entry.id === 'a24' ? ['head'] : [] }));
+  });
+  render(<AbsentMembersPanel eventId="e" eventStartsAt="2027-04-01T00:00:00Z" />);
+
+  expect(await screen.findByText('Игрок 00')).toBeDefined();
+  expect(screen.getByText(/Отсутствуют по уважительной \(25\)/)).toBeDefined();
+  const nav = screen.getByRole('navigation', { name: 'Страницы: Отсутствующие' });
+  expect(nav.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+  fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+
+  // «Увидел» перечитывает список — показанная страница сохраняется
+  const last = (await screen.findByText('Игрок 24')).closest('li')!;
+  fireEvent.click(within(last).getByRole('button', { name: 'Увидел' }));
+  await waitFor(() => expect(api).toHaveBeenCalledWith('/absences/a24/seen', { method: 'POST' }));
+  expect(
+    ((await screen.findByRole('button', { name: '✓ Увидено' })) as HTMLButtonElement).disabled,
+  ).toBe(true);
+  expect(screen.getByText('Игрок 24')).toBeDefined();
+  expect(screen.queryByText('Игрок 00')).toBeNull();
+  expect(screen.getByText(/Отсутствуют по уважительной \(25\)/)).toBeDefined();
 });

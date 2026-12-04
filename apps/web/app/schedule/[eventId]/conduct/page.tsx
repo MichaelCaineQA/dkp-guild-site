@@ -13,6 +13,7 @@ import {
 import { useSession } from '../../../../components/session-context';
 import { createRequestId } from '../../../../lib/request-id';
 import { api } from '../../../../lib/api';
+import { useClientPage } from '../../../../lib/pagination';
 import { AbsentMembersPanel } from '../../../../components/absent-members-panel';
 import { RaidLeadCodePanel } from '../../../../components/checkin-panels';
 import { FINISH_EVENT_COPY, START_EVENT_COPY } from '../../../../components/event-actions';
@@ -29,6 +30,7 @@ import {
   Notice,
   Page,
   PageHeader,
+  Pagination,
   SectionTitle,
   Stack,
 } from '../../../../components/ui';
@@ -89,6 +91,12 @@ export default function ConductPage() {
   useEffect(() => {
     if (!loading && (user?.memberId || user?.isAdmin)) void load();
   }, [loading, user, load]);
+  // Чек-лист и подготовленные корректировки листаются по страницам (#389).
+  // Черновик корректировок хранится в состоянии страницы: смена страницы
+  // таблицы и перечитывание списка его не трогают, а строка корректировки
+  // ищется по memberId — не по позиции в таблице.
+  const checklist = useClientPage(rows);
+  const corrections = useClientPage(actions);
   if (loading) return <Page>Загрузка…</Page>;
   if (!user || (!user.memberId && !user.isAdmin))
     return (
@@ -196,7 +204,7 @@ export default function ConductPage() {
           canManage={allowed}
           canDecide={canDecideLotOutcome(user)}
         />
-        <Card>
+        <Card id="conduct-checklist" focusAnchor>
           <SectionTitle>Чек-лист участников</SectionTitle>
           <p className="mb-2 text-sm text-secondary">
             Присутствие: {stats('PRESENT')} участвовали · {stats('LATE')} опоздали ·{' '}
@@ -211,15 +219,21 @@ export default function ConductPage() {
             Обновить список
           </Button>
           <EventSummaryTable
-            rows={rows}
+            rows={checklist.rows}
             actions={actions}
             canEdit={canEdit}
             locked={locked}
             onEdit={(row, kind) => setEditing({ row, kind })}
           />
+          <Pagination
+            {...checklist.pagination}
+            label="Чек-лист участников"
+            hideOnSinglePage
+            anchorId="conduct-checklist"
+          />
         </Card>
         {(canEdit || attempt) && (
-          <Card>
+          <Card id="conduct-corrections" focusAnchor>
             <SectionTitle>Подготовленные корректировки ({actions.length})</SectionTitle>
             <Muted>
               ДКП за код рассчитываются по настройкам гильдии. Записи журнала не переписываются.
@@ -227,25 +241,36 @@ export default function ConductPage() {
             </Muted>
             {actions.length === 0 && <p className="mt-2">Корректировок пока нет</p>}
             <ol className="my-3 flex flex-col gap-2">
-              {actions.map((action, index) => (
-                <li
-                  key={index}
-                  className="flex flex-wrap items-center justify-between gap-2 text-sm"
-                >
-                  <span>
-                    {rows.find((row) => row.memberId === action.memberId)?.memberName ?? 'Участник'}
-                    : {describeSummaryAction(action)}
-                  </span>
-                  <Button
-                    disabled={locked}
-                    aria-label={`Убрать корректировку ${index + 1}`}
-                    onClick={() => setActions((prev) => prev.filter((_, i) => i !== index))}
+              {corrections.rows.map((action, position) => {
+                // номер и позиция в черновике — от начала списка, а не страницы
+                const index = corrections.offset + position;
+                return (
+                  <li
+                    key={index}
+                    className="flex flex-wrap items-center justify-between gap-2 text-sm"
                   >
-                    Убрать
-                  </Button>
-                </li>
-              ))}
+                    <span>
+                      {rows.find((row) => row.memberId === action.memberId)?.memberName ??
+                        'Участник'}
+                      : {describeSummaryAction(action)}
+                    </span>
+                    <Button
+                      disabled={locked}
+                      aria-label={`Убрать корректировку ${index + 1}`}
+                      onClick={() => setActions((prev) => prev.filter((_, i) => i !== index))}
+                    >
+                      Убрать
+                    </Button>
+                  </li>
+                );
+              })}
             </ol>
+            <Pagination
+              {...corrections.pagination}
+              label="Подготовленные корректировки"
+              hideOnSinglePage
+              anchorId="conduct-corrections"
+            />
             {failure && (
               <div role="alert">
                 <ErrorText>{failure}</ErrorText>

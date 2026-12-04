@@ -9,6 +9,7 @@ export const adminDkpGrantSchema = z
   })
   .strict();
 import { DKP_ENTRY_TYPES } from './domain';
+import { paginationFields } from './pagination';
 
 /**
  * Журнал ДКП (issue #12, план 2.2, решение №4): публичная прозрачность —
@@ -23,8 +24,7 @@ export const dkpQuerySchema = z.object({
   type: z.enum(DKP_ENTRY_TYPES).optional(),
   from: z.coerce.date().optional(),
   to: z.coerce.date().optional(),
-  limit: z.coerce.number().int().min(1).max(200).default(50),
-  offset: z.coerce.number().int().min(0).default(0),
+  ...paginationFields(200, 50),
 });
 export type DkpQuery = z.infer<typeof dkpQuerySchema>;
 

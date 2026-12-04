@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { paginationFields } from './pagination';
 
 export const auditQuerySchema = z
   .object({
@@ -11,8 +12,7 @@ export const auditQuerySchema = z
     action: z.string().min(1).max(100).optional(),
     from: z.coerce.date().optional(),
     to: z.coerce.date().optional(),
-    limit: z.coerce.number().int().min(1).max(100).default(50),
-    offset: z.coerce.number().int().min(0).default(0),
+    ...paginationFields(100, 50),
   })
   .refine((query) => !query.system || !query.actorMemberId, { message: 'Выберите одного автора' })
   .refine((query) => !query.from || !query.to || query.from <= query.to, {

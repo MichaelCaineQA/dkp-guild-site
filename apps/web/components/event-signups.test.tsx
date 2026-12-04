@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventSignups } from './event-signups';
 import { api } from '../lib/api';
@@ -223,6 +223,43 @@ describe('карточка набора добровольного ивента 
     await waitFor(() =>
       expect(api).toHaveBeenCalledWith('/events/ev-1/signups/m-2', { method: 'DELETE' }),
     );
+  });
+
+  it('записавшиеся листаются; занятые места — по всему набору, уборка на последней странице оставляет существующую (#389)', async () => {
+    const state = signups({
+      limit: null,
+      takenCount: 21,
+      signups: Array.from({ length: 21 }, (_, index) => ({
+        id: `s-${index}`,
+        memberId: `m-${index}`,
+        nickname: `Игрок ${String(index).padStart(2, '0')}`,
+        createdById: null,
+        createdAt: '',
+      })),
+    });
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      if (path === `/events/${event.id}`) return { ...event, signups: state };
+      if (path === '/members') return roster;
+      if (init?.method === 'DELETE') {
+        state.signups = state.signups.filter((entry) => entry.memberId !== 'm-20');
+        state.takenCount -= 1;
+        return { ok: true };
+      }
+      return { ok: true };
+    });
+    render(<EventSignups event={event} canManage onChanged={vi.fn()} />);
+
+    const nav = await screen.findByRole('navigation', { name: 'Страницы: Записавшиеся' });
+    expect(nav.textContent).toContain('1–20 из 21 · Страница 1 из 2');
+    expect(screen.getByText('Записано: 21')).toBeDefined();
+    fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Убрать из набора: Игрок 20' }));
+
+    // 20 игроков уместились на одну страницу — показана она
+    expect(await screen.findByRole('link', { name: 'Игрок 00' })).toBeDefined();
+    expect(screen.queryByRole('link', { name: 'Игрок 20' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Страницы: Записавшиеся' })).toBeNull();
+    expect(screen.getByText('Записано: 20')).toBeDefined();
   });
 
   it('после завершения состав сохранён только для чтения', async () => {

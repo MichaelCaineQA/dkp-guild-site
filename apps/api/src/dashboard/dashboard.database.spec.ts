@@ -1,5 +1,5 @@
 import { AuctionsService, type AuctionsDb } from '../auctions/auctions.service';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, type AbsenceStatus } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { DashboardService } from './dashboard.service';
 import { AuditService, type AuditDb } from '../audit/audit.service';
@@ -116,5 +116,92 @@ suite('Дашборд: PostgreSQL, границы дня и приватност
     const officer = await service.get({ rank: 'OFFICER', memberId }, now);
     expect(officer.team?.members[0]).not.toHaveProperty('gearScore');
     expect(await db.dkpEntry.count({ where: { memberId } })).toBe(0);
+  });
+  it('виджет отсутствий: ближайшие активные заявки игрока — идущие сейчас первыми, до трёх', async () => {
+    const hour = 3_600_000;
+    const day = 24 * hour;
+    const at = (shift: number) => new Date(now.getTime() + shift);
+    const own = (
+      reason: string,
+      dateFrom: Date,
+      dateTo: Date,
+      extra: { status?: AbsenceStatus; eventId?: string } = {},
+    ) =>
+      db.absence.create({
+        data: { memberId, reason, dateFrom, dateTo, status: 'ACTIVE', ...extra },
+      });
+    const schedule = (name: string, startsAt: Date, endsAt: Date) =>
+      db.event.create({
+        data: {
+          name,
+          eventTypeId: typeId,
+          mode: 'PVE',
+          startsAt,
+          endsAt,
+          raidLeadId: memberId,
+          dkpReward: 10,
+        },
+      });
+    const other = await db.member.create({
+      data: { nickname: 'dashboard-' + randomUUID().slice(0, 8) },
+    });
+    // Ивенты заявок: один позже переносится на другие сутки, другой — в прошлое.
+    const moved = await schedule('Перенос', at(2 * day), at(2 * day + hour));
+    const earlier = await schedule('Раньше', at(hour), at(2 * hour));
+    try {
+      // Каждая исключённая заявка без своего условия встала бы в начало выдачи.
+      await Promise.all([
+        own('закончилась', at(-5 * hour), at(-hour)),
+        own('отменена', at(hour / 2), at(hour), { status: 'CANCELLED' }),
+        own('ивент прошёл', at(hour), at(2 * hour), { eventId: earlier.id }),
+        own('идёт сейчас', at(-hour), at(hour)),
+        own('завтра', at(day), at(day + 2 * hour)),
+        own('на перенесённый ивент', at(2 * day), at(2 * day + hour), { eventId: moved.id }),
+        own('через неделю', at(7 * day), at(7 * day + hour)),
+        own('через месяц', at(30 * day), at(30 * day + hour)),
+      ]);
+      await db.event.update({
+        where: { id: earlier.id },
+        data: { startsAt: at(-2 * day), endsAt: at(-day) },
+      });
+      await db.event.update({
+        where: { id: moved.id },
+        data: { startsAt: at(3 * day), endsAt: at(3 * day + hour) },
+      });
+      await db.absence.create({
+        data: {
+          memberId: other.id,
+          reason: 'чужая заявка',
+          dateFrom: at(-hour),
+          dateTo: at(hour),
+        },
+      });
+      const rows = await service.absences({ rank: 'MEMBER', memberId }, now);
+      expect(rows.map((row) => row.reason)).toEqual([
+        'идёт сейчас',
+        'завтра',
+        'на перенесённый ивент',
+      ]);
+      expect(rows[0]).toMatchObject({
+        memberId,
+        eventId: null,
+        eventName: null,
+        dateFrom: at(-hour),
+        dateTo: at(hour),
+        allDay: false,
+        status: 'ACTIVE',
+        seenBy: [],
+      });
+      // Период и название заявки на ивент — от ивента после переноса.
+      expect(rows[2]).toMatchObject({
+        eventId: moved.id,
+        eventName: 'Перенос',
+        dateFrom: at(3 * day),
+        dateTo: at(3 * day + hour),
+      });
+    } finally {
+      await db.absence.deleteMany({ where: { memberId: { in: [memberId, other.id] } } });
+      await db.member.delete({ where: { id: other.id } });
+    }
   });
 });

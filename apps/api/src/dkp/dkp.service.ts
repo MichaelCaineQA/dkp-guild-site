@@ -22,7 +22,8 @@ export interface DkpDb {
         createdAt?: { gte?: Date; lte?: Date };
         member?: { blockedAt?: null };
       };
-      orderBy: { createdAt: 'desc' };
+      /** Журнал — новые сверху; id в конце: записи одного начисления не прыгают между страницами (#389). */
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] | { createdAt: 'desc' };
       take?: number;
       skip: number;
     }): Promise<
@@ -62,7 +63,9 @@ export class DkpService {
     const [rows, total] = await Promise.all([
       this.db.dkpEntry.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        // id в конце сортировки: массовые начисления получают одну метку времени —
+        // без второго ключа такие строки дублируются и пропадают между страницами
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: filters.limit,
         skip: filters.offset,
       }),

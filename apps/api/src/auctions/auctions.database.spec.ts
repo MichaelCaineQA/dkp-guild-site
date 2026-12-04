@@ -115,7 +115,7 @@ suite('AuctionsService: PostgreSQL', () => {
     });
     await makeLot({ endsAt: new Date(Date.now() + 7_200_000) });
 
-    const rows = await service.list('OPEN', memberId);
+    const rows = (await service.list({ status: 'OPEN', limit: 100 }, memberId)).entries;
     const mine = rows.find((row) => row.id === soon.id)!;
     expect(rows.map((row) => row.endsAt).slice(0, 2)).toEqual([
       rows[0]!.endsAt,
@@ -150,11 +150,63 @@ suite('AuctionsService: PostgreSQL', () => {
       data: { auctionId: closed.id, winnerId: otherId, finalPrice: 200, markupPct: 0 },
     });
 
-    const rows = await service.list('CLOSED', null);
+    const rows = (await service.list({ status: 'CLOSED', limit: 100 }, null)).entries;
     const row = rows.find((item) => item.id === closed.id)!;
     // завершён до появления отметки о передаче (#388): автор и время не выдумываются
     expect(row.winner).toMatchObject({ finalPrice: 200, handedOffAt: null, handedOffBy: null });
     expect(row.status).toBe('CLOSED');
+  });
+
+  // Постраничный список (#389): настоящий skip/take и порядок групп вкладки.
+  it('страницы лотов: без пропусков и дублей, порядок вкладки сохраняется между страницами', async () => {
+    const base = Date.parse('2026-11-10T18:00:00Z');
+    const stamp = (lotId: string, seconds: number) =>
+      db.auction.update({
+        where: { id: lotId },
+        data: { createdAt: new Date(base + seconds * 1000) },
+      });
+    const awaiting: string[] = [];
+    for (let index = 0; index < 3; index += 1) {
+      const lot = await makeLot({ status: 'PENDING_HANDOFF' });
+      await stamp(lot.id, index);
+      awaiting.push(lot.id);
+    }
+    const done: string[] = [];
+    for (let index = 0; index < 12; index += 1) {
+      const lot = await makeLot({ status: 'CLOSED' });
+      await stamp(lot.id, 100 + index);
+      done.push(lot.id);
+    }
+
+    // Чужие лоты в общей базе не мешают: собираем вкладку до конца и смотрим свои.
+    const collect = async (status: 'OPEN' | 'CLOSED', mine: string[]) => {
+      const limit = 7;
+      const collected: string[] = [];
+      let total = -1;
+      for (let page = 0; page < 2000; page += 1) {
+        const result = await service.list({ status, limit, offset: page * limit });
+        total = result.total;
+        expect(result.entries.length).toBeLessThanOrEqual(limit);
+        collected.push(...result.entries.map((row) => row.id));
+        if (collected.length >= total) break;
+      }
+      expect(collected).toHaveLength(total);
+      expect(new Set(collected).size).toBe(total);
+      return collected.filter((id) => mine.includes(id));
+    };
+
+    expect(await collect('CLOSED', [...awaiting, ...done])).toEqual([
+      ...[...awaiting].reverse(),
+      ...[...done].reverse(),
+    ]);
+
+    const open: string[] = [];
+    for (let index = 0; index < 12; index += 1) {
+      const lot = await makeLot({ endsAt: new Date(Date.now() + 3_600_000 + index * 60_000) });
+      await stamp(lot.id, 200 + index);
+      open.push(lot.id);
+    }
+    expect(await collect('OPEN', open)).toEqual(open);
   });
 
   // Лут-лог (issue #99): приёмка на настоящей PostgreSQL.

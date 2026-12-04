@@ -51,6 +51,9 @@ const inputs: Record<string, unknown> = {
   LootStatisticsReport: shared.lootStatisticsReportSchema,
   GearScoreStatisticsReport: shared.gearScoreStatisticsReportSchema,
   AuctionsQuery: shared.auctionsQuerySchema,
+  AbsencesQuery: shared.absencesQuerySchema,
+  ItemsQuery: shared.itemsQuerySchema,
+  RulesVersionsQuery: shared.rulesVersionsQuerySchema,
   ParticipationInput: shared.participationInputSchema,
   SubmitCheckIn: shared.submitCheckInSchema,
   SetAttendance: shared.setAttendanceSchema,
@@ -331,6 +334,7 @@ export const schemas: Record<string, SchemaObject> = {
         'Победитель после окончания торгов; null — торги идут, лот без победителя или отменён.',
     },
   }),
+  AuctionListPage: object({ entries: array(ref('AuctionListRow')), total: num }),
   DashboardMyAuction: object({
     lotId: str,
     itemName: str,
@@ -618,6 +622,7 @@ export const schemas: Record<string, SchemaObject> = {
     status: str,
     seenBy: array(str),
   }),
+  AbsencePage: object({ entries: array(ref('Absence')), total: num }),
   EventAbsence: object({
     id: str,
     memberId: str,
@@ -752,6 +757,7 @@ export const schemas: Record<string, SchemaObject> = {
     updatedAt: date,
   }),
   RulesVersionSummary: object({ version: num, createdAt: date }),
+  RulesVersionPage: object({ entries: array(ref('RulesVersionSummary')), total: num }),
   RulesVersion: object({
     id: str,
     pageSlug: enumeration(shared.RULES_SLUGS),
@@ -820,6 +826,16 @@ export const schemas: Record<string, SchemaObject> = {
     lotsCount: {
       type: 'integer',
       description: 'Сколько раз предмет выставлялся лотами; занятый предмет не удаляется.',
+    },
+  }),
+  ItemPage: object({ entries: array(ref('Item')), total: num }),
+  ItemOption: object({
+    id: str,
+    name: str,
+    rarity: nullable(str),
+    isArchboss: {
+      type: 'boolean',
+      description: 'Отметка «Архибосс» (#208): желаемое архибосс-оружие выбирается по ней.',
     },
   }),
 };

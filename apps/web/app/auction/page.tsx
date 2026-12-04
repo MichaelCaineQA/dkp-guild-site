@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ITEM_RARITIES,
   ITEM_SLOTS,
@@ -18,6 +18,7 @@ import { AuctionLots } from '../../components/auction-lots';
 import { LootLog } from '../../components/loot-log';
 import { useSession } from '../../components/session-context';
 import { api } from '../../lib/api';
+import { usePagedQuery } from '../../lib/pagination';
 import {
   Badge,
   Button,
@@ -26,10 +27,12 @@ import {
   ErrorText,
   Field,
   Input,
+  LoadError,
   Modal,
   Muted,
   Page,
   PageHeader,
+  Pagination,
   PanelTabs,
   SectionTitle,
   Select,
@@ -44,6 +47,9 @@ const TABS: Array<TabItem<Tab>> = [
   { key: 'log', label: 'Лут-лог' },
   { key: 'items', label: 'Справочник предметов' },
 ];
+
+/** Предметов на странице справочника (#389). */
+const ITEM_PAGE_SIZE = 50;
 
 interface ItemFormState {
   id: string | null;
@@ -82,10 +88,9 @@ function errorMessage(error: unknown, fallback: string): string {
 export default function AuctionPage() {
   const { user, loading: sessionLoading } = useSession();
   const [tab, setTab] = useState<Tab>('lots');
-  const [items, setItems] = useState<ItemRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  // Поиск уходит на сервер с отступом в 300 мс — по каждому нажатию клавиши запроса нет.
+  const [needle, setNeedle] = useState('');
   const [form, setForm] = useState<ItemFormState | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -103,6 +108,11 @@ export default function AuctionPage() {
   const canDecideLot = user ? canDecideLotOutcome(user) : false;
   // Отметить факт передачи предмета лота в ожидании выдачи — Глава/Админ/Офицер (#388)
   const canConfirmHandoff = user ? can(user, 'auctions.confirm_handoff') : false;
+
+  useEffect(() => {
+    const timer = setTimeout(() => setNeedle(search.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   // Глубокая ссылка из профиля: ?loot-member=<id> сразу открывает лут-лог
   useEffect(() => {
@@ -125,28 +135,23 @@ export default function AuctionPage() {
     };
   }, [user]);
 
-  const load = useCallback(async () => {
-    try {
-      setItems(await api<ItemRow[]>('/items'));
-      setError(null);
-    } catch {
-      setError('Не удалось загрузить справочник предметов');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!sessionLoading && (user?.memberId || user?.isAdmin)) {
-      void load();
-    }
-  }, [sessionLoading, user, load]);
-
-  const visible = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    if (!needle) return items;
-    return items.filter((item) => item.name.toLowerCase().includes(needle));
-  }, [items, search]);
+  // Справочник листается на сервере (#389): страницы и поиск по названию —
+  // в базе; пока вкладка не открыта, запросов нет.
+  const allowed = !!user && (!!user.memberId || !!user.isAdmin);
+  const catalog = usePagedQuery<ItemRow>({
+    url: (page) => {
+      if (tab !== 'items' || sessionLoading || !allowed) return null;
+      const params = new URLSearchParams({
+        limit: String(page.limit),
+        offset: String(page.offset),
+      });
+      if (needle) params.set('q', needle);
+      return `/items?${params}`;
+    },
+    resetKey: needle,
+    limit: ITEM_PAGE_SIZE,
+  });
+  const { entries: visible, loading, error, reload } = catalog;
 
   if (sessionLoading) {
     return <Page>Загрузка…</Page>;
@@ -215,7 +220,7 @@ export default function AuctionPage() {
         await api('/items', { method: 'POST', body: JSON.stringify(payload) });
       }
       setForm(null);
-      await load();
+      reload();
     } catch (err) {
       setFormError(errorMessage(err, 'Не удалось сохранить предмет'));
     } finally {
@@ -232,9 +237,8 @@ export default function AuctionPage() {
         method: 'DELETE',
         body: JSON.stringify({ comment: deleteComment.trim() }),
       });
-      setItems((current) => current.filter((item) => item.id !== itemToDelete.id));
       setItemToDelete(null);
-      await load();
+      reload();
     } catch (err) {
       setDeleteError(errorMessage(err, 'Не удалось удалить предмет'));
     } finally {
@@ -251,7 +255,8 @@ export default function AuctionPage() {
         value={tab}
         onChange={(key) => {
           setTab(key);
-          if (key === 'items') void load();
+          // справочник перечитывается при каждом возвращении на вкладку
+          if (key === 'items') reload();
         }}
         label="Разделы аукциона"
       >
@@ -267,11 +272,12 @@ export default function AuctionPage() {
           ) : key === 'log' ? (
             <LootLog />
           ) : (
-            <Card>
+            <Card id="items-catalog" focusAnchor>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <SectionTitle>Справочник предметов</SectionTitle>
                 <div className="flex flex-wrap items-center gap-3">
                   <Input
+                    type="search"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Поиск по названию"
@@ -280,74 +286,84 @@ export default function AuctionPage() {
                   {canManage && <Button onClick={openCreate}>Добавить предмет</Button>}
                 </div>
               </div>
-              {error && <ErrorText>{error}</ErrorText>}
+              {error && (
+                <LoadError message="Не удалось загрузить справочник предметов" onRetry={reload} />
+              )}
               {loading ? (
-                <Muted>Загрузка…</Muted>
-              ) : (
-                <Table>
-                  <thead>
-                    <tr>
-                      <Table.Th>Название</Table.Th>
-                      {canManage && <Table.Th>Действия</Table.Th>}
-                      <Table.Th>Редкость</Table.Th>
-                      <Table.Th>Архибосс</Table.Th>
-                      <Table.Th>Слот</Table.Th>
-                      <Table.Th>Кому нужна</Table.Th>
-                      <Table.Th>Стартовая цена</Table.Th>
-                      <Table.Th>Лотов</Table.Th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {visible.map((item) => (
-                      <tr key={item.id}>
-                        <Table.Td className="font-medium">{item.name}</Table.Td>
-                        {canManage && (
+                <p role="status">Загрузка…</p>
+              ) : error ? null : (
+                <>
+                  <Table>
+                    <thead>
+                      <tr>
+                        <Table.Th>Название</Table.Th>
+                        {canManage && <Table.Th>Действия</Table.Th>}
+                        <Table.Th>Редкость</Table.Th>
+                        <Table.Th>Архибосс</Table.Th>
+                        <Table.Th>Слот</Table.Th>
+                        <Table.Th>Кому нужна</Table.Th>
+                        <Table.Th>Стартовая цена</Table.Th>
+                        <Table.Th>Лотов</Table.Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visible.map((item) => (
+                        <tr key={item.id}>
+                          <Table.Td className="font-medium">{item.name}</Table.Td>
+                          {canManage && (
+                            <Table.Td>
+                              <Button onClick={() => openEdit(item)}>Изменить</Button>{' '}
+                              {item.lotsCount > 0 ? (
+                                <Muted>Удаление недоступно из-за связи с лотами</Muted>
+                              ) : (
+                                <Button
+                                  onClick={() => {
+                                    setDeleteComment('');
+                                    setDeleteError(null);
+                                    setItemToDelete(item);
+                                  }}
+                                >
+                                  Удалить
+                                </Button>
+                              )}
+                            </Table.Td>
+                          )}
+                          <Table.Td>{item.rarity ?? <Muted>—</Muted>}</Table.Td>
                           <Table.Td>
-                            <Button onClick={() => openEdit(item)}>Изменить</Button>{' '}
-                            {item.lotsCount > 0 ? (
-                              <Muted>Удаление недоступно из-за связи с лотами</Muted>
+                            {item.isArchboss ? (
+                              <Badge tone="accent">Архибосс</Badge>
                             ) : (
-                              <Button
-                                onClick={() => {
-                                  setDeleteComment('');
-                                  setDeleteError(null);
-                                  setItemToDelete(item);
-                                }}
-                              >
-                                Удалить
-                              </Button>
+                              <Muted>—</Muted>
                             )}
                           </Table.Td>
-                        )}
-                        <Table.Td>{item.rarity ?? <Muted>—</Muted>}</Table.Td>
-                        <Table.Td>
-                          {item.isArchboss ? (
-                            <Badge tone="accent">Архибосс</Badge>
-                          ) : (
-                            <Muted>—</Muted>
-                          )}
-                        </Table.Td>
-                        <Table.Td>{item.slot ?? <Muted>—</Muted>}</Table.Td>
-                        <Table.Td>
-                          <Badge tone={item.targetRoles.includes('ALL') ? 'neutral' : 'accent'}>
-                            {formatTargetRoles(item.targetRoles)}
-                          </Badge>
-                        </Table.Td>
-                        <Table.Td className="tabular-nums">
-                          {item.defaultStartPrice ?? <Muted>0</Muted>}
-                        </Table.Td>
-                        <Table.Td className="tabular-nums">{item.lotsCount}</Table.Td>
-                      </tr>
-                    ))}
-                    {visible.length === 0 && (
-                      <tr>
-                        <Table.Td colSpan={canManage ? 8 : 7}>
-                          <Muted>{search ? 'Ничего не найдено' : 'Справочник пока пуст'}</Muted>
-                        </Table.Td>
-                      </tr>
-                    )}
-                  </tbody>
-                </Table>
+                          <Table.Td>{item.slot ?? <Muted>—</Muted>}</Table.Td>
+                          <Table.Td>
+                            <Badge tone={item.targetRoles.includes('ALL') ? 'neutral' : 'accent'}>
+                              {formatTargetRoles(item.targetRoles)}
+                            </Badge>
+                          </Table.Td>
+                          <Table.Td className="tabular-nums">
+                            {item.defaultStartPrice ?? <Muted>0</Muted>}
+                          </Table.Td>
+                          <Table.Td className="tabular-nums">{item.lotsCount}</Table.Td>
+                        </tr>
+                      ))}
+                      {visible.length === 0 && (
+                        <tr>
+                          <Table.Td colSpan={canManage ? 8 : 7}>
+                            <Muted>{needle ? 'Ничего не найдено' : 'Справочник пока пуст'}</Muted>
+                          </Table.Td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </Table>
+                  <Pagination
+                    {...catalog.pagination}
+                    label="Предметы справочника"
+                    hideOnSinglePage
+                    anchorId="items-catalog"
+                  />
+                </>
               )}
             </Card>
           )

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AttendanceDetail, AttendanceReport } from '@dkp/shared';
 import { StatisticsAttendanceTab } from './statistics-attendance';
@@ -258,4 +258,70 @@ it('недельный график показывает проценты и и�
   renderTab();
   await screen.findByRole('img', { name: 'Посещаемость по неделям, процентов' });
   expect(screen.getAllByText('1 дек – 7 дек').length).toBeGreaterThan(0);
+});
+
+/** Счёт игроков с уникальными именами: у каждого одна пара с «Ивент N». */
+function manyMembers(count: number): AttendanceDetail[] {
+  return Array.from({ length: count }, (_, index) => ({
+    ...detailsFixture()[0]!,
+    eventId: `e${index}`,
+    eventName: `Ивент ${index}`,
+    memberId: `m${index}`,
+    nickname: `Игрок ${index}`,
+  }));
+}
+
+it('таблица листается; срез игрока из обзора открывает его страницу и раскрывает строку (#389)', async () => {
+  renderTab(manyMembers(25));
+  const nav = await screen.findByRole('navigation', { name: 'Страницы: Посещаемость: Игроки' });
+  expect(nav.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+  fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+  expect(nav.textContent).toContain('21–25 из 25 · Страница 2 из 2');
+  const secondPage = screen.getAllByRole('row', { name: /Детали: Игрок/ });
+  expect(secondPage).toHaveLength(5);
+  const target = /Детали: Игрок (\d+)/.exec(secondPage[0]!.getAttribute('aria-label')!)![1]!;
+
+  // Игрок со второй страницы: срез открывает именно её страницу, строка раскрыта.
+  cleanup();
+  renderTab(manyMembers(25), {
+    kind: 'attendanceMember',
+    memberId: `m${target}`,
+    nickname: `Игрок ${target}`,
+  });
+  // Страница раскрываемой строки известна только после загрузки отчёта.
+  await screen.findByText('Ивенты и принятые отметки (1 пар игрок–ивент)');
+  const focusedNav = screen.getByRole('navigation', { name: 'Страницы: Посещаемость: Игроки' });
+  expect(focusedNav.textContent).toContain('21–25 из 25 · Страница 2 из 2');
+  expect(
+    screen.getByRole('button', { name: `Детали: Игрок ${target}` }).getAttribute('aria-expanded'),
+  ).toBe('true');
+});
+
+it('детали строки листаются и считают все пары; смена разреза открывает первую страницу (#389)', async () => {
+  renderTab(manyMembers(25));
+  const nav = await screen.findByRole('navigation', { name: 'Страницы: Посещаемость: Игроки' });
+  fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+
+  // В гильдии одна строка: таблица умещается, навигации нет.
+  fireEvent.click(screen.getByRole('button', { name: 'Гильдия' }));
+  const guildRow = await screen.findByRole('row', { name: /Детали: Гильдия/ });
+  expect(screen.queryByRole('navigation', { name: 'Страницы: Посещаемость: Игроки' })).toBeNull();
+  fireEvent.click(guildRow);
+
+  const detailsNav = await screen.findByRole('navigation', {
+    name: 'Страницы: Ивенты и отметки: Гильдия',
+  });
+  expect(detailsNav.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+  expect(screen.getByText('Ивенты и принятые отметки (25 пар игрок–ивент)')).toBeDefined();
+  fireEvent.click(within(detailsNav).getByRole('button', { name: 'Далее' }));
+
+  expect(detailsNav.textContent).toContain('Страница 2 из 2');
+  expect(screen.getByText('Ивент 24')).toBeDefined();
+  expect(screen.queryByText('Ивент 0')).toBeNull();
+
+  // Возврат к игрокам — первая страница, а не оставленная вторая.
+  fireEvent.click(screen.getByRole('button', { name: 'Игроки' }));
+  expect(
+    screen.getByRole('navigation', { name: 'Страницы: Посещаемость: Игроки' }).textContent,
+  ).toContain('Страница 1 из 2');
 });

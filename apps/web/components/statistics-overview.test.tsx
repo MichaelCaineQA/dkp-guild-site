@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AttendanceReport, DkpStatisticsReport, LootStatisticsReport } from '@dkp/shared';
 import { StatisticsOverview } from './statistics-overview';
 import {
+  activityReportFixture,
   attendanceReportFixture,
   attendanceTotalsFixture,
   dkpReportFixture,
@@ -200,4 +201,33 @@ it('фильтр типа/режима подписывает игнориров
   render(<StatisticsOverview query={QUERY} eventFilterActive canViewGearScore go={go} />);
   await screen.findByText('Свежесть GS');
   expect(screen.getByText('Тип ивента и режим не влияют на срез свежести GS.')).toBeDefined();
+});
+
+it('таблица типов листается; рейтинги обзора сохраняют формат (#389)', async () => {
+  const base = activityReportFixture().byType[0]!;
+  const mock = statisticsApiMock({
+    activity: activityReportFixture({
+      byType: Array.from({ length: 25 }, (_, index) => ({
+        ...base,
+        eventTypeId: `t${index}`,
+        name: `Тип ${index}`,
+      })),
+    }),
+  });
+  vi.mocked(api).mockImplementation(mock.implementation as typeof api);
+  render(
+    <StatisticsOverview query={QUERY} eventFilterActive={false} canViewGearScore={false} go={go} />,
+  );
+
+  const nav = await screen.findByRole('navigation', {
+    name: 'Страницы: Активность по типам ивентов',
+  });
+  expect(nav.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+  fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+  expect(nav.textContent).toContain('Страница 2 из 2');
+  expect(screen.getByRole('row', { name: 'Активность: Тип 24' })).toBeDefined();
+  expect(screen.queryByRole('row', { name: 'Активность: Тип 0' })).toBeNull();
+  // Топ посещаемости и топ предметов — короткие рейтинги сервера, без страниц.
+  expect(screen.getAllByRole('navigation')).toHaveLength(1);
+  expect(screen.getByRole('button', { name: /^Посещаемость Игрок Один/ })).toBeDefined();
 });

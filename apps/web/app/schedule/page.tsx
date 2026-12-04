@@ -16,6 +16,7 @@ import {
 } from '@dkp/shared';
 import { useSession } from '../../components/session-context';
 import { api } from '../../lib/api';
+import { useClientPage } from '../../lib/pagination';
 import { DeclineEventDialog } from '../../components/event-participation';
 import { EventCard } from '../../components/event-card';
 import { CreateEventDialog } from '../../components/create-event-dialog';
@@ -27,6 +28,7 @@ import {
   Muted,
   Page,
   PageHeader,
+  Pagination,
   Select,
   ScheduleColumns,
   WeekEventButton,
@@ -80,6 +82,19 @@ export default function SchedulePage() {
   const [typeFilter, setTypeFilter] = useState('');
   const [modeFilter, setModeFilter] = useState('');
   const generation = useRef(0);
+  // Список недели листается по страницам (#389): события идут по времени, дни
+  // внутри страницы сохраняют заголовки; смена недели или фильтра открывает
+  // первую страницу. Навигация по неделям и месяцам — своя, над списком.
+  const chronological = useMemo(
+    () =>
+      [...weekEvents].sort(
+        (a, b) => +new Date(a.startsAt) - +new Date(b.startsAt) || a.id.localeCompare(b.id),
+      ),
+    [weekEvents],
+  );
+  const weekPage = useClientPage(chronological, {
+    resetKey: `${weekCursor.toISOString()}|${typeFilter}|${modeFilter}`,
+  });
   // Добровольный ивент создаёт любой активный участник (#354, план 2.1).
   const canCreate =
     !!user && (canCreateEvent(user, 'MANDATORY') || canCreateEvent(user, 'VOLUNTARY'));
@@ -154,7 +169,7 @@ export default function SchedulePage() {
       </Page>
     );
   const week = getLocalWeekBounds(weekCursor);
-  const weekEventsByDay = groupEventsByLocalDay(weekEvents);
+  const weekEventsByDay = groupEventsByLocalDay(weekPage.rows);
   const lastDay = new Date(week.end);
   lastDay.setDate(lastDay.getDate() - 1);
   const detail =
@@ -288,7 +303,7 @@ export default function SchedulePage() {
         (view === 'week' ? (
           <ScheduleColumns
             list={
-              <Card>
+              <Card id="schedule-week" focusAnchor>
                 {weekEvents.length === 0 && <Muted>На этой неделе событий нет</Muted>}
                 <div className="flex flex-col gap-4">
                   {Array.from(weekEventsByDay, ([day, dayEvents]) => (
@@ -311,6 +326,12 @@ export default function SchedulePage() {
                     </div>
                   ))}
                 </div>
+                <Pagination
+                  {...weekPage.pagination}
+                  label="События недели"
+                  hideOnSinglePage
+                  anchorId="schedule-week"
+                />
               </Card>
             }
             detail={
@@ -412,7 +433,11 @@ function MonthGrid({
 
   return (
     <>
-      <MobileCalendarList events={events} onSelect={onSelect} />
+      <MobileCalendarList
+        events={events}
+        onSelect={onSelect}
+        monthKey={monthCursor.toISOString()}
+      />
       <div className="mt-3 hidden grid-cols-7 gap-1 text-sm sm:grid">
         {WEEKDAYS.map((day) => (
           <div key={day} className="pb-1 text-center text-xs font-semibold text-secondary">

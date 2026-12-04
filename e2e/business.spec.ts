@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 
 /** Детерминированный по игроку UUID начисления: повторный прогон на той же базе не удваивает ДКП. */
 const grantRequestId = (memberId: string) => {
@@ -13,6 +13,22 @@ const grantRequestId = (memberId: string) => {
   const h = hex.join('');
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 };
+
+/**
+ * Все строки постраничного списка API (limit/offset): сервер отдаёт страницу,
+ * а проверке итога нужны все записи независимо от их числа.
+ */
+async function listAll<T>(request: APIRequestContext, path: string): Promise<T[]> {
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += 100) {
+    const response = await request.get(
+      `${path}${path.includes('?') ? '&' : '?'}limit=100&offset=${offset}`,
+    );
+    const page = (await response.json()) as { entries: T[]; total: number };
+    rows.push(...page.entries);
+    if (page.entries.length === 0 || rows.length >= page.total) return rows;
+  }
+}
 
 test(
   'участник входит, открывает расписание и свой профиль; чужой GS закрыт',
@@ -418,8 +434,11 @@ test(
       await expect(memberCard.getByRole('button', { name: 'Сделать ставку' })).toHaveCount(0);
 
       // Итог на сервере: лот в «Отменённых», ставки не принимаются, аудит с причинами.
-      const cancelled = await (await context.request.get('/api/auctions?status=CANCELLED')).json();
-      expect(cancelled.some((row: { id: string }) => row.id === lotId)).toBe(true);
+      const cancelled = await listAll<{ id: string }>(
+        context.request,
+        '/api/auctions?status=CANCELLED',
+      );
+      expect(cancelled.some((row) => row.id === lotId)).toBe(true);
       const lateBid = await context.request.post(`/api/auctions/${lotId}/bids`, {
         data: { amount: 6 },
       });
@@ -526,9 +545,9 @@ test(
       type FinishedRow = { id: string; status: string; winner: Record<string, unknown> | null };
       /** Строка лота на общей вкладке «Завершённые» (нет — undefined). */
       const finishedRow = async (lotId: string): Promise<FinishedRow | undefined> =>
-        (
-          (await (await leader.request.get('/api/auctions?status=CLOSED')).json()) as FinishedRow[]
-        ).find((row) => row.id === lotId);
+        (await listAll<FinishedRow>(leader.request, '/api/auctions?status=CLOSED')).find(
+          (row) => row.id === lotId,
+        );
       const lootRow = async (lotId: string) =>
         (
           (await (
