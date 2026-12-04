@@ -7,7 +7,41 @@ type LotResult =
   /** Факт передачи предмета (#388): итог торгов уже опубликован своим сообщением. */
   | { kind: 'handed-off'; itemName: string; winnerName: string };
 
-const LOT_KINDS = ['LOT_RESULT', 'LOT_HANDOFF'];
+/** Сообщения цепочки лота в канале лотов: анонс, итог торгов (и исправления), факт передачи. */
+export const LOT_NOTIFICATION_KINDS = ['LOT_CREATED', 'LOT_RESULT', 'LOT_HANDOFF'] as const;
+
+/** Канал лотов сохранённой настройки (#279); null — уведомления лотов выключены. */
+async function lotChannel(tx: Prisma.TransactionClient, guildId: string): Promise<string | null> {
+  const stored = await tx.setting.findUnique({ where: { key: 'discord.channels' } });
+  const value = stored?.value;
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.guildId !== guildId)
+    return null;
+  const channels = value.channels;
+  if (!channels || typeof channels !== 'object' || Array.isArray(channels)) return null;
+  const channelId = channels.lots;
+  return typeof channelId === 'string' && /^\d+$/.test(channelId) ? channelId : null;
+}
+
+/**
+ * Курсор цепочки лота (#281): строка блокируется до конца транзакции, поэтому
+ * сообщения одного лота выстраиваются по событиям и ждут отправки предыдущего.
+ */
+async function lockLotCursor(tx: Prisma.TransactionClient, guildId: string, auctionId: string) {
+  const cursorKey = `${guildId}:${auctionId}`;
+  await tx.$executeRaw`INSERT INTO "DiscordLotCursor" ("auctionId") VALUES (${cursorKey}) ON CONFLICT DO NOTHING`;
+  const cursor = await tx.$queryRaw<{ lastNotificationId: string | null }[]>`
+    SELECT "lastNotificationId" FROM "DiscordLotCursor" WHERE "auctionId" = ${cursorKey} FOR UPDATE`;
+  return { cursorKey, predecessorId: cursor[0]?.lastNotificationId ?? null };
+}
+
+/** Пользовательский текст в сообщении Discord — одной строкой и без разметки. */
+function escapeDiscordText(text: string): string {
+  return text.replace(/[\r\n]+/g, ' ').replace(/[\\`*_{}\[\]<>|~]/g, '\\$&');
+}
+
+function auctionUrl(): string {
+  return new URL('/auction', process.env.WEB_URL ?? 'http://localhost:3000').toString();
+}
 
 /** Called in the result transaction; only the confirmed public result enters the outbox. */
 export async function enqueueLotResult(
@@ -23,7 +57,7 @@ export async function enqueueLotResult(
       where: {
         guildId,
         subjectId: auctionId,
-        kind: { in: LOT_KINDS },
+        kind: { in: [...LOT_NOTIFICATION_KINDS] },
         status: 'PENDING',
       },
       data: { status: 'CANCELLED' },
@@ -33,19 +67,8 @@ export async function enqueueLotResult(
     await cancelStale();
     return;
   }
-  const stored = await tx.setting.findUnique({ where: { key: 'discord.channels' } });
-  const value = stored?.value;
-  if (!value || typeof value !== 'object' || Array.isArray(value) || value.guildId !== guildId) {
-    await cancelStale();
-    return;
-  }
-  const channels = value.channels;
-  if (!channels || typeof channels !== 'object' || Array.isArray(channels)) {
-    await cancelStale();
-    return;
-  }
-  const channelId = channels.lots;
-  if (typeof channelId !== 'string' || !/^\d+$/.test(channelId)) {
+  const channelId = await lotChannel(tx, guildId);
+  if (!channelId) {
     await cancelStale();
     return;
   }
@@ -53,14 +76,8 @@ export async function enqueueLotResult(
     result.kind === 'handed-off'
       ? `lot-handoff:${guildId}:${auctionId}:${resultKey}`
       : `lot-result:${guildId}:${auctionId}:${resultKey}`;
-  const cursorKey = `${guildId}:${auctionId}`;
-  await tx.$executeRaw`INSERT INTO "DiscordLotCursor" ("auctionId") VALUES (${cursorKey}) ON CONFLICT DO NOTHING`;
-  const cursor = await tx.$queryRaw<{ lastNotificationId: string | null }[]>`
-    SELECT "lastNotificationId" FROM "DiscordLotCursor" WHERE "auctionId" = ${cursorKey} FOR UPDATE`;
+  const { cursorKey, predecessorId } = await lockLotCursor(tx, guildId, auctionId);
   if (await tx.discordNotification.findUnique({ where: { id }, select: { id: true } })) return;
-  const escape = (text: string) =>
-    text.replace(/[\r\n]+/g, ' ').replace(/[\\`*_{}\[\]<>|~]/g, '\\$&');
-  const url = new URL('/auction', process.env.WEB_URL ?? 'http://localhost:3000').toString();
   const title =
     result.kind === 'handed-off'
       ? 'Предмет передан'
@@ -73,17 +90,56 @@ export async function enqueueLotResult(
       : result.kind === 'no-winner'
         ? 'Статус: закрыт без победителя'
         : result.kind === 'handed-off'
-          ? `Получатель: ${escape(result.winnerName)}`
-          : `Победитель: ${escape(result.winnerName)}\nЦена: ${result.price} ДКП`;
-  const content = `${title}\nПредмет: ${escape(result.itemName)}\n${outcome}\nАукцион: ${url}`;
+          ? `Получатель: ${escapeDiscordText(result.winnerName)}`
+          : `Победитель: ${escapeDiscordText(result.winnerName)}\nЦена: ${result.price} ДКП`;
+  const content = `${title}\nПредмет: ${escapeDiscordText(result.itemName)}\n${outcome}\nАукцион: ${auctionUrl()}`;
   await tx.discordNotification.create({
     data: {
       id,
       guildId,
       channelId,
       subjectId: auctionId,
-      predecessorId: cursor[0]?.lastNotificationId ?? null,
+      predecessorId,
       kind: result.kind === 'handed-off' ? 'LOT_HANDOFF' : 'LOT_RESULT',
+      content,
+    },
+  });
+  await tx.discordLotCursor.update({
+    where: { auctionId: cursorKey },
+    data: { lastNotificationId: id },
+  });
+}
+
+/**
+ * Анонс нового лота (#390) — первое сообщение цепочки лота (#281) с названием
+ * предмета и стартовой ценой созданного лота, включая нулевую. Ставится
+ * транзакцией создания лота: её откат не оставляет анонса, а итог торгов
+ * ждёт его отправки. Ключ устойчив по лоту — повторная обработка того же лота
+ * не создаёт второго анонса. Ставки, продление и перезапуск лота его не повторяют.
+ */
+export async function enqueueLotCreated(
+  tx: Prisma.TransactionClient,
+  auctionId: string,
+  lot: { itemName: string; startPrice: number },
+): Promise<void> {
+  const guildId = process.env.DISCORD_GUILD_ID;
+  if (!guildId || !/^\d+$/.test(guildId) || !process.env.DISCORD_BOT_TOKEN) return;
+  const channelId = await lotChannel(tx, guildId);
+  if (!channelId) return;
+  const id = `lot-created:${guildId}:${auctionId}`;
+  const { cursorKey, predecessorId } = await lockLotCursor(tx, guildId, auctionId);
+  if (await tx.discordNotification.findUnique({ where: { id }, select: { id: true } })) return;
+  const content =
+    `На аукцион выставлен предмет „${escapeDiscordText(lot.itemName)}“. ` +
+    `Стартовая цена — ${lot.startPrice} ДКП\nАукцион: ${auctionUrl()}`;
+  await tx.discordNotification.create({
+    data: {
+      id,
+      guildId,
+      channelId,
+      subjectId: auctionId,
+      predecessorId,
+      kind: 'LOT_CREATED',
       content,
     },
   });
