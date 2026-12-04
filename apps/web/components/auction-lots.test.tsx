@@ -109,7 +109,7 @@ describe('AuctionLots: список (issue #98)', () => {
     expect(screen.getByText('150 ДКП')).toBeDefined();
     expect(screen.getByText('ведёт Целитель')).toBeDefined();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Завершённые' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Завершённые' }));
     await screen.findByText('Завершённых лотов пока нет.');
   });
 
@@ -484,5 +484,38 @@ describe('AuctionLots: перезапуск и отмена из карточк�
     );
     expect(listLoads).toBe(loadsBefore + 1);
     expect(live.rejoin).toHaveBeenCalled();
+  });
+});
+
+describe('AuctionLots: подвкладки состояний (#387)', () => {
+  const requested = () => vi.mocked(api).mock.calls.map(([path]) => String(path));
+
+  it('стрелки выбирают соседнее состояние, фокус и список следуют за выбором', async () => {
+    vi.mocked(api).mockResolvedValue([]);
+    render(<AuctionLots viewerMemberId="m-1" viewerRole={null} />);
+    const open = await screen.findByRole('tab', { name: 'Открытые' });
+    open.focus();
+
+    fireEvent.keyDown(open, { key: 'ArrowRight' });
+
+    const closed = screen.getByRole('tab', { name: 'Завершённые' });
+    expect(closed.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(closed);
+    expect(await screen.findByText('Завершённых лотов пока нет.')).toBeDefined();
+    expect(requested()).toContain('/auctions?status=CLOSED');
+
+    fireEvent.keyDown(closed, { key: 'ArrowRight' });
+    expect(await screen.findByText('Отменённых лотов пока нет.')).toBeDefined();
+    expect(requested()).toContain('/auctions?status=CANCELLED');
+  });
+
+  it('«Создать лот» — отдельная кнопка вне списка подвкладок', async () => {
+    vi.mocked(api).mockResolvedValue([]);
+    render(<AuctionLots viewerMemberId="m-1" viewerRole={null} canCreateLot />);
+
+    const list = await screen.findByRole('tablist', { name: 'Состояния лотов' });
+    expect(within(list).getAllByRole('tab')).toHaveLength(3);
+    expect(within(list).queryByRole('button', { name: 'Создать лот' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Создать лот' })).toBeDefined();
   });
 });

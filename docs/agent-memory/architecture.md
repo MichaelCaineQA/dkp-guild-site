@@ -330,6 +330,21 @@
   на `/auction`, realtime через хук), лут-лог — `components/loot-log.tsx`
   (вкладка «Лут-лог»; глубокая ссылка `?loot-member=<id>` из профиля
   открывает её с фильтром), виджет — `components/dashboard.tsx`.
+- Вкладки-переключатели панелей (#387): `PanelTabs` в
+  `apps/web/components/ui/tabs.tsx`; контейнер, пункт и подсветка общие со
+  ссылками «Состава гильдии» (`RosterTabs` в `ui/controls.tsx` — константы
+  `TABS_CONTAINER_CLASS`, `TABS_ITEM_CLASS`, `tabsItemStateClass`). Roving
+  tabindex: Tab входит на выбранную вкладку, стрелки, Home и End выбирают
+  соседнюю и переводят фокус (`tabKeyAfter` — общая с `Tabs` статистики);
+  выбор сообщает `aria-selected`, каждая вкладка указывает на свою панель
+  (`aria-controls`/`aria-labelledby`), содержимое рендерится только у
+  выбранной панели. Подсветка переходит переходом 200 мс, при
+  `prefers-reduced-motion` — без анимации; id — `useId`, списки можно
+  вкладывать. `/auction`: «Лоты / Лут-лог / Справочник предметов», внутри
+  «Лотов» — «Открытые / Завершённые / Отменённые»; «Создать лот» остаётся
+  отдельной кнопкой. Переход, видимый фокус и ширину вкладок jsdom не
+  проверяет — их держит e2e `business.spec.ts` (#387): `transition-property`
+  при `emulateMedia({ reducedMotion })`, `:focus-visible`, рамки вкладок.
 - `packages/shared` — общие типы, zod-схемы и чистая логика ядра.
 - Виджет дашборда «Расписание на неделю» (#203, PR #204):
   `apps/web/components/dashboard-week-schedule.tsx` (данные, навигация,
