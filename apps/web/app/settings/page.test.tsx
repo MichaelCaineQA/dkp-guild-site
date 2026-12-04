@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsPage from './page';
 
@@ -146,5 +146,51 @@ describe('SettingsPage', () => {
     fireEvent.submit(input.closest('form')!);
     await screen.findByText('Конфликт: такое название уже есть');
     expect(input.value).toBe('Новый сбор');
+  });
+
+  it('типы листаются; черновик переименования переживает смену страницы, удаление на последней оставляет существующую (#389)', async () => {
+    mockSession({
+      userId: 'u',
+      username: 'Глава',
+      memberId: 'head',
+      rank: 'GUILD_LEADER',
+      isAdmin: false,
+      blocked: false,
+    });
+    let types = Array.from({ length: 21 }, (_, index) => ({
+      id: `t-${index}`,
+      name: `Тип ${String(index).padStart(2, '0')}`,
+    }));
+    const original = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path, init) => {
+      if (init?.method === 'DELETE') {
+        types = types.filter((type) => type.id !== 't-20');
+        return { ok: true };
+      }
+      if (path === '/event-types') return types.map((type) => ({ ...type }));
+      return original(path, init);
+    });
+    render(<SettingsPage />);
+
+    const nav = await screen.findByRole('navigation', { name: 'Страницы: Типы ивентов' });
+    expect(nav.textContent).toContain('1–20 из 21 · Страница 1 из 2');
+    fireEvent.change(screen.getByDisplayValue('Тип 00'), { target: { value: 'Новый сбор' } });
+
+    fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+
+    expect(await screen.findByDisplayValue('Тип 20')).toBeDefined();
+    expect(screen.queryByDisplayValue('Тип 00')).toBeNull();
+    fireEvent.click(
+      within(screen.getByDisplayValue('Тип 20').closest('tr')!).getByRole('button', {
+        name: 'Удалить',
+      }),
+    );
+
+    // 20 типов — одна страница; не отправленный черновик переименования сохранён
+    expect(await screen.findByDisplayValue('Новый сбор')).toBeDefined();
+    expect(await screen.findByText('Удалено')).toBeDefined();
+    expect(screen.queryByDisplayValue('Тип 20')).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Страницы: Типы ивентов' })).toBeNull();
+    expect(api).toHaveBeenCalledWith('/event-types/t-20', { method: 'DELETE' });
   });
 });

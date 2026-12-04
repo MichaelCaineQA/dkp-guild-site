@@ -7,6 +7,7 @@ import { SettingsEditor } from '../../components/settings-editor';
 import { GuildSettings } from '../../components/guild-settings';
 import { DiscordSettings } from '../../components/discord-settings';
 import { api } from '../../lib/api';
+import { useClientPage } from '../../lib/pagination';
 import {
   Button,
   Card,
@@ -16,6 +17,7 @@ import {
   Notice,
   Page,
   PageHeader,
+  Pagination,
   SectionTitle,
   Table,
 } from '../../components/ui';
@@ -141,6 +143,9 @@ function EventTypesSection({
   const [renames, setRenames] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // справочник листается по страницам (#389); черновики переименований хранятся
+  // по id типа и не зависят от показанной страницы
+  const page = useClientPage(types);
 
   const act = async (action: () => Promise<unknown>, okMessage: string) => {
     setBusy(true);
@@ -160,7 +165,7 @@ function EventTypesSection({
   };
 
   return (
-    <Card>
+    <Card id="event-types" focusAnchor>
       <SectionTitle>Типы ивентов</SectionTitle>
       {!canEdit && <Muted>Изменение — офицерам и выше.</Muted>}
       <Table>
@@ -171,7 +176,7 @@ function EventTypesSection({
           </tr>
         </thead>
         <tbody>
-          {types.map((type) => (
+          {page.rows.map((type) => (
             <tr key={type.id}>
               <Table.Td>
                 {canEdit ? (
@@ -224,6 +229,12 @@ function EventTypesSection({
           )}
         </tbody>
       </Table>
+      <Pagination
+        {...page.pagination}
+        label="Типы ивентов"
+        hideOnSinglePage
+        anchorId="event-types"
+      />
       {canEdit && (
         <form
           className="mt-3 flex items-center gap-2"
