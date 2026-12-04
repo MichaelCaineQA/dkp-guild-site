@@ -21,16 +21,28 @@ function makeDb(
 ) {
   const items = seed.map((item) => ({ isArchboss: false, ...item }) as Stored);
   const audit: Array<Record<string, string | null>> = [];
+  // как настоящая база: поиск по части названия без учёта регистра, порядок, срез страницы
+  const matched = (where: { name?: { contains: string } } | undefined) =>
+    [...items]
+      .filter(
+        (item) =>
+          !where?.name || item.name.toLowerCase().includes(where.name.contains.toLowerCase()),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name, 'ru') || a.id.localeCompare(b.id, 'en'));
   const db: ItemsDb = {
     $transaction: async (work) => work(db),
     member: {
       count: async () => 0,
     },
     item: {
-      findMany: async () =>
-        [...items]
-          .sort((a, b) => a.name.localeCompare(b.name))
-          .map((item) => ({ ...item, _count: { lootDrops: lotsByItem[item.id] ?? 0 } })),
+      findMany: async ({ where, skip = 0, take }) =>
+        matched(where)
+          .slice(skip, take === undefined ? undefined : skip + take)
+          .map((item) => ({
+            ...item,
+            _count: { lootDrops: lotsByItem[item.id] ?? 0 },
+          })),
+      count: async ({ where }) => matched(where).length,
       findUnique: async ({ where }) => {
         const found = items.find((item) => item.id === where.id);
         return found ? { ...found } : null;
@@ -104,9 +116,77 @@ describe('ItemsService (issue #92)', () => {
     );
     const service = new ItemsService(db);
 
-    const list = await service.list();
+    const { entries: list, total } = await service.list();
     expect(list.map((item) => item.name)).toEqual(['Меч', 'Щит']);
+    expect(total).toBe(2);
     expect(list[0]).toMatchObject({ lotsCount: 3, defaultStartPrice: 50 });
+  });
+
+  it('страница справочника: срез и общее число под поиском (#389)', async () => {
+    const { db } = makeDb(
+      ['Клинок', 'Клинок рассвета', 'Копьё', 'Щит', 'Меч'].map((name, index) => ({
+        id: `i-${index}`,
+        name,
+        rarity: null,
+        slot: null,
+        targetRoles: ['ALL' as const],
+        defaultStartPrice: null,
+      })),
+    );
+    const service = new ItemsService(db);
+
+    // размер страницы по умолчанию — 50: весь небольшой справочник
+    const all = await service.list({});
+    expect(all.total).toBe(5);
+    expect(all.entries).toHaveLength(5);
+
+    const second = await service.list({ limit: 3, offset: 3 });
+    expect(second.total).toBe(5);
+    expect(second.entries.map((item) => item.name)).toEqual(['Меч', 'Щит']);
+    // одинаковый порядок на обеих страницах — строки не дублируются
+    expect(all.entries.slice(3).map((item) => item.id)).toEqual(
+      second.entries.map((item) => item.id),
+    );
+
+    // поиск — часть названия без учёта регистра; пустой поиск — весь список
+    const found = await service.list({ q: 'КЛИ' });
+    expect(found.total).toBe(2);
+    expect(found.entries.map((item) => item.name)).toEqual(['Клинок', 'Клинок рассвета']);
+    expect((await service.list({ q: '   ' })).total).toBe(5);
+    expect((await service.list({ q: 'нет такого' })).entries).toEqual([]);
+  });
+
+  it('некорректные параметры страницы отклоняются до базы', async () => {
+    const service = new ItemsService(makeDb().db);
+    await expect(service.list({ limit: 999 })).rejects.toThrow();
+    await expect(service.list({ q: 'x'.repeat(81) })).rejects.toThrow();
+  });
+
+  it('полный список для форм выбора: только поля выбора, весь справочник (#389)', async () => {
+    const { db } = makeDb(
+      Array.from({ length: 60 }, (_, index) => ({
+        id: `i-${index}`,
+        name: `Предмет ${String(index).padStart(2, '0')}`,
+        rarity: index === 0 ? 'Легендарный' : null,
+        slot: null,
+        isArchboss: index === 1,
+        targetRoles: ['ALL' as const],
+        defaultStartPrice: 100,
+      })),
+      { 'i-0': 4 },
+    );
+    const options = await new ItemsService(db).options();
+    expect(options).toHaveLength(60);
+    expect(options[0]).toEqual({
+      id: 'i-0',
+      name: 'Предмет 00',
+      rarity: 'Легендарный',
+      isArchboss: false,
+    });
+    expect(options[1]!.isArchboss).toBe(true);
+    // без числа лотов и стартовой цены — формам выбора они не нужны
+    expect(options[0]).not.toHaveProperty('lotsCount');
+    expect(options[0]).not.toHaveProperty('defaultStartPrice');
   });
 
   it('создаёт предмет и пишет аудит', async () => {
@@ -132,10 +212,14 @@ describe('ItemsService (issue #92)', () => {
       ACTOR,
     );
     expect(created.isArchboss).toBe(true);
-    expect((await service.list()).find((item) => item.id === created.id)?.isArchboss).toBe(true);
+    expect((await service.list()).entries.find((item) => item.id === created.id)?.isArchboss).toBe(
+      true,
+    );
 
     await service.update(created.id, { ...INPUT, ...COMMENT, isArchboss: false }, ACTOR);
-    expect((await service.list()).find((item) => item.id === created.id)?.isArchboss).toBe(false);
+    expect((await service.list()).entries.find((item) => item.id === created.id)?.isArchboss).toBe(
+      false,
+    );
   });
 
   it('дубликат названия — 409', async () => {

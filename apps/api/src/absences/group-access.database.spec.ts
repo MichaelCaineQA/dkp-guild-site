@@ -12,6 +12,9 @@ suite('Права лидеров на отсутствие в PostgreSQL', () =>
   let authorId: string;
   let leaderId: string;
   let absenceId: string;
+  /** Участник прямой группы (КП без пака) и его заявка — для фильтра по группам (#389). */
+  let directId: string | undefined;
+  let directAbsenceId: string | undefined;
   const date = new Date('2030-04-01T12:00:00Z');
   beforeAll(async () => {
     const parsed = new URL(url!);
@@ -41,6 +44,8 @@ suite('Права лидеров на отсутствие в PostgreSQL', () =>
   });
   afterAll(async () => {
     if (!db) return;
+    if (directAbsenceId) await db.absence.delete({ where: { id: directAbsenceId } });
+    if (directId) await db.member.delete({ where: { id: directId } });
     if (absenceId) {
       await db.auditLog.deleteMany({ where: { entityId: absenceId } });
       await db.absenceSeen.deleteMany({ where: { absenceId } });
@@ -68,7 +73,7 @@ suite('Права лидеров на отсутствие в PostgreSQL', () =>
     expect(await reasonFor({ memberId: 'other', isAdmin: false, rank: 'OFFICER' })).toBeNull();
     expect(
       await service.list(undefined, { memberId: 'other', isAdmin: false, rank: 'MEMBER' }),
-    ).toEqual([]);
+    ).toEqual({ entries: [], total: 0 });
   });
   it('лидер КП видит причину и отмечает заявку, после смены лидера теряет доступ', async () => {
     const actor = { memberId: leaderId, isAdmin: false, rank: 'MEMBER' };
@@ -78,7 +83,9 @@ suite('Права лидеров на отсутствие в PostgreSQL', () =>
       reason: 'Личное',
       canMarkSeen: true,
     });
-    expect((await service.list(undefined, actor)).map((row) => row.id)).toContain(absenceId);
+    expect((await service.list(undefined, actor)).entries.map((row) => row.id)).toContain(
+      absenceId,
+    );
     await service.markSeen(absenceId, actor);
     expect(await db.absenceSeen.count({ where: { absenceId, seenById: leaderId } })).toBe(1);
     await db.kP.update({ where: { id: kpId }, data: { leaderId: null } });
@@ -95,5 +102,38 @@ suite('Права лидеров на отсутствие в PostgreSQL', () =>
       (await service.forEvent(date, undefined, actor)).find((row) => row.id === absenceId),
     ).toMatchObject({ reason: 'Личное', canMarkSeen: true });
     await expect(service.markSeen(absenceId, actor)).resolves.toEqual({ ok: true });
+    // теперь он лидер пака, а не КП: заявку участника пака списку тоже отдаёт база (#389)
+    expect((await service.list(undefined, actor)).entries.map((row) => row.id)).toContain(
+      absenceId,
+    );
+  });
+
+  it('лидер прямой группы получает заявки её участников фильтром в базе (#389)', async () => {
+    const suffix = randomUUID().slice(0, 8);
+    directId = (
+      await db.member.create({ data: { nickname: `absence-direct-${suffix}`, directKpId: kpId } })
+    ).id;
+    directAbsenceId = (
+      await db.absence.create({
+        data: {
+          memberId: directId,
+          dateFrom: new Date('2030-04-01T00:00:00Z'),
+          dateTo: new Date('2030-04-02T00:00:00Z'),
+          reason: 'Прямая группа',
+        },
+      })
+    ).id;
+    const actor = { memberId: leaderId, isAdmin: false, rank: 'MEMBER' };
+    // после прошлого теста лидер — только пак: участник прямой группы ему не подчиняется
+    const visible = async () => (await service.list(undefined, actor)).entries.map((row) => row.id);
+    expect(await visible()).not.toContain(directAbsenceId);
+
+    await db.kP.update({ where: { id: kpId }, data: { leaderId } });
+    expect(await visible()).toEqual(expect.arrayContaining([absenceId, directAbsenceId]));
+    // посторонний рядовой не видит ни той, ни другой заявки
+    expect(
+      (await service.list(undefined, { memberId: 'other', isAdmin: false, rank: 'MEMBER' }))
+        .entries,
+    ).toEqual([]);
   });
 });

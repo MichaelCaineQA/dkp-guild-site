@@ -1,3 +1,4 @@
+export * from './pagination';
 export * from './domain';
 export * from './balance';
 export * from './game-time';

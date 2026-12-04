@@ -1,4 +1,15 @@
-import { Body, Controller, Delete, Get, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Put,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { AuthGuard, type AuthedRequest } from '../auth/auth.guard';
 import { PermissionsGuard, RequirePermission } from '../permissions/permissions.guard';
 import { ItemsService } from './items.service';
@@ -13,10 +24,18 @@ import { ItemsService } from './items.service';
 export class ItemsController {
   constructor(private readonly items: ItemsService) {}
 
+  /** ?q=&limit=&offset= — страница справочника с поиском по названию (#389). */
   @Get()
   @RequirePermission('members.view_roster')
-  list() {
-    return this.items.list();
+  list(@Query() query: Record<string, string>) {
+    return this.items.list(query);
+  }
+
+  /** Полный список для форм выбора предмета — не режется страницами справочника (#389). */
+  @Get('options')
+  @RequirePermission('members.view_roster')
+  options() {
+    return this.items.options();
   }
 
   @Post()

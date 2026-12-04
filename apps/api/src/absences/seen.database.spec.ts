@@ -53,7 +53,7 @@ suite('Увидел: PostgreSQL, единственная отметка и ау
     const row = await db.absenceSeen.findFirstOrThrow({ where: { absenceId } });
     expect(row.seenById).toBeNull();
     expect(row.actorKey).toBe('system-admin');
-    expect((await service.list(memberId))[0].seenBy).toEqual(['system-admin']);
+    expect((await service.list(memberId)).entries[0]!.seenBy).toEqual(['system-admin']);
     expect((await service.forEvent(date)).find((a) => a.id === absenceId)!.seenBy).toEqual([
       'system-admin',
     ]);

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { paginationFields, type Page } from './pagination';
 
 /**
  * Справочник предметов (docs/PLAN.md, разделы 2.4 и 6, issue #92):
@@ -116,6 +117,31 @@ export function itemStartPrice(item: { defaultStartPrice: number | null }): numb
   return item.defaultStartPrice ?? 0;
 }
 
+/**
+ * Страница справочника (issue #389): q — часть названия без учёта регистра
+ * (пустая строка — весь справочник), строки по названию, при равных
+ * названиях — по id.
+ */
+export const itemsQuerySchema = z.object({
+  q: z
+    .string()
+    .trim()
+    .max(80)
+    .transform((value) => (value ? value : undefined))
+    .optional(),
+  ...paginationFields(200, 50),
+});
+export type ItemsQuery = z.infer<typeof itemsQuerySchema>;
+
+/** Строка выбора предмета в формах (лот, дроп, желаемый предмет, фильтр лут-лога). */
+export interface ItemOption {
+  id: string;
+  name: string;
+  rarity: string | null;
+  /** Отметка «Архибосс» (issue #208): желаемое архибосс-оружие выбирается по ней. */
+  isArchboss: boolean;
+}
+
 /** Строка справочника в API и UI. */
 export interface ItemRow {
   id: string;
@@ -130,3 +156,6 @@ export interface ItemRow {
   /** Сколько раз предмет выставлялся лотами; занятый предмет не удаляется. */
   lotsCount: number;
 }
+
+/** Страница справочника с общим числом предметов под поиском. */
+export type ItemPage = Page<ItemRow>;

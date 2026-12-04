@@ -1,8 +1,9 @@
 import 'reflect-metadata';
 import { Module, type INestApplication } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
+import { APP_FILTER, NestFactory } from '@nestjs/core';
 import type { Request, Response, NextFunction } from 'express';
 import type { SessionUser } from '@dkp/shared';
+import { ValidationFilter } from '../validation.filter';
 import { RulesController } from './rules.controller';
 import { RulesService, type RulesDb, type RulesTransaction } from './rules.service';
 
@@ -26,6 +27,16 @@ let audit: unknown[];
 let failAudit: boolean;
 let failCompare: boolean;
 let actor: SessionUser | undefined;
+/** История как в базе: новые версии сверху, страница — срез (issue #389). */
+const historyPage = (source: Map<number, HistoryRow>, args: { skip?: number; take?: number }) => {
+  const sorted = [...source.values()]
+    .map(({ version, createdAt }) => ({ version, createdAt }))
+    .sort((a, b) => b.version - a.version);
+  return sorted.slice(
+    args.skip ?? 0,
+    args.take === undefined ? undefined : (args.skip ?? 0) + args.take,
+  );
+};
 function transaction(draft: {
   page: PageRow;
   versions: Map<number, HistoryRow>;
@@ -42,7 +53,8 @@ function transaction(draft: {
     },
     rulesPageVersion: {
       findUnique: async ({ where }) => draft.versions.get(where.pageSlug_version.version) ?? null,
-      findMany: async () => [...draft.versions.values()].sort((a, b) => b.version - a.version),
+      findMany: async (args) => historyPage(draft.versions, args),
+      count: async () => draft.versions.size,
       upsert: async ({ create }) => {
         if (!draft.versions.has(create.version)) draft.versions.set(create.version, { ...create });
         return {};
@@ -70,7 +82,8 @@ const db: RulesDb = {
   },
   rulesPageVersion: {
     findUnique: async ({ where }) => versions.get(where.pageSlug_version.version) ?? null,
-    findMany: async () => [...versions.values()].sort((a, b) => b.version - a.version),
+    findMany: async (args) => historyPage(versions, args),
+    count: async () => versions.size,
     upsert: async () => {
       throw new Error('Вне транзакции');
     },
@@ -94,7 +107,11 @@ const db: RulesDb = {
 };
 @Module({
   controllers: [RulesController],
-  providers: [{ provide: RulesService, useValue: new RulesService(db) }],
+  providers: [
+    // как в приложении: ошибки схем query/body — 400, а не 500
+    { provide: APP_FILTER, useClass: ValidationFilter },
+    { provide: RulesService, useValue: new RulesService(db) },
+  ],
 })
 class TestModule {}
 
@@ -173,6 +190,35 @@ describe('правила через HTTP', () => {
       (await restore({ sourceVersion: 1, expectedVersion: 1, comment: 'Возврат' })).status,
     ).toBe(403);
     expect(audit).toHaveLength(0);
+  });
+
+  it('история версий листается: срез и общее число, некорректная страница — 400 (#389)', async () => {
+    for (let index = 2; index <= 25; index += 1) {
+      versions.set(index, {
+        pageSlug: 'guild-rules',
+        version: index,
+        contentMd: `# Версия ${index}`,
+        createdAt: new Date(Date.UTC(2026, 10, index)),
+      });
+    }
+    const read = async (query: string) => {
+      const response = await fetch(`${url}/rules/guild-rules/versions${query}`);
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    };
+    const first = await read('?limit=10');
+    expect(first.status).toBe(200);
+    expect(first.body.total).toBe(25);
+    expect((first.body.entries as Array<{ version: number }>).map((row) => row.version)).toEqual([
+      25, 24, 23, 22, 21, 20, 19, 18, 17, 16,
+    ]);
+    const last = await read('?limit=10&offset=20');
+    expect((last.body.entries as Array<{ version: number }>).map((row) => row.version)).toEqual([
+      5, 4, 3, 2, 1,
+    ]);
+    // за концом истории — пустая страница при верном общем числе
+    expect((await read('?offset=99')).body).toMatchObject({ entries: [], total: 25 });
+    expect((await read('?limit=999')).status).toBe(400);
+    expect((await fetch(`${url}/rules/other/versions`)).status).toBe(404);
   });
 
   it('сохранение создаёт версию и одну запись аудита, старый текст доступен', async () => {

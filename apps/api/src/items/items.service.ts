@@ -7,8 +7,11 @@ import {
 import {
   itemInputSchema,
   itemRemoveInputSchema,
+  itemsQuerySchema,
   itemUpdateInputSchema,
   type ItemInput,
+  type ItemOption,
+  type ItemPage,
   type ItemRow,
   type ItemTargetRole,
 } from '@dkp/shared';
@@ -29,12 +32,23 @@ interface StoredItem {
   _count?: { lootDrops: number };
 }
 
+/** Поля предмета для форм выбора (issue #389). */
+const ITEM_OPTION_SELECT = { id: true, name: true, rarity: true, isArchboss: true } as const;
+
 interface ItemsTx {
   item: {
     findMany(args: {
-      orderBy: { name: 'asc' };
+      /** Поиск по части названия без учёта регистра (issue #389). */
+      where?: { name?: { contains: string; mode: 'insensitive' } };
+      orderBy: [{ name: 'asc' }, { id: 'asc' }];
+      /** Страница справочника; без них — весь список для форм выбора. */
+      skip?: number;
+      take?: number;
       include?: { _count: { select: { lootDrops: true } } };
+      /** Только поля форм выбора — без счётчика лотов. */
+      select?: typeof ITEM_OPTION_SELECT;
     }): Promise<StoredItem[]>;
+    count(args: { where?: { name?: { contains: string; mode: 'insensitive' } } }): Promise<number>;
     findUnique(args: { where: { id: string } }): Promise<StoredItem | null>;
     findFirst(args: { where: { name: string } }): Promise<{ id: string } | null>;
     create(args: { data: Omit<ItemInput, 'lotsCount'> }): Promise<StoredItem>;
@@ -77,12 +91,42 @@ export interface ItemsActor {
 export class ItemsService {
   constructor(private readonly db: ItemsDb) {}
 
-  async list(): Promise<ItemRow[]> {
+  /**
+   * Страница справочника (issue #389): по алфавиту, при равных названиях —
+   * по id; q — часть названия без учёта регистра. total — число предметов
+   * под поиском.
+   */
+  async list(query: unknown = {}): Promise<ItemPage> {
+    const { q, limit, offset } = itemsQuerySchema.parse(query);
+    const where = q === undefined ? {} : { name: { contains: q, mode: 'insensitive' as const } };
+    const [items, total] = await Promise.all([
+      this.db.item.findMany({
+        where,
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        skip: offset,
+        take: limit,
+        include: { _count: { select: { lootDrops: true } } },
+      }),
+      this.db.item.count({ where }),
+    ]);
+    return { entries: items.map((item) => this.toRow(item)), total };
+  }
+
+  /**
+   * Полный список для форм выбора (лот, дроп, желаемый предмет, фильтр
+   * лут-лога): страницы справочника не должны обрезать выбор предмета.
+   */
+  async options(): Promise<ItemOption[]> {
     const items = await this.db.item.findMany({
-      orderBy: { name: 'asc' },
-      include: { _count: { select: { lootDrops: true } } },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      select: ITEM_OPTION_SELECT,
     });
-    return items.map((item) => this.toRow(item));
+    return items.map((item) => ({
+      id: item.id,
+      name: item.name,
+      rarity: item.rarity,
+      isArchboss: item.isArchboss,
+    }));
   }
 
   async create(rawInput: unknown, actor: ItemsActor): Promise<ItemRow> {

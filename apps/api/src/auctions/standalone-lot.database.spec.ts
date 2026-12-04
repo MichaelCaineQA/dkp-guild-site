@@ -70,7 +70,7 @@ suite('AuctionsService.createLot: PostgreSQL', () => {
     expect(stored.antiSnipeExtendSec).toBeGreaterThanOrEqual(0);
     expect(stored.endsAt!.getTime()).toBeGreaterThanOrEqual(before + 2 * 86_400_000);
     // лот виден в списке без всякого ивента
-    const rows = await service.list('OPEN', memberId);
+    const rows = (await service.list({ status: 'OPEN', limit: 100 }, memberId)).entries;
     expect(
       rows.some((row) => row.id === lot.id && row.itemName === stored.lootDrop.item.name),
     ).toBe(true);

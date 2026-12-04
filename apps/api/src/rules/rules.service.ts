@@ -4,7 +4,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { rulesSlugSchema, updateRulesSchema, restoreRulesSchema } from '@dkp/shared';
+import {
+  rulesSlugSchema,
+  rulesVersionsQuerySchema,
+  updateRulesSchema,
+  restoreRulesSchema,
+  type RulesVersionPage,
+} from '@dkp/shared';
 
 interface PageRow {
   slug: string;
@@ -43,7 +49,12 @@ export interface RulesTransaction {
       where: { pageSlug: string };
       orderBy: { version: 'desc' };
       select: { version: true; createdAt: true };
+      /** Страница истории (issue #389). */
+      skip?: number;
+      take?: number;
     }): Promise<Array<{ version: number; createdAt: Date }>>;
+    /** Общее число версий страницы правил. */
+    count(args: { where: { pageSlug: string } }): Promise<number>;
   };
   auditLog: {
     create(args: {
@@ -73,13 +84,31 @@ export class RulesService {
   async get(slug: string) {
     return this.mustExist(this.db, slug);
   }
-  async history(slug: string) {
+  /**
+   * История версий — страницей, новые сверху (issue #389); version уникальна
+   * в пределах страницы, поэтому порядок между страницами стабилен.
+   */
+  async history(slug: string, query: unknown = {}): Promise<RulesVersionPage> {
     await this.mustExist(this.db, slug);
-    return this.db.rulesPageVersion.findMany({
-      where: { pageSlug: slug },
-      orderBy: { version: 'desc' },
-      select: { version: true, createdAt: true },
-    });
+    const { limit, offset } = rulesVersionsQuerySchema.parse(query);
+    const where = { pageSlug: slug };
+    const [rows, total] = await Promise.all([
+      this.db.rulesPageVersion.findMany({
+        where,
+        orderBy: { version: 'desc' },
+        select: { version: true, createdAt: true },
+        skip: offset,
+        take: limit,
+      }),
+      this.db.rulesPageVersion.count({ where }),
+    ]);
+    return {
+      entries: rows.map((row) => ({
+        version: row.version,
+        createdAt: row.createdAt.toISOString(),
+      })),
+      total,
+    };
   }
   async version(slug: string, value: string) {
     await this.mustExist(this.db, slug);

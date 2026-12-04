@@ -243,11 +243,11 @@ export const contracts: Record<string, Contract> = {
     description:
       'Интервал [from, to) в UTC, не более 8 суток (для недели в зоне игрока с переходом летнего времени). Отменённые исключены. invitedCount — текущий состав согласно GUILD/KP/PACK; attendingCount — этот состав за вычетом активных отсутствий на начало события. Пересечения не вычитаются дважды. GS и причины отсутствий не возвращаются.',
   }),
-  Auctions_list: c('Список лотов аукциона', list('AuctionListRow'), {
+  Auctions_list: c('Список лотов аукциона', 'AuctionListPage', {
     query: 'AuctionsQuery',
     errors: [400],
     description:
-      'Вкладки экрана аукциона (план 6, п. 10): status=OPEN (по умолчанию) — по ближайшему окончанию, CLOSED и CANCELLED — новые сверху. status=CLOSED — общая вкладка «Завершённые» (#388): возвращает лоты PENDING_HANDOFF (ожидающие выдачи, первыми) и CLOSED. Ставки видны всем членам гильдии; topBid — ведущая, myBid — только собственные ставки просматривающего, winner — победитель после окончания торгов с отметкой о передаче предмета. История и ставки лота — auctions/:id/bids и realtime (#97).',
+      'Вкладки экрана аукциона (план 6, п. 10) — страницей (limit/offset, #389): status=OPEN (по умолчанию) — по ближайшему окончанию, CLOSED и CANCELLED — новые сверху; последний ключ сортировки — id, строки не пропадают и не дублируются между страницами, total — число лотов вкладки. status=CLOSED — общая вкладка «Завершённые» (#388): лоты PENDING_HANDOFF (ожидающие выдачи, первыми) и CLOSED. Ставки видны всем членам гильдии и подгружаются только для лотов страницы; topBid — ведущая, myBid — только собственные ставки просматривающего, winner — победитель после окончания торгов с отметкой о передаче предмета. История и ставки лота — auctions/:id/bids и realtime (#97).',
   }),
   Auctions_lootLog: c('Лут-лог — история полученного лута', 'LootLogPage', {
     query: 'LootLogQuery',
@@ -549,7 +549,8 @@ export const contracts: Record<string, Contract> = {
     description:
       'Новая запись append-only журнала и аудит сохраняются атомарно; существующие записи не меняются. Комментарий обязателен.',
   }),
-  Absences_mine: c('Получить свои активные отсутствия', list('Absence'), {
+  Absences_mine: c('Получить свои активные отсутствия', 'AbsencePage', {
+    query: 'AbsencesQuery',
     access: 'Участник с привязанным Member.',
   }),
   Absences_candidates: c(
@@ -559,8 +560,11 @@ export const contracts: Record<string, Contract> = {
       access: 'Лидер КП или пака видит активных участников своей группы.',
     },
   ),
-  Absences_list: c('Получить доступные активные отсутствия', list('Absence'), {
+  Absences_list: c('Получить доступные активные отсутствия', 'AbsencePage', {
+    query: 'AbsencesQuery',
     access: 'Глава и Админ видят все заявки; лидеры КП и паков — заявки своей группы.',
+    description:
+      'Страница (limit/offset, #389): новые сверху. Права применяются до среза — лидер без права absence.see получает только заявки игроков своих пака, КП или группы; причины чужих заявок не раскрываются (план 2.3).',
   }),
   Absences_forEvent: c('Получить отсутствия на момент ивента', list('EventAbsence'), {
     query: 'AbsencesQuery',
@@ -624,8 +628,11 @@ export const contracts: Record<string, Contract> = {
       'Комментарий обязателен при изменении роли или оружия; при смене только своего аватара он необязателен. Изменение фиксируется в аудите.',
   }),
   Rules_get: c('Получить страницу правил', 'RulesPage', { errors: [400, 404] }),
-  Rules_history: c('Получить историю версий правил', list('RulesVersionSummary'), {
+  Rules_history: c('Получить историю версий правил', 'RulesVersionPage', {
+    query: 'RulesVersionsQuery',
     errors: [400, 404],
+    description:
+      'Страница истории (limit/offset, #389): версии по убыванию номера, total — число версий страницы.',
   }),
   Rules_version: c('Получить сохранённую версию правил', 'RulesVersion', { errors: [400, 404] }),
   Rules_update: c('Опубликовать новую версию правил', 'RulesPage', {
@@ -684,8 +691,15 @@ export const contracts: Record<string, Contract> = {
     errors: [404, 409],
   }),
   EventTypes_remove: c('Удалить тип ивента', 'Ok', { access: officer, errors: [404] }),
-  Items_list: c('Получить справочник предметов', list('Item'), {
-    description: 'Справочник предметов аукциона (план 2.4): читают все члены гильдии.',
+  Items_list: c('Получить справочник предметов', 'ItemPage', {
+    query: 'ItemsQuery',
+    errors: [400],
+    description:
+      'Справочник предметов аукциона (план 2.4): читают все члены гильдии. Страница (limit/offset, #389) по алфавиту; q — часть названия без учёта регистра, total — число предметов под поиском.',
+  }),
+  Items_options: c('Полный список предметов для форм выбора', list('ItemOption'), {
+    description:
+      'Весь справочник по алфавиту без страниц и без числа лотов (#389): выбор предмета лота, дропа, желаемого предмета и фильтр лут-лога — страницы справочника не обрезают выбор.',
   }),
   Items_create: c('Создать предмет', 'Item', {
     access: officer,

@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import {
   winningBid,
   compareFinishedLots,
+  auctionsQuerySchema,
+  splitWindow,
   lootLogQuerySchema,
   lotAwardRow,
   prefersArchbossItemAtLotCreation,
@@ -10,8 +12,8 @@ import {
   lotDurationSec,
   suggestLotDefaults,
   snapshotPrefersItem,
+  type AuctionListPage,
   type AuctionListRow,
-  type AuctionListStatus,
   type AuctionLotRow,
   type DashboardAuction,
   type ItemTargetRole,
@@ -21,6 +23,7 @@ import {
   type LootLogPage,
   type LootLogQuery,
   type LootLogRow,
+  type SegmentTake,
 } from '@dkp/shared';
 import { NOOP_AUCTION_EVENTS, type AuctionEventsPort } from '../realtime/auction-events';
 import { readAuctionSettings, type AuctionSettingsDb } from '../settings/auction-settings';
@@ -127,14 +130,19 @@ export interface AuctionsDb extends AuctionSettingsDb {
   auction: {
     /** Статус вкладки; «Завершённые» — общая для ожидающих выдачи и завершённых (#388). */
     findMany(args: {
-      where: { status: string | { in: string[] } };
+      where: { status: string };
       orderBy: Array<{ endsAt?: 'asc' | 'desc'; createdAt?: 'asc' | 'desc'; id?: 'asc' | 'desc' }>;
+      /** Страница списка (#389); без них — все лоты статуса (виджет дашборда). */
+      skip?: number;
+      take?: number;
       include: {
         lootDrop: { include: { item: true } };
         bids: { include: { member: true } };
         award: { include: { winner: true; handedOffBy: { select: { nickname: true } } } };
       };
     }): Promise<StoredLot[]>;
+    /** Число лотов статуса — общее число строк вкладки. */
+    count(args: { where: { status: string } }): Promise<number>;
     create(args: {
       data: {
         lootDropId: string;
@@ -198,37 +206,76 @@ export class AuctionsService {
   ) {}
 
   /**
-   * Лоты одной вкладки: открытые — по ближайшему окончанию, архив — новые
-   * сверху. «Завершённые» (#388) — общая вкладка ожидающих выдачи и
-   * завершённых лотов: ожидающие впереди, внутри групп — новые сверху.
+   * Лоты одной вкладки — страницей (issue #98, план 2.4/6 п. 10; #389):
+   * открытые — по ближайшему окончанию, архив — новые сверху; последний ключ
+   * сортировки — id, поэтому строки не пропадают и не дублируются между
+   * страницами. «Завершённые» (#388) — общая вкладка ожидающих выдачи и
+   * завершённых лотов: ожидающие впереди, внутри групп — новые сверху. Порядок
+   * двух групп задаётся двумя запросами к базе, окно страницы делится между
+   * ними (splitWindow); ставки подгружаются только для лотов страницы.
    */
-  async list(status: AuctionListStatus, viewerMemberId: string | null): Promise<AuctionListRow[]> {
-    // Ожидающие выдачи вперёд — сортировкой в памяти: база отдаёт архив новыми сверху.
+  async list(query: unknown = {}, viewerMemberId: string | null = null): Promise<AuctionListPage> {
+    const { status, limit, offset } = auctionsQuerySchema.parse(query);
+    const archiveOrder = [{ createdAt: 'desc' }, { id: 'desc' }] as const;
     const orderBy: Array<{
       endsAt?: 'asc' | 'desc';
       createdAt?: 'asc' | 'desc';
       id?: 'asc' | 'desc';
     }> =
       status === 'OPEN'
-        ? [{ endsAt: 'asc' }, { createdAt: 'asc' }]
-        : [{ createdAt: 'desc' }, { id: 'desc' }];
-    const [lots, viewer] = await Promise.all([
+        ? [{ endsAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }]
+        : [...archiveOrder];
+    const pageOf = (lotStatus: string, window: SegmentTake) =>
       this.db.auction.findMany({
-        where: { status: status === 'CLOSED' ? { in: ['PENDING_HANDOFF', 'CLOSED'] } : status },
+        where: { status: lotStatus },
         orderBy,
+        ...window,
         include: {
           lootDrop: { include: { item: true } },
           bids: { include: { member: true } },
           award: { include: { winner: true, handedOffBy: { select: { nickname: true } } } },
         },
-      }),
-      // Снимок предпочтения просматривающего (решение 18): myPreferred —
-      // на момент создания каждого лота, не текущий выбор.
-      viewerMemberId ? this.db.member.findUnique({ where: { id: viewerMemberId } }) : null,
-    ]);
-    const rows = lots.map((lot) => this.toRow(lot, viewerMemberId, viewer));
-    if (status === 'CLOSED') rows.sort(compareFinishedLots);
-    return rows;
+      });
+    const segment = async (lotStatus: string, window: SegmentTake | null) =>
+      window ? pageOf(lotStatus, window) : [];
+    // Снимок предпочтения просматривающего (решение 18): myPreferred —
+    // на момент создания каждого лота, не текущий выбор.
+    const viewerQuery = () =>
+      viewerMemberId ? this.db.member.findUnique({ where: { id: viewerMemberId } }) : null;
+
+    let lots: StoredLot[];
+    let total: number;
+    let viewer: Awaited<ReturnType<typeof viewerQuery>>;
+    if (status === 'CLOSED') {
+      const [pendingTotal, closedTotal] = await Promise.all([
+        this.db.auction.count({ where: { status: 'PENDING_HANDOFF' } }),
+        this.db.auction.count({ where: { status: 'CLOSED' } }),
+      ]);
+      const window = splitWindow(offset, limit, pendingTotal);
+      const [pending, closed, me] = await Promise.all([
+        segment('PENDING_HANDOFF', window.first),
+        segment('CLOSED', window.second),
+        viewerQuery(),
+      ]);
+      lots = [...pending, ...closed];
+      total = pendingTotal + closedTotal;
+      viewer = me;
+    } else {
+      const [rows, count, me] = await Promise.all([
+        pageOf(status, { skip: offset, take: limit }),
+        this.db.auction.count({ where: { status } }),
+        viewerQuery(),
+      ]);
+      lots = rows;
+      total = count;
+      viewer = me;
+    }
+    const entries = lots.map((lot) => this.toRow(lot, viewerMemberId, viewer));
+    // Правило порядка вкладки — общая функция; сегменты базы дают тот же
+    // порядок, поэтому сортировка страницы ничего не двигает, но страхует
+    // от выдачи, подтверждённой между подсчётом сегментов и чтением строк.
+    if (status === 'CLOSED') entries.sort(compareFinishedLots);
+    return { entries, total };
   }
 
   /** Начальные значения лота вне ивента (план 6, п. 1) — из настроек и предмета. */

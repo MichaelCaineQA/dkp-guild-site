@@ -1,9 +1,15 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
-import type { AbsencesDb, AbsencesActor, Clock } from './absences.service';
+import type { AbsenceListWhere, AbsencesDb, AbsencesActor, Clock } from './absences.service';
 import { AbsencesService } from './absences.service';
 
 /** «Сейчас» — фиксированный момент для всех тестов дедлайнов. */
 const NOW = new Date('2026-03-10T12:00:00Z');
+
+/** Группа игрока: пак (с лидером и КП) либо прямая группа. */
+type Group = {
+  pack?: { leaderId: string | null; kp: { leaderId: string | null } } | null;
+  directKp?: { leaderId: string | null } | null;
+};
 
 interface AbsenceRecord {
   eventId?: string | null;
@@ -13,6 +19,26 @@ interface AbsenceRecord {
   dateTo: Date;
   reason: string;
   status: string;
+  /** Принадлежность автора: без неё игрок без пака и группы. */
+  group?: Group;
+}
+
+/** Фильтр списка как в базе: свои, активные и заявки игроков своих пака/КП/группы. */
+function matches(a: AbsenceRecord, where: AbsenceListWhere | undefined): boolean {
+  if (where?.memberId && a.memberId !== where.memberId) return false;
+  if (where?.status && a.status !== where.status) return false;
+  const clauses = where?.member?.OR;
+  if (!clauses) return true;
+  const group: Group = a.group ?? {};
+  return clauses.some((clause) => {
+    if ('directKp' in clause) {
+      return group.pack == null && group.directKp?.leaderId === clause.directKp.leaderId;
+    }
+    const pack = clause.pack;
+    return 'kp' in pack
+      ? group.pack?.kp.leaderId === pack.kp.leaderId
+      : group.pack?.leaderId === pack.leaderId;
+  });
 }
 
 function makeDb(seed: Array<Partial<AbsenceRecord> & { id: string }> = []) {
@@ -27,6 +53,7 @@ function makeDb(seed: Array<Partial<AbsenceRecord> & { id: string }> = []) {
   const seen = new Set<string>();
   const attendance: Array<{ eventId: string; memberId: string; status: string }> = [];
   const audit: Array<Record<string, string | null>> = [];
+  const listWhere: Array<AbsenceListWhere | undefined> = [];
   const events: Array<{ startsAt: Date; status: string }> = [
     { startsAt: new Date('2026-03-20T17:00:00Z'), status: 'PLANNED' }, // в периоде заявок
   ];
@@ -53,18 +80,24 @@ function makeDb(seed: Array<Partial<AbsenceRecord> & { id: string }> = []) {
       }
     },
     absence: {
-      findMany: async ({ where }) =>
-        absences
-          .filter((a) => (where?.memberId ? a.memberId === where.memberId : true))
-          .filter((a) => (where?.status ? a.status === where.status : true))
-          .sort((a, b) => b.dateFrom.getTime() - a.dateFrom.getTime())
+      findMany: async ({ where, skip = 0, take }) => {
+        listWhere.push(where);
+        return absences
+          .filter((a) => matches(a, where))
+          .sort((a, b) => b.dateFrom.getTime() - a.dateFrom.getTime() || b.id.localeCompare(a.id))
+          .slice(skip, take === undefined ? undefined : skip + take)
           .map((a) => ({
             ...a,
-            member: { nickname: 'Игрок' },
+            member: { nickname: 'Игрок', ...(a.group ?? {}) },
             seenBy: Array.from(seen)
               .filter((s) => s.startsWith(`${a.id}:`))
               .map((s) => ({ actorKey: s.split(':')[1]! })),
-          })),
+          }));
+      },
+      count: async ({ where }) => {
+        listWhere.push(where);
+        return absences.filter((a) => matches(a, where)).length;
+      },
       findUnique: async ({ where }) => {
         const found = absences.find((a) => a.id === where.id);
         return found ? { ...found } : null;
@@ -140,7 +173,7 @@ function makeDb(seed: Array<Partial<AbsenceRecord> & { id: string }> = []) {
       },
     },
   };
-  return { db, absences, seen, attendance, audit, events };
+  return { db, absences, seen, attendance, audit, events, listWhere };
 }
 
 const ACTOR: AbsencesActor = { memberId: 'm-1', isAdmin: false, rank: 'MEMBER' };
@@ -529,10 +562,9 @@ describe('AbsencesService.forEvent / markExcusedForFinishedEvent', () => {
       new Date('2026-03-20T17:00:00Z'),
     );
     expect(marked).toBe(2);
-    expect(attendance).toEqual([
-      { eventId: 'e-1', memberId: 'm-1', status: 'EXCUSED_ABSENCE' },
-      { eventId: 'e-1', memberId: 'm-2', status: 'EXCUSED_ABSENCE' },
-    ]);
+    // порядок отметок не важен: заявки одного периода идут новые сверху (id в конце сортировки)
+    expect(attendance.map((row) => row.memberId).sort()).toEqual(['m-1', 'm-2']);
+    expect(attendance.every((row) => row.status === 'EXCUSED_ABSENCE')).toBe(true);
   });
 
   it('ревизия: не перезаписывает существующие отметки (чек-ин PASSED остаётся)', async () => {
@@ -551,6 +583,13 @@ describe('AbsencesService.forEvent / markExcusedForFinishedEvent', () => {
 });
 
 describe('AbsencesService.list', () => {
+  const IN_PACK: Group = {
+    pack: { leaderId: 'pack-leader', kp: { leaderId: 'kp-leader' } },
+  };
+  // прямая группа — это та же КП без пака: её лидер видит и пак, и прямых участников
+  const IN_KG: Group = { directKp: { leaderId: 'kp-leader' } };
+  const day = (index: number) => new Date(Date.UTC(2026, 2, 1 + index));
+
   it('свои заявки возвращает с отметками «Увидел»', async () => {
     const { db, seen } = makeDb([
       { id: 'a-1', memberId: 'm-1' },
@@ -560,10 +599,111 @@ describe('AbsencesService.list', () => {
     const service = new AbsencesService(db, SETTINGS, clock);
 
     const mine = await service.list('m-1');
-    expect(mine).toHaveLength(1);
-    expect(mine[0]!.seenBy).toEqual(['m-off']);
+    expect(mine.total).toBe(1);
+    expect(mine.entries).toHaveLength(1);
+    expect(mine.entries[0]!.seenBy).toEqual(['m-off']);
 
     const all = await service.list();
-    expect(all).toHaveLength(2);
+    expect(all.total).toBe(2);
+    expect(all.entries).toHaveLength(2);
+  });
+
+  it('лидер пака без права absence.see получает только заявки своего пака — фильтром в базе (#389)', async () => {
+    const { db, listWhere } = makeDb([
+      { id: 'a-pack', memberId: 'm-1', group: IN_PACK, dateFrom: day(3) },
+      {
+        id: 'a-other-pack',
+        memberId: 'm-2',
+        dateFrom: day(2),
+        group: { pack: { leaderId: 'someone', kp: { leaderId: 'kp-leader' } } },
+      },
+      { id: 'a-kg', memberId: 'm-3', group: IN_KG, dateFrom: day(1) },
+      {
+        id: 'a-foreign',
+        memberId: 'm-5',
+        dateFrom: new Date(day(1).getTime() + 1),
+        group: { pack: { leaderId: 'someone', kp: { leaderId: 'other-kp' } } },
+      },
+      { id: 'a-free', memberId: 'm-4', dateFrom: day(0) },
+    ]);
+    const service = new AbsencesService(db, SETTINGS, clock);
+    const leader: AbsencesActor = { memberId: 'pack-leader', isAdmin: false, rank: 'MEMBER' };
+
+    const packLeader = await service.list(undefined, leader);
+    expect(packLeader.total).toBe(1);
+    expect(packLeader.entries.map((row) => row.id)).toEqual(['a-pack']);
+    // права применены до среза: в базе отобраны заявки игроков своих пака, КП и группы
+    expect(listWhere[0]).toEqual({
+      status: 'ACTIVE',
+      member: {
+        OR: [
+          { pack: { leaderId: 'pack-leader' } },
+          { pack: { kp: { leaderId: 'pack-leader' } } },
+          { pack: null, directKp: { leaderId: 'pack-leader' } },
+        ],
+      },
+    });
+
+    // лидер КП видит все паки своей КП и её прямых участников, но не чужую КП
+    const kgLeader = await service.list(undefined, { ...leader, memberId: 'kp-leader' });
+    expect(kgLeader.entries.map((row) => row.id)).toEqual(['a-pack', 'a-other-pack', 'a-kg']);
+    const other = await service.list(undefined, { ...leader, memberId: 'nobody' });
+    expect(other).toMatchObject({ entries: [], total: 0 });
+    const foreignKp = await service.list(undefined, { ...leader, memberId: 'other-kp' });
+    expect(foreignKp.entries.map((row) => row.id)).toEqual(['a-foreign']);
+  });
+
+  it('Глава и Админ видят все заявки без фильтра по группам', async () => {
+    const { db, listWhere } = makeDb([
+      { id: 'a-pack', memberId: 'm-1', group: IN_PACK },
+      { id: 'a-free', memberId: 'm-4' },
+    ]);
+    const service = new AbsencesService(db, SETTINGS, clock);
+
+    const leader: AbsencesActor = { memberId: 'leader', isAdmin: false, rank: 'GUILD_LEADER' };
+    expect((await service.list(undefined, leader)).entries).toHaveLength(2);
+    const admin: AbsencesActor = { memberId: null, isAdmin: true, rank: null };
+    expect((await service.list(undefined, admin)).total).toBe(2);
+    expect(listWhere.every((where) => where?.member === undefined)).toBe(true);
+  });
+
+  it('без права и без игрового персонажа список пуст, база не читается', async () => {
+    const { db, listWhere } = makeDb([{ id: 'a-1' }]);
+    const service = new AbsencesService(db, SETTINGS, clock);
+    expect(
+      await service.list(undefined, { memberId: null, isAdmin: false, rank: 'MEMBER' }),
+    ).toEqual({ entries: [], total: 0 });
+    // «свои» без персонажа — тоже пусто, а не все заявки гильдии
+    expect(await service.list(null)).toEqual({ entries: [], total: 0 });
+    expect(listWhere).toHaveLength(0);
+  });
+
+  it('страницы: срез в базе, общее число, без пропусков и дублей (#389)', async () => {
+    const { db } = makeDb(
+      Array.from({ length: 25 }, (_, index) => ({
+        id: `a-${String(index).padStart(2, '0')}`,
+        dateFrom: day(index),
+      })),
+    );
+    const service = new AbsencesService(db, SETTINGS, clock);
+
+    const first = await service.list(undefined, undefined, {});
+    expect(first.total).toBe(25);
+    expect(first.entries).toHaveLength(20);
+    // новые сверху
+    expect(first.entries[0]!.id).toBe('a-24');
+
+    const second = await service.list(undefined, undefined, { limit: '20', offset: '20' });
+    expect(second.entries.map((row) => row.id)).toEqual(['a-04', 'a-03', 'a-02', 'a-01', 'a-00']);
+    const ids = [...first.entries, ...second.entries].map((row) => row.id);
+    expect(new Set(ids).size).toBe(25);
+  });
+
+  it('некорректные параметры страницы отклоняются до базы', async () => {
+    const { db, listWhere } = makeDb([{ id: 'a-1' }]);
+    await expect(
+      new AbsencesService(db, SETTINGS, clock).list(undefined, undefined, { limit: 999 }),
+    ).rejects.toThrow();
+    expect(listWhere).toHaveLength(0);
   });
 });

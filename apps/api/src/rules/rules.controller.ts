@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Put, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Put, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { AuthGuard, type AuthedRequest } from '../auth/auth.guard';
 import { PermissionsGuard, RequirePermission } from '../permissions/permissions.guard';
 import { RulesService } from './rules.service';
@@ -12,10 +12,11 @@ export class RulesController {
   get(@Param('slug') slug: string) {
     return this.rules.get(slug);
   }
+  /** ?limit=&offset= — страница истории версий, новые сверху (#389). */
   @Get(':slug/versions')
   @RequirePermission('members.view_roster')
-  history(@Param('slug') slug: string) {
-    return this.rules.history(slug);
+  history(@Param('slug') slug: string, @Query() query: Record<string, string>) {
+    return this.rules.history(slug, query);
   }
   @Get(':slug/versions/:version')
   @RequirePermission('members.view_roster')

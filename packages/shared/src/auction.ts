@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ItemTargetRole } from './items';
+import { paginationFields, type Page } from './pagination';
 
 /**
  * Открытый аукцион: дроп и создание лота (docs/PLAN.md, разделы 2.4 и 6,
@@ -947,11 +948,18 @@ export interface AuctionListRow {
   winner: LotAwardRow | null;
 }
 
-/** Строка запроса списка лотов (экран #98). */
+/**
+ * Строка запроса списка лотов (экран #98): вкладка + страница. Ответ —
+ * AuctionListPage (#389): лоты с ставками, общее число лотов вкладки.
+ */
 export const auctionsQuerySchema = z.object({
   status: z.enum(AUCTION_LIST_STATUSES).default('OPEN'),
+  ...paginationFields(100, 20),
 });
 export type AuctionsQuery = z.infer<typeof auctionsQuerySchema>;
+
+/** Страница вкладки лотов с общим числом лотов вкладки. */
+export type AuctionListPage = Page<AuctionListRow>;
 
 /* ------------------------------------------------------------------ */
 /* Кошелёк дашборда: баланс и замороженные очки (issue #81, план 2.8   */
