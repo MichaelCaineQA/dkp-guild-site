@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { can, absenceSeenActorKey } from '@dkp/shared';
 import { useSession } from '../../components/session-context';
 import { api } from '../../lib/api';
+import { pageParams, usePagedQuery, type PagedResult } from '../../lib/pagination';
 import {
   Badge,
   Button,
@@ -11,12 +12,14 @@ import {
   ErrorText,
   Field,
   Input,
-  Select,
+  LoadError,
   Muted,
   Notice,
   Page,
   PageHeader,
+  Pagination,
   SectionTitle,
+  Select,
   Table,
 } from '../../components/ui';
 
@@ -33,6 +36,8 @@ interface AbsenceRow {
   seenBy: string[];
 }
 
+type MemberOption = { id: string; nickname: string };
+
 /**
  * «Мои отсутствия» (issue #11, план 2.3): подать заявку (период + причина),
  * отменить до начала; офицерам — список всех заявок с отметкой «Увидел».
@@ -40,46 +45,49 @@ interface AbsenceRow {
  */
 export default function AbsencesPage() {
   const { user, loading: sessionLoading } = useSession();
-  const [mine, setMine] = useState<AbsenceRow[]>([]);
-  const [all, setAll] = useState<AbsenceRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [candidates, setCandidates] = useState<Array<{ id: string; nickname: string }>>([]);
+  const [candidates, setCandidates] = useState<MemberOption[]>([]);
 
   const canSee = useMemo(
     () =>
-      user &&
+      !!user &&
       can({ rank: user.rank, isAdmin: user.isAdmin, memberId: user.memberId }, 'absence.see'),
     [user],
   );
+  const hasMember = !!user?.memberId;
 
-  const load = useCallback(async () => {
-    try {
-      const requests: Promise<AbsenceRow[]>[] = [
-        user?.memberId ? api<AbsenceRow[]>('/absences/mine') : Promise.resolve([]),
-      ];
-      if (user?.memberId || canSee) {
-        requests.push(api<AbsenceRow[]>('/absences'));
-      }
-      const [mineData, allData] = await Promise.all(requests);
-      const candidatesData = user?.memberId
-        ? await api<Array<{ id: string; nickname: string }>>('/absences/candidates')
-        : [];
-      setCandidates(candidatesData);
-      setMine(mineData);
-      setAll(allData ?? null);
-      setError(null);
-    } catch {
-      setError('Не удалось загрузить отсутствия');
-    }
-  }, [canSee, user?.memberId]);
+  // Оба списка листаются на сервере (#389). Какой диапазон видимости применять
+  // (свои заявки, группа руководителя, вся гильдия), решает сервер — до разбиения
+  // на страницы.
+  const mine = usePagedQuery<AbsenceRow>({
+    url: (page) => (hasMember ? `/absences/mine?${pageParams(page)}` : null),
+  });
+  const all = usePagedQuery<AbsenceRow>({
+    url: (page) => (hasMember || canSee ? `/absences?${pageParams(page)}` : null),
+  });
 
   useEffect(() => {
-    if (!sessionLoading && (user?.memberId || user?.isAdmin)) {
-      void load();
-    }
-  }, [sessionLoading, user, load]);
+    if (sessionLoading || !hasMember) return;
+    let active = true;
+    api<MemberOption[]>('/absences/candidates')
+      .then((rows) => {
+        if (active) setCandidates(rows);
+      })
+      .catch(() => {
+        if (active) setError('Не удалось загрузить игроков для заявки');
+      });
+    return () => {
+      active = false;
+    };
+  }, [sessionLoading, hasMember]);
+
+  /** Действие с заявкой меняет оба списка — перечитываются показанные страницы. */
+  const reload = () => {
+    mine.reload();
+    all.reload();
+  };
 
   if (sessionLoading) {
     return <Page>Загрузка…</Page>;
@@ -104,6 +112,8 @@ export default function AbsencesPage() {
     );
   }
 
+  const allTitle = canSee ? 'Все заявки гильдии' : 'Заявки моей группы';
+
   return (
     <Page>
       <PageHeader
@@ -112,7 +122,6 @@ export default function AbsencesPage() {
       />
       {error && <ErrorText>{error}</ErrorText>}
       {message && <Notice tone="success">{message}</Notice>}
-
       {user.memberId && (
         <AbsenceForm
           busy={busy}
@@ -123,7 +132,8 @@ export default function AbsencesPage() {
             try {
               await api('/absences', { method: 'POST', body: JSON.stringify(body) });
               setMessage('Заявка подана');
-              await load();
+              setError(null);
+              reload();
             } catch (err) {
               const status = (err as { status?: number }).status;
               setMessage(null);
@@ -142,19 +152,22 @@ export default function AbsencesPage() {
       )}
 
       <div className="mt-4" />
-
-      <Card>
+      <Card id="absences-mine" focusAnchor>
         <SectionTitle>Мои заявки</SectionTitle>
-        <AbsenceTable
-          rows={mine}
+        <AbsenceList
+          list={mine}
+          label="Мои заявки"
+          anchorId="absences-mine"
+          emptyText="Заявок пока нет"
           mine
+          busy={busy}
           onCancel={async (id) => {
             setBusy(true);
             setError(null);
             try {
               await api(`/absences/${id}`, { method: 'DELETE' });
               setMessage('Заявка отменена');
-              await load();
+              reload();
             } catch (err) {
               const status = (err as { status?: number }).status;
               setError(
@@ -164,31 +177,35 @@ export default function AbsencesPage() {
               setBusy(false);
             }
           }}
-          busy={busy}
         />
       </Card>
 
-      {all !== null && (canSee || all.length > 0) && (
+      {/* Руководству общий список виден всегда; рядовому — только когда в его
+          группе есть заявки, которые он подаёт или должен учесть. */}
+      {canSee || all.error || all.total > 0 ? (
         <>
           <div className="mt-4" />
-          <Card>
-            <SectionTitle>{canSee ? 'Все заявки гильдии' : 'Заявки моей группы'}</SectionTitle>
-            <AbsenceTable
-              rows={all}
+          <Card id="absences-all" focusAnchor>
+            <SectionTitle>{allTitle}</SectionTitle>
+            <AbsenceList
+              list={all}
+              label={allTitle}
+              anchorId="absences-all"
+              emptyText="Активных заявок нет"
+              busy={busy}
+              myMemberId={absenceSeenActorKey(user)}
               onSeen={async (id) => {
                 try {
                   await api(`/absences/${id}/seen`, { method: 'POST' });
-                  await load();
+                  reload();
                 } catch {
                   setError('Не удалось отметить «Увидел»');
                 }
               }}
-              busy={busy}
-              myMemberId={absenceSeenActorKey(user)}
             />
           </Card>
         </>
-      )}
+      ) : null}
     </Page>
   );
 }
@@ -200,7 +217,7 @@ function AbsenceForm({
   onSubmit,
 }: {
   busy: boolean;
-  candidates: Array<{ id: string; nickname: string }>;
+  candidates: MemberOption[];
   onSubmit: (body: {
     memberId?: string;
     dateFrom: string;
@@ -321,6 +338,53 @@ function AbsenceForm({
   );
 }
 
+/** Одна страница заявок: загрузка, ошибка с повтором, таблица и навигация. */
+function AbsenceList({
+  list,
+  label,
+  anchorId,
+  emptyText,
+  mine = false,
+  onCancel,
+  onSeen,
+  busy,
+  myMemberId,
+}: {
+  list: PagedResult<AbsenceRow>;
+  /** Название списка для навигации по страницам. */
+  label: string;
+  anchorId: string;
+  emptyText: string;
+  mine?: boolean;
+  onCancel?: (id: string) => Promise<void>;
+  onSeen?: (id: string) => Promise<void>;
+  busy?: boolean;
+  myMemberId?: string | null;
+}) {
+  return (
+    <>
+      {list.error && <LoadError message="Не удалось загрузить заявки" onRetry={list.reload} />}
+      {list.loading ? (
+        <p role="status">Загрузка…</p>
+      ) : list.error ? null : list.entries.length === 0 ? (
+        <Muted>{emptyText}</Muted>
+      ) : (
+        <>
+          <AbsenceTable
+            rows={list.entries}
+            mine={mine}
+            onCancel={onCancel}
+            onSeen={onSeen}
+            busy={busy}
+            myMemberId={myMemberId}
+          />
+          <Pagination {...list.pagination} label={label} hideOnSinglePage anchorId={anchorId} />
+        </>
+      )}
+    </>
+  );
+}
+
 /** Таблица заявок: свои — с отменой, офицерские — с «Увидел». */
 function AbsenceTable({
   rows,
@@ -337,10 +401,6 @@ function AbsenceTable({
   busy?: boolean;
   myMemberId?: string | null;
 }) {
-  if (rows.length === 0) {
-    return <Muted>{mine ? 'Заявок пока нет' : 'Активных заявок нет'}</Muted>;
-  }
-
   return (
     <Table>
       <thead>

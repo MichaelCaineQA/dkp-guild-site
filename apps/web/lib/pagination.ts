@@ -92,8 +92,15 @@ export function usePagedQuery<T>({
     setPendingUrl(requestUrl);
     setFailedUrl(null);
     api<Page<T>>(requestUrl)
-      .then((page) => {
+      .then((response) => {
         if (!active) return;
+        // Контракт страницы — { entries, total }. Ответ другого формата показывается
+        // пустой страницей, а не зацикливает запросы повторной загрузкой.
+        const entries = Array.isArray(response?.entries) ? response.entries : [];
+        const page = {
+          entries,
+          total: Number.isFinite(response?.total) ? (response.total as number) : entries.length,
+        };
         // Последняя строка страницы удалена — показываем существующую страницу.
         const clamped = clampPageOffset(requested, page.total, limit);
         if (clamped !== requested) {
@@ -142,6 +149,24 @@ export function usePagedQuery<T>({
 }
 
 const EMPTY: never[] = [];
+
+/** Результат usePagedQuery: передаётся в компонент списка целиком. */
+export type PagedResult<T> = ReturnType<typeof usePagedQuery<T>>;
+
+/**
+ * Параметры страницы для адреса запроса: `?${pageParams(page)}`. Дополнительные
+ * фильтры — вторым аргументом; пустые значения в адрес не попадают.
+ */
+export function pageParams(
+  page: PageQuery,
+  extra: Record<string, string | null | undefined> = {},
+): URLSearchParams {
+  const params = new URLSearchParams({ limit: String(page.limit), offset: String(page.offset) });
+  for (const [name, value] of Object.entries(extra)) {
+    if (value) params.set(name, value);
+  }
+  return params;
+}
 
 /** Строка «с — по из всего» для показа над списком; пустая выдача — «Записей нет». */
 export function pageRangeLabel(offset: number, limit: number, total: number): string {

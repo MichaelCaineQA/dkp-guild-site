@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useClientPage, usePagedQuery } from './pagination';
+import { pageParams, useClientPage, usePagedQuery } from './pagination';
 import { api } from './api';
 
 vi.mock('./api', () => ({ api: vi.fn() }));
@@ -173,5 +173,34 @@ describe('usePagedQuery', () => {
     const { result } = renderHook(() => usePagedQuery<Row>({ url: () => null, limit: 20 }));
     expect(result.current.loading).toBe(false);
     expect(api).not.toHaveBeenCalled();
+  });
+
+  it('ответ другого формата показывается пустой страницей и не зацикливает запросы', async () => {
+    vi.mocked(api).mockResolvedValue([] as never);
+    const { result } = renderHook(() => usePagedQuery<Row>({ url, limit: 20 }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.error).toBe(false);
+    expect(result.current.entries).toEqual([]);
+    expect(result.current.total).toBe(0);
+    // повторная загрузка того же адреса — один запрос, а не бесконечная череда
+    act(() => result.current.reload());
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(api).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('pageParams', () => {
+  it('собирает limit и offset, пустые фильтры пропускает', () => {
+    const params = pageParams(
+      { limit: 20, offset: 40 },
+      { status: 'OPEN', q: 'клинок', eventId: '', memberId: null, unused: undefined },
+    );
+    expect([...params.entries()]).toEqual([
+      ['limit', '20'],
+      ['offset', '40'],
+      ['status', 'OPEN'],
+      ['q', 'клинок'],
+    ]);
   });
 });
