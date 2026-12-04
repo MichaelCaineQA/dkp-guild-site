@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { LootStatisticsReport } from '@dkp/shared';
 import { StatisticsLootTab } from './statistics-loot';
@@ -319,4 +319,118 @@ it('срез предмета сужает таблицу и обе выгруз
   expect(fetchMock.mock.calls[1]![0]).toBe(
     '/api/statistics/loot/export.csv?from=2026-12-01&to=2026-12-31&itemId=i1&table=dropped-details',
   );
+});
+
+it('таблицы лута листаются; срез предмета и его снятие открывают первую страницу (#389)', async () => {
+  const base = lootReportFixture();
+  const drops = Array.from({ length: 25 }, (_, index) => ({
+    ...base.dropped.items[0]!.details[0]!,
+    id: `drop-${index}`,
+  }));
+  const items = Array.from({ length: 25 }, (_, index) => ({
+    ...base.dropped.items[0]!,
+    itemId: `i${index}`,
+    itemName: `Предмет ${index}`,
+    details: drops,
+  }));
+  const awards = Array.from({ length: 25 }, (_, index) => ({
+    ...base.awarded.awards[0]!,
+    id: `aw-${index}`,
+    nickname: `Получатель ${index}`,
+  }));
+  const receivers = Array.from({ length: 25 }, (_, index) => ({
+    id: `r${index}`,
+    nickname: `Итог ${index}`,
+    totals: { awards: 1, spent: 150 },
+  }));
+  const storage = Array.from({ length: 25 }, (_, index) => ({
+    id: `w${index}`,
+    nickname: `Запасной ${index}`,
+    totals: { awards: 1, spent: 150 },
+  }));
+  const mock = statisticsApiMock({
+    loot: lootReportFixture({
+      dropped: {
+        totals: { drops: 25, items: 25 },
+        items,
+        withoutEvent: {
+          totals: { drops: 25, items: 25 },
+          items: Array.from({ length: 25 }, (_, index) => ({
+            ...base.dropped.items[0]!,
+            itemId: `s${index}`,
+            itemName: `Хранилище ${index}`,
+            count: 1,
+            details: [],
+          })),
+        },
+      },
+      awarded: {
+        totals: { awards: 25, spent: 3750 },
+        awards,
+        members: receivers,
+        packs: base.awarded.packs,
+        kps: base.awarded.kps,
+        withoutEvent: { totals: { awards: 25, spent: 3750 }, members: storage },
+      },
+    }),
+  });
+  vi.mocked(api).mockImplementation(mock.implementation as typeof api);
+  const view = (focus: Parameters<typeof StatisticsLootTab>[0]['focus']) => (
+    <StatisticsLootTab query={QUERY} focus={focus} options={OPTIONS} />
+  );
+  const { rerender } = render(view(null));
+
+  const itemsNav = await screen.findByRole('navigation', { name: 'Страницы: Выпавшие предметы' });
+  expect(itemsNav.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+  expect(
+    screen.getByRole('navigation', { name: 'Страницы: Выпало без ивента' }).textContent,
+  ).toContain('1–20 из 25');
+  fireEvent.click(within(itemsNav).getByRole('button', { name: 'Далее' }));
+  expect(screen.getByText('Предмет 24')).toBeDefined();
+  expect(screen.queryByText('Предмет 0')).toBeNull();
+
+  // Срез предмета из обзора: таблица сужается до него и открывается первая страница;
+  // снятие среза не возвращает оставленную вторую.
+  rerender(view({ kind: 'lootItem', itemId: 'i0', name: 'Предмет 0' }));
+  expect(await screen.findByText('Предмет 0')).toBeDefined();
+  expect(screen.queryByText('Предмет 24')).toBeNull();
+  expect(screen.queryByRole('navigation', { name: 'Страницы: Выпавшие предметы' })).toBeNull();
+  rerender(view(null));
+  expect(
+    screen.getByRole('navigation', { name: 'Страницы: Выпавшие предметы' }).textContent,
+  ).toContain('Страница 1 из 2');
+
+  // Раскрытие предмета второй страницы: факты выпадений — страницами.
+  fireEvent.click(
+    within(screen.getByRole('navigation', { name: 'Страницы: Выпавшие предметы' })).getByRole(
+      'button',
+      { name: 'Далее' },
+    ),
+  );
+  fireEvent.click(screen.getByRole('row', { name: 'Детали выпадений: Предмет 24' }));
+  const factsNav = await screen.findByRole('navigation', { name: 'Страницы: Факты выпадений' });
+  expect(factsNav.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+  fireEvent.click(within(factsNav).getByRole('button', { name: 'Далее' }));
+  expect(factsNav.textContent).toContain('Страница 2 из 2');
+  // На странице пять фактов — по ссылке «лот» на каждый.
+  expect(screen.getAllByText('лот')).toHaveLength(5);
+
+  // «Получено»: выдачи, итоги по получателям и выдачи без ивента листаются тоже.
+  fireEvent.click(screen.getByRole('button', { name: 'Получено' }));
+  const awardsNav = await screen.findByRole('navigation', { name: 'Страницы: Выдачи' });
+  expect(awardsNav.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+  fireEvent.click(within(awardsNav).getByRole('button', { name: 'Далее' }));
+  expect(screen.getByText('Получатель 24')).toBeDefined();
+  expect(screen.queryByText('Получатель 0')).toBeNull();
+  expect(
+    screen.getByRole('navigation', { name: 'Страницы: Итоги полученного: игроки' }).textContent,
+  ).toContain('1–20 из 25');
+  expect(
+    screen.getByRole('navigation', { name: 'Страницы: Получено без ивента' }).textContent,
+  ).toContain('1–20 из 25');
+  // Один пак в выборке — таблица итогов умещается без навигации.
+  fireEvent.click(screen.getByRole('button', { name: 'Паки' }));
+  expect(
+    screen.queryByRole('navigation', { name: 'Страницы: Итоги полученного: паки' }),
+  ).toBeNull();
 });

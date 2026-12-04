@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DkpStatisticsReport, DkpTotals } from '@dkp/shared';
 import { StatisticsDkpTab } from './statistics-dkp';
@@ -139,4 +139,73 @@ it('ошибка не подменяется нулями', async () => {
   );
   await screen.findByRole('alert');
   expect(screen.queryByText('Движение ДКП за период')).toBeNull();
+});
+
+it('таблицы листаются; смена разреза открывает первую страницу; операции журнала — страницами (#389)', async () => {
+  const base = dkpReportFixture();
+  const movements = Array.from({ length: 25 }, (_, index) => ({
+    ...base.members[0]!.details[0]!,
+    id: `d${index}`,
+    auctionItemName: `Лот ${index}`,
+  }));
+  const members = Array.from({ length: 25 }, (_, index) => ({
+    ...base.members[0]!,
+    id: `m${index}`,
+    nickname: `Игрок ${index}`,
+    details: movements,
+  }));
+  const withoutEvent = Array.from({ length: 25 }, (_, index) => ({
+    id: `w${index}`,
+    nickname: `Запасной ${index}`,
+    totals: base.totals,
+    details: [],
+  }));
+  const weeks = Array.from({ length: 25 }, (_, index) => ({
+    start: new Date(Date.UTC(2026, 0, 5 + index * 7)).toISOString(),
+    end: new Date(Date.UTC(2026, 0, 12 + index * 7)).toISOString(),
+    totals: base.totals,
+  }));
+  renderTab(
+    dkpReportFixture({
+      members,
+      weeks,
+      withoutEvent: { totals: base.withoutEvent.totals, members: withoutEvent },
+    }),
+  );
+
+  const nav = await screen.findByRole('navigation', { name: 'Страницы: Показатели ДКП: Игроки' });
+  expect(nav.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+  fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+  expect(nav.textContent).toContain('Страница 2 из 2');
+  expect(screen.getByRole('row', { name: 'Операции: Игрок 24' })).toBeDefined();
+  expect(screen.queryByRole('row', { name: 'Операции: Игрок 0' })).toBeNull();
+
+  // Один пак — таблица умещается без навигации; возврат к игрокам — первая страница.
+  fireEvent.click(screen.getByRole('button', { name: 'Паки' }));
+  await screen.findByRole('row', { name: 'Операции: Пак Один' });
+  expect(screen.queryByRole('navigation', { name: 'Страницы: Показатели ДКП: Паки' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Игроки' }));
+  expect(
+    screen.getByRole('navigation', { name: 'Страницы: Показатели ДКП: Игроки' }).textContent,
+  ).toContain('Страница 1 из 2');
+
+  // Раскрытие: операций 25, показаны двадцать.
+  fireEvent.click(screen.getByRole('row', { name: 'Операции: Игрок 0' }));
+  const movementsNav = await screen.findByRole('navigation', {
+    name: 'Страницы: Операции журнала',
+  });
+  expect(screen.getByText('Операции журнала (25)')).toBeDefined();
+  expect(movementsNav.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+  fireEvent.click(within(movementsNav).getByRole('button', { name: 'Далее' }));
+  expect(movementsNav.textContent).toContain('Страница 2 из 2');
+  expect(screen.getByText('Лот 24')).toBeDefined();
+  expect(screen.queryByText('Лот 0')).toBeNull();
+
+  // Остальные таблицы периода листаются теми же элементами.
+  expect(
+    screen.getByRole('navigation', { name: 'Страницы: Движение ДКП по неделям' }).textContent,
+  ).toContain('1–20 из 25 · Страница 1 из 2');
+  expect(screen.getByRole('navigation', { name: 'Страницы: Без ивента' }).textContent).toContain(
+    '1–20 из 25 · Страница 1 из 2',
+  );
 });

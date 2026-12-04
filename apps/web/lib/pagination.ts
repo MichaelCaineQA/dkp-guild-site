@@ -15,6 +15,12 @@ export const DEFAULT_PAGE_SIZE = 20;
  */
 function usePageOffset(limit: number, resetKey: string) {
   const [state, setState] = useState({ offset: 0, key: resetKey, limit });
+  // Условия сменились: сброс закрепляется в состоянии сразу при отрисовке, без
+  // лишнего кадра и без памяти о старой странице — возврат к прежним условиям
+  // тоже начинается с первой.
+  if (state.key !== resetKey || state.limit !== limit) {
+    setState({ offset: 0, key: resetKey, limit });
+  }
   const requested = state.key === resetKey && state.limit === limit ? state.offset : 0;
   const setOffset = useCallback(
     (next: number) => setState({ offset: next, key: resetKey, limit }),

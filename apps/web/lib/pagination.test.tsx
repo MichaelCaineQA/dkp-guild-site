@@ -53,6 +53,12 @@ describe('useClientPage', () => {
     act(() => result.current.setOffset(40));
     rerender({ resetKey: 'active' });
     expect(result.current.offset).toBe(0);
+    // Сброс закреплён: возврат к прежнему фильтру не вспоминает третью страницу.
+    rerender({ resetKey: 'all' });
+    expect(result.current.offset).toBe(0);
+    expect(result.current.rows.map((row) => row.id)).toEqual(
+      rows.slice(0, 20).map((row) => row.id),
+    );
   });
 
   it('после удаления последней строки остаётся существующая страница', () => {
@@ -125,6 +131,16 @@ describe('usePagedQuery', () => {
     expect(
       vi.mocked(api).mock.calls.some(([path]) => path.includes('offset=20&status=CLOSED')),
     ).toBe(false);
+    // Возврат к прежнему статусу начинается с первой страницы, а не со старого сдвига.
+    const before = vi.mocked(api).mock.calls.length;
+    rerender({ resetKey: 'OPEN' });
+    expect(result.current.offset).toBe(0);
+    expect(
+      vi
+        .mocked(api)
+        .mock.calls.slice(before)
+        .map(([path]) => path),
+    ).toEqual(['/lots?limit=20&offset=0&status=OPEN']);
   });
 
   it('когда последняя строка страницы удалена, запрашивает существующую страницу', async () => {

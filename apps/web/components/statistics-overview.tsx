@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  statisticsQueryString,
   type ActivityReport,
   type AttendanceReport,
   type DkpStatisticsReport,
@@ -11,6 +12,7 @@ import {
 import { Avatar } from './avatar';
 import { ReportEmpty, ReportError, useStatisticsEndpoint } from './statistics-report';
 import { csvPath, type StatisticsFocus, type StatisticsTab } from './statistics-navigation';
+import { useClientPage } from '../lib/pagination';
 import {
   BarChart,
   CsvButton,
@@ -20,7 +22,7 @@ import {
   StatCard,
   weekLabel,
 } from './ui/charts';
-import { Badge, Card, Muted, SectionTitle, Table } from './ui/index';
+import { Badge, Card, Muted, Pagination, SectionTitle, Table } from './ui/index';
 
 /**
  * Вкладка «Обзор» (#219, план 2.8): сводные карточки, недельные графики,
@@ -66,6 +68,11 @@ export function StatisticsOverview({
 
   const attendanceData = attendance.data;
   const attendanceTotals = attendanceData?.overview.totals;
+  // Таблица типов листается на клиенте (#389): отчёт периода загружен целиком,
+  // рейтинги «Топ» остаются короткими по замыслу плана 2.8.
+  const types = useClientPage(activity.data?.byType ?? [], {
+    resetKey: statisticsQueryString(query),
+  });
   const weekColumn = (week: { start: string; end: string }) => ({
     key: week.start,
     label: weekLabel(week.start, week.end),
@@ -282,7 +289,7 @@ export function StatisticsOverview({
         )}
 
         {/* Активность по типам ивентов (#214): клик — срез типа на вкладке. */}
-        <Card>
+        <Card id="overview-types" focusAnchor>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <SectionTitle className="mb-0">Активность по типам ивентов</SectionTitle>
             <CsvButton path={csvPath('', { table: 'types' }, query)} label="активность по типам" />
@@ -303,7 +310,7 @@ export function StatisticsOverview({
                   </tr>
                 </thead>
                 <tbody>
-                  {activity.data.byType.map((row) => (
+                  {types.rows.map((row) => (
                     <Table.Row
                       key={row.eventTypeId}
                       onClick={() =>
@@ -329,6 +336,12 @@ export function StatisticsOverview({
           ) : (
             <div role="status" className="h-24 animate-pulse rounded-lg bg-surface-muted" />
           )}
+          <Pagination
+            {...types.pagination}
+            label="Активность по типам ивентов"
+            hideOnSinglePage
+            anchorId="overview-types"
+          />
         </Card>
       </div>
 
