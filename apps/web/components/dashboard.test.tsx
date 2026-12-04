@@ -50,6 +50,7 @@ it('рядовой видит личный лог и пустые состоян
   ).toBeDefined();
   expect(screen.getByText('Скоро тут будут ваши лоты')).toBeDefined();
   expect(screen.getByText('Записей пока нет')).toBeDefined();
+  expect(screen.getByText('Нет запланированных отсутствий')).toBeDefined();
   expect(screen.getByText('Перейти в лог действий')).toBeDefined();
   expect(api).toHaveBeenCalledWith('/dashboard');
 });
@@ -123,22 +124,13 @@ it('ошибка сервера не маскируется под пустое 
   expect(screen.getAllByRole('region')).toHaveLength(7);
 });
 
-it('показывает до трёх активных отсутствий: текущие перед будущими, с локальными датами и отметкой', async () => {
+it('виджет отсутствий показывает ближайшие заявки сервера в его порядке, с датами и отметкой', async () => {
   const now = Date.now();
   vi.mocked(api).mockImplementation(async (path) => {
     if (path === '/dashboard') return summary;
     if (path === '/dashboard/wallet') return null;
-    if (path === '/absences/mine')
+    if (path === '/dashboard/absences')
       return [
-        {
-          id: 'future',
-          dateFrom: new Date(now + 86_400_000).toISOString(),
-          dateTo: new Date(now + 90_000_000).toISOString(),
-          eventName: 'Рейд',
-          reason: 'Причина',
-          status: 'ACTIVE',
-          seenBy: ['leader'],
-        },
         {
           id: 'current',
           dateFrom: new Date(now - 3_600_000).toISOString(),
@@ -149,39 +141,29 @@ it('показывает до трёх активных отсутствий: т
           seenBy: [],
         },
         {
-          id: 'cancelled',
-          dateFrom: new Date(now + 1_000).toISOString(),
-          dateTo: new Date(now + 2_000).toISOString(),
-          reason: '',
-          status: 'CANCELLED',
-          seenBy: [],
-        },
-        {
-          id: 'later',
-          dateFrom: new Date(now + 2 * 86_400_000).toISOString(),
-          dateTo: new Date(now + 2 * 86_400_000 + 1000).toISOString(),
-          reason: '',
+          id: 'future',
+          dateFrom: new Date(now + 86_400_000).toISOString(),
+          dateTo: new Date(now + 90_000_000).toISOString(),
+          eventName: 'Рейд',
+          reason: 'Причина',
           status: 'ACTIVE',
-          seenBy: [],
-        },
-        {
-          id: 'fourth',
-          dateFrom: new Date(now + 3 * 86_400_000).toISOString(),
-          dateTo: new Date(now + 3 * 86_400_000 + 1000).toISOString(),
-          reason: '',
-          status: 'ACTIVE',
-          seenBy: [],
+          seenBy: ['leader'],
         },
       ];
     return [];
   });
   render(<DashboardScreen />);
   const region = await screen.findByRole('region', { name: 'Мои отсутствия' });
-  expect(region.textContent).toContain('Рейд');
-  expect(region.textContent).toContain('Причина');
-  expect(region.textContent).toContain('Увидел');
-  expect(region.querySelectorAll('li')).toHaveLength(3);
-  expect(region.textContent).not.toContain('cancelled');
+  await screen.findByText('Причина');
+  const items = region.querySelectorAll('li');
+  expect(items).toHaveLength(2);
+  expect(items[0]!.textContent).not.toContain('Рейд');
+  expect(items[1]!.textContent).toContain('Рейд');
+  expect(items[1]!.textContent).toContain('Причина');
+  expect(items[1]!.textContent).toContain('Увидел');
+  // Отбор и срез — на сервере: список заявок страницами виджет не запрашивает.
+  expect(api).toHaveBeenCalledWith('/dashboard/absences');
+  expect(api).not.toHaveBeenCalledWith('/absences/mine');
   expect(region.textContent).toContain('Все мои отсутствия');
   expect(region.textContent).toContain('Оформить отсутствие');
 });

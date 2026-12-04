@@ -19,4 +19,11 @@ export class DashboardController {
   wallet(@Req() req: AuthedRequest) {
     return this.dashboard.wallet(req.session!.user!);
   }
+  /** Ближайшие отсутствия — ограниченный набор для виджета, опрашивается вместе с кошельком. */
+  @Get('absences')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermission('members.view_roster')
+  absences(@Req() req: AuthedRequest) {
+    return this.dashboard.absences(req.session!.user!);
+  }
 }

@@ -16,11 +16,23 @@ import {
 import type { PrismaClient } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { AuctionsService } from '../auctions/auctions.service';
+import { toAbsenceRow, type AbsenceRow } from '../absences/absences.service';
 import { gearScoreStaleDays } from '../settings/gear-score-settings';
 export type DashboardDb = Pick<
   PrismaClient,
-  'event' | 'member' | 'pack' | 'gearScoreRecord' | 'guild' | 'auction' | 'dkpEntry' | 'setting'
+  | 'event'
+  | 'member'
+  | 'pack'
+  | 'gearScoreRecord'
+  | 'guild'
+  | 'auction'
+  | 'dkpEntry'
+  | 'setting'
+  | 'absence'
 >;
+
+/** Сколько ближайших заявок показывает виджет «Мои отсутствия». */
+const ABSENCE_WIDGET_LIMIT = 3;
 @Injectable()
 export class DashboardService {
   constructor(
@@ -66,6 +78,33 @@ export class DashboardService {
           endsAt: lot.endsAt?.toISOString() ?? null,
         })),
     };
+  }
+
+  /**
+   * Виджет «Мои отсутствия» (план 2.8): до трёх ближайших активных заявок
+   * игрока — идущие сейчас раньше будущих, у них и начало раньше. Отбор и
+   * срез — в базе (issue #389): виджет опрашивается каждые 15 секунд и не
+   * скачивает постраничный список заявок целиком. Закончившиеся — по ивенту,
+   * если заявка на ивент, — и отменённые не попадают.
+   */
+  async absences(actor: PermissionActor, now = new Date()): Promise<AbsenceRow[]> {
+    const memberId = actor.memberId;
+    if (!memberId) return [];
+    const rows = await this.db.absence.findMany({
+      where: {
+        memberId,
+        status: 'ACTIVE',
+        OR: [{ event: { endsAt: { gte: now } } }, { eventId: null, dateTo: { gte: now } }],
+      },
+      orderBy: [{ dateFrom: 'asc' }, { id: 'asc' }],
+      take: ABSENCE_WIDGET_LIMIT,
+      include: {
+        member: { select: { nickname: true } },
+        seenBy: { select: { actorKey: true } },
+        event: { select: { startsAt: true, endsAt: true, name: true } },
+      },
+    });
+    return rows.map(toAbsenceRow);
   }
 
   async get(actor: PermissionActor, now = new Date()): Promise<DashboardData> {

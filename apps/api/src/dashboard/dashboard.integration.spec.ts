@@ -39,6 +39,21 @@ const walletLots = jest.fn(async () => [
   },
 ]);
 const walletEntries = jest.fn(async () => [{ amount: 50 }, { amount: 60 }]);
+const nearestAbsences = jest.fn(async () => [
+  {
+    id: 'absence-1',
+    eventId: null,
+    event: null,
+    memberId: 'self',
+    member: { nickname: 'Игрок' },
+    dateFrom: new Date('2026-11-10T10:00:00Z'),
+    dateTo: new Date('2026-11-10T12:00:00Z'),
+    allDay: false,
+    reason: 'Отпуск',
+    status: 'ACTIVE',
+    seenBy: [{ actorKey: 'leader' }],
+  },
+]);
 const list = jest.fn(async (_query: unknown, user: { rank: string | null }) =>
   user.rank === 'MEMBER'
     ? { entries: [], total: 0 }
@@ -66,6 +81,7 @@ const db = {
   gearScoreRecord: { findMany: scores },
   auction: { findMany: walletLots },
   dkpEntry: { findMany: walletEntries },
+  absence: { findMany: nearestAbsences },
   setting: { findMany: async () => [] },
 };
 @Module({
@@ -216,5 +232,51 @@ describe('Дашборд через HTTP', () => {
       select: { amount: true },
     });
     expect(walletLots).toHaveBeenCalledWith(expect.objectContaining({ where: { status: 'OPEN' } }));
+  });
+  it('ближайшие отсутствия: без Member — пустой список, своим — строки списка заявок', async () => {
+    actor = undefined;
+    expect((await fetch(url + '/dashboard/absences')).status).toBe(401);
+    actor = {
+      userId: 'admin:a',
+      username: 'a',
+      memberId: null,
+      rank: null,
+      isAdmin: true,
+      blocked: false,
+    };
+    expect(await (await fetch(url + '/dashboard/absences')).json()).toEqual([]);
+    expect(nearestAbsences).not.toHaveBeenCalled();
+    actor = {
+      userId: 'u',
+      username: 'Игрок',
+      memberId: 'self',
+      rank: 'MEMBER',
+      isAdmin: false,
+      blocked: false,
+    };
+    const response = await fetch(url + '/dashboard/absences');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(await response.json()).toEqual([
+      {
+        id: 'absence-1',
+        eventId: null,
+        eventName: null,
+        memberId: 'self',
+        memberName: 'Игрок',
+        dateFrom: '2026-11-10T10:00:00.000Z',
+        dateTo: '2026-11-10T12:00:00.000Z',
+        allDay: false,
+        reason: 'Отпуск',
+        status: 'ACTIVE',
+        seenBy: ['leader'],
+      },
+    ]);
+    expect(nearestAbsences).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ memberId: 'self' }),
+        take: 3,
+      }),
+    );
   });
 });

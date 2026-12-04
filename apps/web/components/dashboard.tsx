@@ -88,7 +88,9 @@ export function DashboardScreen() {
     }
     setAbsenceLoading(true);
     try {
-      setAbsences(await api<DashboardAbsence[]>('/absences/mine'));
+      // Ближайшие три заявки отбирает сервер (#389): виджет опрашивается
+      // каждые 15 секунд и не скачивает постраничный список целиком.
+      setAbsences(await api<DashboardAbsence[]>('/dashboard/absences'));
       setAbsenceError(false);
     } catch {
       setAbsenceError(true);
@@ -246,40 +248,21 @@ export function DashboardScreen() {
             <Muted>Загрузка…</Muted>
           ) : !user?.memberId ? (
             <Muted>Список доступен участникам гильдии.</Muted>
+          ) : absences.length ? (
+            <ul className="space-y-3">
+              {absences.map((absence) => (
+                <li key={absence.id} className="rounded-lg border border-line p-3">
+                  <p className="font-medium">
+                    {formatAbsencePeriod(absence.dateFrom, absence.dateTo, absence.allDay)}
+                  </p>
+                  {absence.eventName && <p>{absence.eventName}</p>}
+                  {absence.reason && <Muted>{absence.reason}</Muted>}
+                  {absence.seenBy.length > 0 && <Muted>Увидел</Muted>}
+                </li>
+              ))}
+            </ul>
           ) : (
-            (() => {
-              const currentTime = now.getTime();
-              const upcoming = absences
-                .filter(
-                  (absence) =>
-                    absence.status === 'ACTIVE' && +new Date(absence.dateTo) >= currentTime,
-                )
-                .sort((a, b) => {
-                  const aCurrent = +new Date(a.dateFrom) <= currentTime;
-                  const bCurrent = +new Date(b.dateFrom) <= currentTime;
-                  return (
-                    Number(bCurrent) - Number(aCurrent) ||
-                    +new Date(a.dateFrom) - +new Date(b.dateFrom)
-                  );
-                })
-                .slice(0, 3);
-              return upcoming.length ? (
-                <ul className="space-y-3">
-                  {upcoming.map((absence) => (
-                    <li key={absence.id} className="rounded-lg border border-line p-3">
-                      <p className="font-medium">
-                        {formatAbsencePeriod(absence.dateFrom, absence.dateTo, absence.allDay)}
-                      </p>
-                      {absence.eventName && <p>{absence.eventName}</p>}
-                      {absence.reason && <Muted>{absence.reason}</Muted>}
-                      {absence.seenBy.length > 0 && <Muted>Увидел</Muted>}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <Muted>Нет запланированных отсутствий</Muted>
-              );
-            })()
+            <Muted>Нет запланированных отсутствий</Muted>
           )}
           <div className="flex flex-wrap gap-4">
             <a className="text-accent underline" href="/absences">

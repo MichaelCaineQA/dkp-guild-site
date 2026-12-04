@@ -55,6 +55,38 @@ export interface AbsenceRow {
   seenBy: string[];
 }
 
+/** Строка выборки заявки: с игроком, отметками и ивентом, если заявка на ивент. */
+export interface AbsenceListRow {
+  id: string;
+  eventId?: string | null;
+  event?: { startsAt: Date; endsAt: Date; name: string } | null;
+  memberId: string;
+  member: { nickname: string };
+  dateFrom: Date;
+  dateTo: Date;
+  allDay?: boolean;
+  reason: string;
+  status: string;
+  seenBy: Array<{ actorKey: string }>;
+}
+
+/** Строка списка в виде API: период и название — от ивента, если заявка на ивент. */
+export function toAbsenceRow(row: AbsenceListRow): AbsenceRow {
+  return {
+    id: row.id,
+    eventId: row.eventId ?? null,
+    eventName: row.event?.name ?? null,
+    memberId: row.memberId,
+    memberName: row.member.nickname,
+    dateFrom: row.event?.startsAt ?? row.dateFrom,
+    dateTo: row.event?.endsAt ?? row.dateTo,
+    allDay: row.allDay ?? false,
+    reason: row.reason,
+    status: row.status,
+    seenBy: row.seenBy.map((s) => s.actorKey),
+  };
+}
+
 /**
  * Фильтр списка заявок: свои / активные; member — только заявки игроков,
  * которыми руководит действующий (лидер пака, КП или прямой группы).
@@ -307,19 +339,7 @@ export class AbsencesService {
     ]);
     const entries = rows
       .filter((row) => !limited || leadsMember(actor!.memberId, row.member))
-      .map((row) => ({
-        id: row.id,
-        eventId: row.eventId ?? null,
-        eventName: row.event?.name ?? null,
-        memberId: row.memberId,
-        memberName: row.member.nickname,
-        dateFrom: row.event?.startsAt ?? row.dateFrom,
-        dateTo: row.event?.endsAt ?? row.dateTo,
-        allDay: row.allDay ?? false,
-        reason: row.reason,
-        status: row.status,
-        seenBy: row.seenBy.map((s) => s.actorKey),
-      }));
+      .map(toAbsenceRow);
     return { entries, total };
   }
 
