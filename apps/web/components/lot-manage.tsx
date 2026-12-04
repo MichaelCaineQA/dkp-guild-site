@@ -8,13 +8,14 @@ import {
   extendLotSchema,
   restartLotSchema,
   LOT_MANAGE_LIMITS,
+  type LotHandoffResult,
   type LotManageResult,
   type LotStatus,
   type LotTimerKind,
 } from '@dkp/shared';
 import { api } from '../lib/api';
 import { createRequestId } from '../lib/request-id';
-import { Button, ErrorText, Field, Input, Muted, Modal, Select } from './ui';
+import { Button, ConfirmDialog, ErrorText, Field, Input, Muted, Modal, Select } from './ui';
 
 /** Ручное действие с лотом (issue #96, #386): вид и лот, с которым работаем. */
 export type LotManageKind = 'extend' | 'cancel' | 'restart' | 'close' | 'award';
@@ -86,13 +87,13 @@ export function lotManageHint(
       );
     case 'close':
       return (
-        'Побеждает автор ведущей ставки — списание как при обычном завершении. ' +
-        'Если ставок нет, лот закроется без победителя.'
+        'Побеждает автор ведущей ставки — списание как при обычном завершении, ' +
+        'предмет ждёт выдачи. Если ставок нет, лот закроется без победителя.'
       );
     case 'award':
       return lot.lotStatus === 'OPEN'
-        ? 'Торги останавливаются: получатель — любой игрок, цена любая (может уйти в минус), без наценки.'
-        : 'Прежнему победителю возвращается уплаченная сумма новой записью журнала, получение переходит новому.';
+        ? 'Торги останавливаются: получатель — любой игрок, цена любая (может уйти в минус), без наценки. Предмет ждёт выдачи.'
+        : 'Прежнему победителю возвращается уплаченная сумма новой записью журнала, получение переходит новому — предмет снова ждёт выдачи.';
   }
 }
 
@@ -145,19 +146,104 @@ export function describeLotManage(kind: LotManageKind, result: LotManageResult):
   }
   if (kind === 'close') {
     return result.winner
-      ? `Лот завершён: победитель ${result.winner.memberName}, списано ${result.winner.finalPrice} ДКП.`
+      ? `Торги окончены: победитель ${result.winner.memberName}, списано ${result.winner.finalPrice} ДКП. Предмет ждёт выдачи.`
       : 'Лот завершён без ставок — предмет остаётся в гильдии.';
   }
   const refund = result.refund
     ? ` Прежнему победителю возвращено ${result.refund.amount} ДКП.`
     : '';
-  return `Победитель: ${result.winner?.memberName ?? '—'} за ${result.winner?.finalPrice ?? 0} ДКП.${refund}`;
+  return `Победитель: ${result.winner?.memberName ?? '—'} за ${result.winner?.finalPrice ?? 0} ДКП.${refund}${
+    result.lot.status === 'PENDING_HANDOFF' ? ' Предмет ждёт выдачи.' : ''
+  }`;
 }
 
 function errorMessage(error: unknown, fallback: string): string {
   const body = (error as { body?: { message?: string | string[] } }).body;
   const message = Array.isArray(body?.message) ? body.message[0] : body?.message;
   return message ?? fallback;
+}
+
+/** Лот в ожидании выдачи, по которому подтверждаем передачу предмета (#388). */
+export interface LotHandoffTarget {
+  lotId: string;
+  itemName: string;
+  winnerId: string;
+  winnerName: string;
+  finalPrice: number;
+}
+
+/** Короткий итог подтверждения выдачи для уведомления. */
+export function describeLotHandoff(result: LotHandoffResult): string {
+  if (result.repeated) return 'Выдача уже была отмечена — данные не менялись.';
+  const winner = result.winner;
+  return winner
+    ? `Выдача отмечена: предмет получил ${winner.memberName} за ${winner.finalPrice} ДКП.`
+    : 'Выдача отмечена.';
+}
+
+/**
+ * Подтверждение фактической передачи предмета лота в ожидании выдачи
+ * (issue #388): одно окно подтверждения для карточки списка и открытой
+ * карточки лота. Причина не нужна — в аудит попадают автор, время и
+ * получатель; отказ сервера остаётся в окне (победителя могли переназначить).
+ *
+ * onDone вызывается после успешного подтверждения, onError — после отказа
+ * сервера (статус или получатель лота могли измениться — список перечитывается).
+ */
+export function useLotHandoff({
+  onDone,
+  onError,
+}: {
+  onDone: (result: LotHandoffResult) => void | Promise<void>;
+  onError?: () => void;
+}) {
+  const [target, setTarget] = useState<LotHandoffTarget | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const close = () => {
+    if (!busy) setTarget(null);
+  };
+
+  const confirm = async () => {
+    if (!target) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api<LotHandoffResult>(`/auctions/${target.lotId}/handoff`, {
+        method: 'POST',
+        body: JSON.stringify({ winnerId: target.winnerId }),
+      });
+      setTarget(null);
+      await onDone(result);
+    } catch (err) {
+      setError(errorMessage(err, 'Не удалось отметить выдачу — обновите список и повторите'));
+      onError?.();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const dialog = target ? (
+    <ConfirmDialog
+      title={`Отметить выдачу: ${target.itemName}`}
+      confirmLabel="Отметить выдачу"
+      busy={busy}
+      error={error}
+      onConfirm={() => void confirm()}
+      onCancel={close}
+    >
+      <div>
+        Подтвердите, что предмет передан игроку{' '}
+        <strong>
+          {target.winnerName} за {target.finalPrice} ДКП
+        </strong>
+        . Ставки и списание не меняются, отметка попадает в аудит.
+      </div>
+    </ConfirmDialog>
+  ) : null;
+
+  return { open: setTarget, busy, dialog };
 }
 
 /**

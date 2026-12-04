@@ -111,6 +111,50 @@ it('нераспределённый дроп объясняется стату�
   expect(screen.getByText('Без ивента (хранилище)')).toBeDefined();
 });
 
+it('дроп лота в ожидании выдачи объясняется отдельным статусом (#388)', async () => {
+  renderTab(
+    lootReportFixture({
+      dropped: {
+        totals: { drops: 1, items: 1 },
+        items: [
+          {
+            itemId: 'i1',
+            itemName: 'Клинок зари',
+            rarity: null,
+            slot: null,
+            isArchboss: false,
+            count: 1,
+            sharePct: 100,
+            details: [
+              {
+                id: 'drop-pending',
+                occurredAt: '2026-12-02T12:00:00.000Z',
+                eventId: 'e1',
+                eventName: 'Вечерний гильдбосс',
+                eventStartsAt: '2026-12-05T18:00:00.000Z',
+                eventTypeId: 't1',
+                eventTypeName: 'Гильдбосс',
+                mode: 'PVE',
+                packId: null,
+                kpId: null,
+                teamStatus: 'KNOWN',
+                lotId: 'a-pending',
+                lotStatus: 'PENDING_HANDOFF',
+              },
+            ],
+          },
+        ],
+        withoutEvent: { totals: { drops: 0, items: 0 }, items: [] },
+      },
+    }),
+  );
+  fireEvent.click(await screen.findByRole('row', { name: /Детали выпадений: Клинок зари/ }));
+  // победитель определён, предмет ещё не передан — это не «закрыт» и не «разыгрывается»
+  expect(screen.getByText('Предмет ждёт выдачи')).toBeDefined();
+  expect(screen.queryByText('Лот закрыт')).toBeNull();
+  expect(screen.queryByText('Лот ещё разыгрывается')).toBeNull();
+});
+
 it('переключение «Получено» сохраняет условия: цена и связи из API', async () => {
   renderTab();
   await screen.findByText('Выпавшие предметы');

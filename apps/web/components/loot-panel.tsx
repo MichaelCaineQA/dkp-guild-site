@@ -252,7 +252,15 @@ export function LootPanel({
                   <Table.Td>
                     {drop.lot ? (
                       <span className="text-sm">
-                        <Badge tone={drop.lot.status === 'OPEN' ? 'accent' : 'neutral'}>
+                        <Badge
+                          tone={
+                            drop.lot.status === 'OPEN'
+                              ? 'accent'
+                              : drop.lot.status === 'PENDING_HANDOFF'
+                                ? 'warning'
+                                : 'neutral'
+                          }
+                        >
                           {LOT_STATUS_LABELS[drop.lot.status]}
                         </Badge>{' '}
                         старт {drop.lot.startPrice} · шаг {drop.lot.step} ·{' '}

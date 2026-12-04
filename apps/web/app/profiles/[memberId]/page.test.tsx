@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import ProfilePage from './page';
 import { api } from '../../../lib/api';
@@ -212,6 +212,61 @@ it('показывает полученный лут со стоимостью �
   // всего выдач больше показанных — ссылка на полный лут-лог игрока
   const link = screen.getByRole('link', { name: /весь лут игрока в лут-логе/ });
   expect(link).toHaveProperty('href', expect.stringContaining('/auction?loot-member=m1'));
+});
+
+it('полученный лут: ожидающий выдачи помечен, «Когда» — момент передачи (#388)', async () => {
+  const when = (iso: string) =>
+    new Date(iso).toLocaleString('ru-RU', {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  vi.mocked(api).mockResolvedValueOnce({
+    ...profile,
+    loot: [
+      {
+        awardId: 'w-1',
+        lotId: 'a-1',
+        itemName: 'Щит стража',
+        rarity: null,
+        finalPrice: 150,
+        markupPct: 0,
+        discountPct: 0,
+        eventId: 'e-1',
+        eventName: 'Осада',
+        eventStartsAt: '2026-11-09T18:00:00.000Z',
+        createdAt: '2026-11-09T19:00:00.000Z',
+        lotStatus: 'CLOSED',
+        handedOffAt: '2026-11-10T20:15:00.000Z',
+      },
+      {
+        awardId: 'w-2',
+        lotId: 'a-2',
+        itemName: 'Клинок зари',
+        rarity: 'эпический',
+        finalPrice: 225,
+        markupPct: 50,
+        discountPct: 0,
+        eventId: 'e-1',
+        eventName: 'Осада',
+        eventStartsAt: '2026-11-09T18:00:00.000Z',
+        createdAt: '2026-11-11T19:00:00.000Z',
+        lotStatus: 'PENDING_HANDOFF',
+        handedOffAt: null,
+      },
+    ],
+    lootTotal: 2,
+  });
+  render(<ProfilePage />);
+  const awaiting = await screen.findByRole('row', { name: /Клинок зари/ });
+  const delivered = screen.getByRole('row', { name: /Щит стража/ });
+
+  expect(delivered.textContent).toContain(when('2026-11-10T20:15:00.000Z'));
+  expect(delivered.textContent).not.toContain(when('2026-11-09T19:00:00.000Z'));
+  expect(within(delivered).queryByText('Ожидает выдачи')).toBeNull();
+  expect(awaiting.textContent).toContain(when('2026-11-11T19:00:00.000Z'));
+  expect(within(awaiting).getByText('Ожидает выдачи').className).toContain('text-warning');
 });
 
 it('без выдач — пустое состояние блока лута', async () => {

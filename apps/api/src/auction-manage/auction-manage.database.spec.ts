@@ -41,7 +41,9 @@ suite('Ручное управление лотами: настоящие тра
     db = new PrismaClient({ datasourceUrl: url });
   });
 
-  const makeLot = async (data: { endsAt?: Date | null; status?: 'OPEN' | 'CLOSED' } = {}) => {
+  const makeLot = async (
+    data: { endsAt?: Date | null; status?: 'OPEN' | 'CLOSED' | 'PENDING_HANDOFF' } = {},
+  ) => {
     const drop = await db.lootDrop.create({ data: { eventId, itemId } });
     const row = await db.auction.create({
       data: {
@@ -475,14 +477,15 @@ suite('Ручное управление лотами: настоящие тра
         expect(await db.bid.count({ where: { auctionId: lot.id } })).toBe(0);
         restarted += 1;
       } else {
-        // закрытие ушло первым: перезапуск перечитал статус и отказал
+        // закрытие ушло первым: перезапуск перечитал статус и отказал; со ставкой
+        // закрытый лот ждёт выдачи (#388)
         expect(closeResult.value).toMatchObject({ closed: true, skipped: false });
-        expect(row.status).toBe('CLOSED');
+        expect(row.status).toBe('PENDING_HANDOFF');
         expect(await db.bid.count({ where: { auctionId: lot.id } })).toBe(1);
         closed += 1;
       }
-      expect(awards).toBe(row.status === 'CLOSED' ? 1 : 0);
-      expect(entries).toBe(row.status === 'CLOSED' ? 1 : 0);
+      expect(awards).toBe(row.status === 'CLOSED' || row.status === 'PENDING_HANDOFF' ? 1 : 0);
+      expect(entries).toBe(row.status === 'CLOSED' || row.status === 'PENDING_HANDOFF' ? 1 : 0);
       expect(
         await db.auditLog.count({ where: { action: 'AUCTION_RESTART', entityId: lot.id } }),
       ).toBe(row.status === 'OPEN' ? 1 : 0);
@@ -515,7 +518,10 @@ suite('Ручное управление лотами: настоящие тра
       manage.closeEarly(lot.id, { comment: 'второй' }, LEADER),
     ]);
     expect(results.some((r) => r.status === 'fulfilled')).toBe(true);
-    expect((await db.auction.findUniqueOrThrow({ where: { id: lot.id } })).status).toBe('CLOSED');
+    // с победителем лот ждёт выдачи предмета (#388)
+    expect((await db.auction.findUniqueOrThrow({ where: { id: lot.id } })).status).toBe(
+      'PENDING_HANDOFF',
+    );
     expect(await db.lootAward.count({ where: { auctionId: lot.id } })).toBe(1);
     expect(await db.dkpEntry.count({ where: { auctionId: lot.id } })).toBe(1);
     expect(
@@ -540,7 +546,7 @@ suite('Ручное управление лотами: настоящие тра
     ]);
     expect(awardResult.status).toBe('fulfilled');
     const row = await db.auction.findUniqueOrThrow({ where: { id: lot.id } });
-    expect(row.status).toBe('CLOSED');
+    expect(row.status).toBe('PENDING_HANDOFF');
     expect(await db.lootAward.count({ where: { auctionId: lot.id } })).toBe(1);
     // Ручное назначение отменяет путь автосписания: тратится только цена главы.
     const entries = await db.dkpEntry.findMany({ where: { auctionId: lot.id } });
@@ -563,6 +569,9 @@ suite('Ручное управление лотами: настоящие тра
     });
     await closer.closeExpiredLot(lot.id);
     expect(await balanceOf(healerId)).toBe(1000 - 225);
+    expect((await db.auction.findUniqueOrThrow({ where: { id: lot.id } })).status).toBe(
+      'PENDING_HANDOFF',
+    );
 
     const result = await manage.assignWinner(
       lot.id,
@@ -574,6 +583,15 @@ suite('Ручное управление лотами: настоящие тра
     expect(await balanceOf(dpsId)).toBe(1000 - 120);
     const award = await db.lootAward.findUniqueOrThrow({ where: { auctionId: lot.id } });
     expect(award).toMatchObject({ winnerId: dpsId, finalPrice: 120, markupPct: 0 });
+    // новый получатель ждёт выдачи, отметка о передаче пуста (#388)
+    expect(award).toMatchObject({
+      handedOffAt: null,
+      handedOffById: null,
+      handedOffByAdmin: false,
+    });
+    expect((await db.auction.findUniqueOrThrow({ where: { id: lot.id } })).status).toBe(
+      'PENDING_HANDOFF',
+    );
     const entries = await db.dkpEntry.findMany({
       where: { auctionId: lot.id },
       orderBy: { createdAt: 'asc' },

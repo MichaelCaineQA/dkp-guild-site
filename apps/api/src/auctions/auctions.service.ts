@@ -1,7 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   winningBid,
+  compareFinishedLots,
   lootLogQuerySchema,
+  lotAwardRow,
   prefersArchbossItemAtLotCreation,
   prefersItemAtLotCreation,
   createStandaloneLotSchema,
@@ -13,6 +15,7 @@ import {
   type AuctionLotRow,
   type DashboardAuction,
   type ItemTargetRole,
+  type LotAwardFields,
   type LotDefaults,
   type LotStatus,
   type LootLogPage,
@@ -57,13 +60,7 @@ interface StoredLot {
     item: { name: string; rarity: string | null; targetRoles: ItemTargetRole[] };
   };
   bids: StoredBid[];
-  award: {
-    winnerId: string;
-    finalPrice: number;
-    markupPct: number;
-    discountPct: number;
-    winner: { nickname: string };
-  } | null;
+  award: (LotAwardFields & { winner: { nickname: string } }) | null;
 }
 
 /** Выдача лут-лога: лот → дроп → предмет и событие, получатель, цена. */
@@ -73,9 +70,12 @@ interface StoredAward {
   markupPct: number;
   discountPct: number;
   createdAt: Date;
+  /** Подтверждение передачи предмета (#388): null — предмет ещё не передан. */
+  handedOffAt: Date | null;
   winner: { id: string; nickname: string };
   auction: {
     id: string;
+    status: string;
     lootDrop: {
       /** null — лот вне ивента, «хранилище гильдии» (#137). */
       event: { id: string; name: string; startsAt: Date } | null;
@@ -125,13 +125,14 @@ export interface AuctionsDb extends AuctionSettingsDb {
     }): Promise<{ id: string; createdAt: Date }>;
   };
   auction: {
+    /** Статус вкладки; «Завершённые» — общая для ожидающих выдачи и завершённых (#388). */
     findMany(args: {
-      where: { status: string };
-      orderBy: Array<{ endsAt?: 'asc' | 'desc'; createdAt?: 'asc' | 'desc' }>;
+      where: { status: string | { in: string[] } };
+      orderBy: Array<{ endsAt?: 'asc' | 'desc'; createdAt?: 'asc' | 'desc'; id?: 'asc' | 'desc' }>;
       include: {
         lootDrop: { include: { item: true } };
         bids: { include: { member: true } };
-        award: { include: { winner: true } };
+        award: { include: { winner: true; handedOffBy: { select: { nickname: true } } } };
       };
     }): Promise<StoredLot[]>;
     create(args: {
@@ -196,25 +197,38 @@ export class AuctionsService {
     private readonly events: AuctionEventsPort = NOOP_AUCTION_EVENTS,
   ) {}
 
-  /** Лоты одной вкладки: открытые — по ближайшему окончанию, архив — новые сверху. */
+  /**
+   * Лоты одной вкладки: открытые — по ближайшему окончанию, архив — новые
+   * сверху. «Завершённые» (#388) — общая вкладка ожидающих выдачи и
+   * завершённых лотов: ожидающие впереди, внутри групп — новые сверху.
+   */
   async list(status: AuctionListStatus, viewerMemberId: string | null): Promise<AuctionListRow[]> {
-    const orderBy: Array<{ endsAt?: 'asc' | 'desc'; createdAt?: 'asc' | 'desc' }> =
-      status === 'OPEN' ? [{ endsAt: 'asc' }, { createdAt: 'asc' }] : [{ createdAt: 'desc' }];
+    // Ожидающие выдачи вперёд — сортировкой в памяти: база отдаёт архив новыми сверху.
+    const orderBy: Array<{
+      endsAt?: 'asc' | 'desc';
+      createdAt?: 'asc' | 'desc';
+      id?: 'asc' | 'desc';
+    }> =
+      status === 'OPEN'
+        ? [{ endsAt: 'asc' }, { createdAt: 'asc' }]
+        : [{ createdAt: 'desc' }, { id: 'desc' }];
     const [lots, viewer] = await Promise.all([
       this.db.auction.findMany({
-        where: { status },
+        where: { status: status === 'CLOSED' ? { in: ['PENDING_HANDOFF', 'CLOSED'] } : status },
         orderBy,
         include: {
           lootDrop: { include: { item: true } },
           bids: { include: { member: true } },
-          award: { include: { winner: true } },
+          award: { include: { winner: true, handedOffBy: { select: { nickname: true } } } },
         },
       }),
       // Снимок предпочтения просматривающего (решение 18): myPreferred —
       // на момент создания каждого лота, не текущий выбор.
       viewerMemberId ? this.db.member.findUnique({ where: { id: viewerMemberId } }) : null,
     ]);
-    return lots.map((lot) => this.toRow(lot, viewerMemberId, viewer));
+    const rows = lots.map((lot) => this.toRow(lot, viewerMemberId, viewer));
+    if (status === 'CLOSED') rows.sort(compareFinishedLots);
+    return rows;
   }
 
   /** Начальные значения лота вне ивента (план 6, п. 1) — из настроек и предмета. */
@@ -301,7 +315,7 @@ export class AuctionsService {
       include: {
         lootDrop: { include: { item: true } },
         bids: { include: { member: true } },
-        award: { include: { winner: true } },
+        award: { include: { winner: true, handedOffBy: { select: { nickname: true } } } },
       },
     });
     const mine = lots.find((lot) => lot.bids.some((bid) => bid.memberId === memberId));
@@ -323,6 +337,8 @@ export class AuctionsService {
    * как полученный лут. Фильтры (игрок/ивент/предмет) соединяются через И;
    * finalPrice — фактическое списание из append-only журнала (смена победителя
    * обновляет выдачу и дописывает записи журнала, а не переписывает их).
+   * Статус лота и время подтверждённой передачи (#388) отличают выданный
+   * предмет от ожидающего выдачи; у выдач до отметки время неизвестно.
    */
   async lootLog(query: unknown): Promise<LootLogPage> {
     const filters: LootLogQuery = lootLogQuerySchema.parse(query);
@@ -376,6 +392,8 @@ export class AuctionsService {
       eventName: drop.event?.name ?? null,
       eventStartsAt: drop.event?.startsAt.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
+      lotStatus: row.auction.status as LotStatus,
+      handedOffAt: row.handedOffAt?.toISOString() ?? null,
     };
   }
 
@@ -471,15 +489,7 @@ export class AuctionsService {
           }
         : null,
       myBid: mine ? { amount: mine.amount, leading: top?.id === mine.id } : null,
-      winner: lot.award
-        ? {
-            memberId: lot.award.winnerId,
-            memberName: lot.award.winner.nickname,
-            finalPrice: lot.award.finalPrice,
-            markupPct: lot.award.markupPct,
-            discountPct: lot.award.discountPct,
-          }
-        : null,
+      winner: lot.award ? lotAwardRow(lot.award.winner, lot.award) : null,
     };
   }
 }

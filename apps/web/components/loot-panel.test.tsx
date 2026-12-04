@@ -194,9 +194,18 @@ it('некорректная длительность не уходит на с�
 
 describe('ручное управление лотом (issue #96)', () => {
   const OPEN_LOT = { ...LOT, timerKind: 'OPENING' as const, endsAt: '2026-11-11T20:00:00Z' };
+  // после назначения победителя предмет ждёт выдачи (#388)
   const MANAGE_OK = {
-    lot: { ...OPEN_LOT },
-    winner: { memberId: 'm-2', memberName: 'Целитель', finalPrice: 25, markupPct: 0 },
+    lot: { ...OPEN_LOT, status: 'PENDING_HANDOFF' },
+    winner: {
+      memberId: 'm-2',
+      memberName: 'Целитель',
+      finalPrice: 25,
+      markupPct: 0,
+      discountPct: 0,
+      handedOffAt: null,
+      handedOffBy: null,
+    },
     refund: null,
     repeated: false,
   };
@@ -296,6 +305,23 @@ describe('ручное управление лотом (issue #96)', () => {
     expect(screen.getByText('Только просмотр')).toBeDefined();
   });
 
+  it('лот в ожидании выдачи — отдельный статус; действие то же, переназначение (#388)', async () => {
+    mockManageApi([{ ...DROP, lot: { ...OPEN_LOT, status: 'PENDING_HANDOFF' } }]);
+    render(<LootPanel eventId="e-1" canEdit={false} canManage canDecide />);
+    const badge = await screen.findByText('Ожидает выдачи');
+    expect(badge.className).toContain('text-warning');
+    expect(screen.getByRole('button', { name: 'Назначить победителя…' })).toBeDefined();
+    for (const name of ['Продлить…', 'Отменить…', 'Начать заново…', 'Завершить досрочно…']) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+    // переназначение получателя снова оставляет предмет в ожидании выдачи
+    fireEvent.click(screen.getByRole('button', { name: 'Назначить победителя…' }));
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Назначить победителя: Клинок рассвета' }),
+    );
+    expect(dialog.getByText(/предмет снова ждёт выдачи/)).toBeDefined();
+  });
+
   it('перезапуск: причина обязательна и уходит на сервер, итог показан (#386)', async () => {
     mockManageApi([{ ...DROP, lot: OPEN_LOT }]);
     render(<LootPanel eventId="e-1" canEdit={false} canDecide />);
@@ -350,7 +376,8 @@ describe('ручное управление лотом (issue #96)', () => {
       target: { value: 'договорились' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Назначить победителя' }));
-    await waitFor(() => expect(screen.getByText(/Победитель: Целитель за 25 ДКП/)).toBeDefined());
+    // после назначения предмет ждёт выдачи (#388) — итог говорит об этом
+    await screen.findByText('Победитель: Целитель за 25 ДКП. Предмет ждёт выдачи.');
     expect(awardBody).toMatchObject({
       winnerId: 'm-2',
       price: 25,

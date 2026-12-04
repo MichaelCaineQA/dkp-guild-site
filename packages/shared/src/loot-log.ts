@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { LotStatus } from './auction';
 
 /**
  * Лут-лог (issue #99, план 2.4/2.9/6): публичная история полученного лута —
@@ -25,8 +26,34 @@ export interface LootLogPage {
   total: number;
 }
 
+/** Когда предмет фактически передан получателю; null — ожидает выдачи либо выдан до появления отметки (#388). */
+export interface LootHandoffFields {
+  /** Статус лота: PENDING_HANDOFF — победитель определён, предмет ещё не передан. */
+  lotStatus: LotStatus;
+  handedOffAt: string | null;
+}
+
+/** Предмет ещё не передан получателю — лот в ожидании выдачи (#388). */
+export function isLootAwaitingHandoff(row: Pick<LootHandoffFields, 'lotStatus'>): boolean {
+  return row.lotStatus === 'PENDING_HANDOFF';
+}
+
+/**
+ * Момент для колонки «Когда» (#388): подтверждённая передача — временем
+ * подтверждения; ожидающая выдачи и исторические записи — временем записи
+ * выдачи (у выданных до появления отметки время передачи неизвестно
+ * и не выдумывается).
+ */
+export function lootHandoffAt(
+  row: Pick<LootHandoffFields, 'handedOffAt'> & {
+    createdAt: string;
+  },
+): string {
+  return row.handedOffAt ?? row.createdAt;
+}
+
 /** Строка лут-лога: предмет, получатель, событие, фактическая стоимость. */
-export interface LootLogRow {
+export interface LootLogRow extends LootHandoffFields {
   awardId: string;
   lotId: string;
   itemName: string;
@@ -47,7 +74,7 @@ export interface LootLogRow {
 }
 
 /** Полученный лут в профиле игрока (план 2.5): без получателя — он владелец. */
-export interface ProfileLootRow {
+export interface ProfileLootRow extends LootHandoffFields {
   awardId: string;
   lotId: string;
   itemName: string;

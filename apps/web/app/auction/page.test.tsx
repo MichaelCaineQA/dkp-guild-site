@@ -361,6 +361,71 @@ describe('AuctionPage (issue #92)', () => {
       unmount();
     }
   });
+
+  it('право отмечать выдачу (Глава/Админ/Офицер) доходит до списка лотов (#388)', async () => {
+    const LOT = {
+      id: 'a-1',
+      status: 'PENDING_HANDOFF',
+      itemName: 'Клинок рассвета',
+      rarity: null,
+      targetRoles: ['ALL'],
+      startPrice: 1,
+      step: 1,
+      markupPct: 0,
+      discountPct: 0,
+      myPreferred: false,
+      timerKind: 'OPENING',
+      antiSnipeSec: 0,
+      antiSnipeExtendSec: 0,
+      noBidTimeoutSec: null,
+      firstBidAt: '2027-01-01T00:00:00.000Z',
+      endsAt: '2027-01-01T00:10:00.000Z',
+      createdAt: '2026-12-03T12:00:00.000Z',
+      topBid: null,
+      myBid: null,
+      winner: {
+        memberId: 'm-2',
+        memberName: 'Игрок Два',
+        finalPrice: 150,
+        markupPct: 0,
+        discountPct: 0,
+        handedOffAt: null,
+        handedOffBy: null,
+      },
+    };
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path === '/items') return ITEMS.map((item) => ({ ...item }));
+      if (path.startsWith('/auctions?status=')) return [LOT];
+      if (path.startsWith('/profiles/')) return { combatRole: null };
+      throw new Error(`unexpected path ${path}`);
+    });
+    vi.mocked(useAuctionLot).mockReturnValue({
+      state: null,
+      connection: { status: 'connecting' },
+      rejoin: vi.fn(),
+    });
+    const session = {
+      userId: 'u-1',
+      username: 'player',
+      memberId: 'm-1',
+      isAdmin: false,
+      blocked: false,
+    };
+
+    for (const [user, allowed] of [
+      [{ ...session, rank: 'GUILD_LEADER' }, true],
+      [{ ...session, rank: 'OFFICER' }, true],
+      // резервный Админ — право по флагу, а не по рангу
+      [{ ...session, rank: 'MEMBER', isAdmin: true }, true],
+      [{ ...session, rank: 'MEMBER' }, false],
+    ] as const) {
+      mockSession(user);
+      const { unmount } = render(<AuctionPage />);
+      await screen.findByRole('button', { name: 'Открыть' });
+      expect(screen.queryByRole('button', { name: 'Отметить выдачу' }) !== null).toBe(allowed);
+      unmount();
+    }
+  });
 });
 
 describe('AuctionPage: вкладки двух уровней (#387)', () => {

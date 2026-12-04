@@ -47,7 +47,14 @@ interface LotSeed {
   rarity?: string | null;
   targetRoles?: ItemTargetRole[];
   bids?: Array<{ memberId: string; nickname: string; amount: number; fullCost?: number }>;
-  award?: { winnerId: string; nickname: string; finalPrice: number } | null;
+  award?: {
+    winnerId: string;
+    nickname: string;
+    finalPrice: number;
+    /** Подтверждённая передача предмета (#388); отсутствует — предмет не выдан. */
+    handedOffAt?: Date | null;
+    handedOffBy?: string | null;
+  } | null;
 }
 
 /** Просматривающий со снимком предпочтения (решение 18). */
@@ -83,7 +90,9 @@ function makeDb(
       },
       findMany: async ({ where, orderBy }) => {
         queries.push(JSON.stringify({ where, orderBy }));
-        const matched = lots.filter((lot) => (lot.status ?? 'OPEN') === where.status);
+        // статус вкладки — один или список («Завершённые», #388)
+        const statuses = typeof where.status === 'string' ? [where.status] : where.status.in;
+        const matched = lots.filter((lot) => statuses.includes(lot.status ?? 'OPEN'));
         // применяем orderBy как настоящая БД (иначе тесты врут о порядке)
         if (JSON.stringify(orderBy).includes('"createdAt":"desc"')) {
           matched.sort(
@@ -134,6 +143,12 @@ function makeDb(
                 finalPrice: lot.award.finalPrice,
                 markupPct: 0,
                 discountPct: 0,
+                handedOffAt: lot.award.handedOffAt ?? null,
+                handedOffBy:
+                  lot.award.handedOffAt && lot.award.handedOffBy
+                    ? { nickname: lot.award.handedOffBy }
+                    : null,
+                handedOffByAdmin: false,
                 winner: { nickname: lot.award.nickname },
               }
             : null,
@@ -254,6 +269,65 @@ describe('AuctionsService (issue #98)', () => {
     expect(db.queries[0]).toContain('"createdAt":"desc"');
   });
 
+  it('«Завершённые» — общая вкладка ожидающих выдачи и завершённых: ожидающие впереди (#388)', async () => {
+    const handedOffAt = new Date('2026-11-10T12:00:00Z');
+    const db = makeDb([
+      // база отдаёт архив вперемешку, новые сверху
+      { id: 'done-new', status: 'CLOSED', createdAt: new Date('2026-11-10T10:00:00Z') },
+      {
+        id: 'wait-new',
+        status: 'PENDING_HANDOFF',
+        createdAt: new Date('2026-11-10T09:00:00Z'),
+        award: { winnerId: 'm-1', nickname: 'Воин', finalPrice: 150 },
+      },
+      {
+        id: 'done-old',
+        status: 'CLOSED',
+        createdAt: new Date('2026-11-08T10:00:00Z'),
+        award: {
+          winnerId: 'm-2',
+          nickname: 'Хил',
+          finalPrice: 300,
+          handedOffAt,
+          handedOffBy: 'Офицер',
+        },
+      },
+      {
+        id: 'wait-old',
+        status: 'PENDING_HANDOFF',
+        createdAt: new Date('2026-11-07T10:00:00Z'),
+        award: { winnerId: 'm-3', nickname: 'Маг', finalPrice: 20 },
+      },
+      { id: 'live', status: 'OPEN', createdAt: new Date('2026-11-11T10:00:00Z') },
+      { id: 'gone', status: 'CANCELLED', createdAt: new Date('2026-11-11T10:00:00Z') },
+    ]);
+    const rows = await new AuctionsService(db).list('CLOSED', null);
+    expect(db.queries[0]).toContain('"status":{"in":["PENDING_HANDOFF","CLOSED"]}');
+    expect(rows.map((row) => [row.id, row.status])).toEqual([
+      ['wait-new', 'PENDING_HANDOFF'],
+      ['wait-old', 'PENDING_HANDOFF'],
+      ['done-new', 'CLOSED'],
+      ['done-old', 'CLOSED'],
+    ]);
+    // ожидающий: получатель и цена зафиксированы, отметки о передаче нет
+    expect(rows[0]!.winner).toMatchObject({
+      memberName: 'Воин',
+      finalPrice: 150,
+      handedOffAt: null,
+      handedOffBy: null,
+    });
+    // завершённый до появления отметки — без выдуманных автора и времени
+    expect(rows[2]!.winner).toBeNull();
+    expect(rows[3]!.winner).toMatchObject({
+      handedOffAt: handedOffAt.toISOString(),
+      handedOffBy: 'Офицер',
+    });
+
+    // отменённые остаются в своём разделе
+    const cancelled = await new AuctionsService(db).list('CANCELLED', null);
+    expect(cancelled.map((row) => row.id)).toEqual(['gone']);
+  });
+
   it('виджет «Мой аукцион»: открытый лот с ближайшим окончанием среди моих ставок', async () => {
     const db = makeDb([
       {
@@ -302,6 +376,9 @@ interface AwardSeed {
   itemId?: string;
   eventId?: string | null;
   eventName?: string;
+  /** Статус лота и подтверждённая передача предмета (#388). */
+  lotStatus?: string;
+  handedOffAt?: Date | null;
 }
 
 function makeLootDb(awards: AwardSeed[]): AuctionsDb & {
@@ -348,9 +425,11 @@ function makeLootDb(awards: AwardSeed[]): AuctionsDb & {
             markupPct: award.markupPct ?? 0,
             discountPct: 0,
             createdAt: award.createdAt ?? new Date('2026-11-10T19:00:00Z'),
+            handedOffAt: award.handedOffAt ?? null,
             winner: { id: award.winnerId ?? 'm-1', nickname: award.winnerName ?? 'Воин' },
             auction: {
               id: award.lotId ?? 'a-1',
+              status: award.lotStatus ?? 'CLOSED',
               lootDrop: {
                 event:
                   award.eventId === null
@@ -448,6 +527,23 @@ describe('AuctionsService.lootLog (issue #99)', () => {
       eventName: null,
       eventStartsAt: null,
     });
+  });
+
+  it('строка различает ожидающий выдачу, выданный и исторический лоты (#388)', async () => {
+    const handedOffAt = new Date('2026-11-11T12:00:00Z');
+    const result = await new AuctionsService(
+      makeLootDb([
+        { id: 'w-wait', lotStatus: 'PENDING_HANDOFF' },
+        { id: 'w-done', lotStatus: 'CLOSED', handedOffAt },
+        { id: 'w-legacy', lotStatus: 'CLOSED' },
+      ]),
+    ).lootLog({});
+    expect(result.entries.map((row) => [row.awardId, row.lotStatus, row.handedOffAt])).toEqual([
+      ['w-wait', 'PENDING_HANDOFF', null],
+      ['w-done', 'CLOSED', handedOffAt.toISOString()],
+      // завершён до появления отметки: время передачи неизвестно
+      ['w-legacy', 'CLOSED', null],
+    ]);
   });
 });
 

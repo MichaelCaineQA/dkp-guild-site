@@ -75,6 +75,7 @@ const inputs: Record<string, unknown> = {
   RestartLot: shared.restartLotSchema,
   CloseLotEarly: shared.closeLotEarlySchema,
   AssignWinner: shared.assignWinnerSchema,
+  ConfirmLotHandoff: shared.confirmLotHandoffSchema,
   LootLogQuery: shared.lootLogQuerySchema,
   ItemInput: shared.itemInputSchema,
   UpdateItemInput: shared.itemUpdateInputSchema,
@@ -168,6 +169,14 @@ const settings = Object.fromEntries(
   ]),
 );
 
+/** Статус лота: с победителем лот ждёт выдачи предмета, пока её не подтвердят (#388). */
+const lotStatus = (): SchemaObject => ({
+  ...enumeration(shared.LOT_STATUSES),
+  description:
+    'OPEN — торги идут; PENDING_HANDOFF — победитель определён, предмет ждёт выдачи; ' +
+    'CLOSED — завершён (выдан либо закрывшись без победителя); CANCELLED — отменён.',
+});
+
 export const schemas: Record<string, SchemaObject> = {
   ...generated,
   WeekEvent: object({
@@ -245,7 +254,7 @@ export const schemas: Record<string, SchemaObject> = {
   Ok: object({ ok: { type: 'boolean', enum: [true] } }),
   AuctionLot: object({
     id: str,
-    status: enumeration(['OPEN', 'CLOSED', 'CANCELLED']),
+    status: lotStatus(),
     startPrice: num,
     step: num,
     timerKind: {
@@ -279,7 +288,12 @@ export const schemas: Record<string, SchemaObject> = {
   }),
   AuctionListRow: object({
     id: str,
-    status: enumeration(['OPEN', 'CLOSED', 'CANCELLED']),
+    status: {
+      ...lotStatus(),
+      description:
+        'Вкладка «Завершённые» (status=CLOSED в запросе) возвращает и PENDING_HANDOFF, и CLOSED — ' +
+        'ожидающие выдачи первыми.',
+    },
     itemName: str,
     rarity: nullable(str),
     targetRoles: array(enumeration(['ALL', 'DPS', 'HEALER', 'TANK'])),
@@ -310,21 +324,18 @@ export const schemas: Record<string, SchemaObject> = {
         },
       }),
     ),
-    winner: nullable(
-      object({
-        memberId: str,
-        memberName: str,
-        finalPrice: num,
-        markupPct: num,
-        discountPct: num,
-      }),
-    ),
+    winner: {
+      ...ref('LotAward'),
+      nullable: true,
+      description:
+        'Победитель после окончания торгов; null — торги идут, лот без победителя или отменён.',
+    },
   }),
   DashboardMyAuction: object({
     lotId: str,
     itemName: str,
     rarity: nullable(str),
-    status: enumeration(['OPEN', 'CLOSED', 'CANCELLED']),
+    status: lotStatus(),
     endsAt: nullable(date),
     topBid: nullable(object({ amount: num, memberName: str })),
   }),
@@ -426,13 +437,26 @@ export const schemas: Record<string, SchemaObject> = {
       ...num,
       description: 'Скидка за предпочитаемый предмет в цене выдачи: 0 — не предпочитался.',
     },
+    handedOffAt: {
+      ...nullable(date),
+      description:
+        'Время подтверждённой передачи предмета (#388). null — предмет ещё не передан либо ' +
+        'выдача выполнена до появления отметки: исторические данные не дополняются.',
+    },
+    handedOffBy: {
+      ...nullable(str),
+      description:
+        'Кто подтвердил выдачу: ник члена гильдии или «Администратор». null — см. handedOffAt.',
+    },
   }),
   LotManageResult: object({
     lot: ref('AuctionLot'),
     winner: {
       ...ref('LotAward'),
       nullable: true,
-      description: 'Победитель после действия; null — лот без победителя или отменён.',
+      description:
+        'Победитель после действия; null — лот без победителя или отменён. ' +
+        'Лот с победителем после назначения или досрочного завершения ждёт выдачи (#388).',
     },
     refund: {
       ...nullable(object({ memberId: str, memberName: str, amount: num })),
@@ -441,6 +465,19 @@ export const schemas: Record<string, SchemaObject> = {
     repeated: {
       type: 'boolean',
       description: 'Повтор уже применённого запроса — данные не менялись.',
+    },
+  }),
+  LotHandoffResult: object({
+    lot: ref('AuctionLot'),
+    winner: {
+      ...ref('LotAward'),
+      nullable: true,
+      description: 'Победитель с отметкой о передаче предмета; null — лот без выдачи.',
+    },
+    repeated: {
+      type: 'boolean',
+      description:
+        'Повтор уже выполненного подтверждения (повторное нажатие или второй оператор) — данные не менялись.',
     },
   }),
   Id: object({ id: str }),
@@ -615,6 +652,13 @@ export const schemas: Record<string, SchemaObject> = {
     eventName: nullable(str),
     eventStartsAt: nullable(date),
     createdAt: date,
+    lotStatus: lotStatus(),
+    handedOffAt: {
+      ...nullable(date),
+      description:
+        'Время подтверждённой передачи предмета (#388); null — предмет ждёт выдачи ' +
+        'либо выдача выполнена до появления отметки.',
+    },
   }),
   Profile: object(
     {
@@ -691,6 +735,13 @@ export const schemas: Record<string, SchemaObject> = {
     eventName: nullable(str),
     eventStartsAt: nullable(date),
     createdAt: date,
+    lotStatus: lotStatus(),
+    handedOffAt: {
+      ...nullable(date),
+      description:
+        'Время подтверждённой передачи предмета (#388); null — предмет ждёт выдачи ' +
+        'либо выдача выполнена до появления отметки.',
+    },
   }),
   LootLogPage: object({ entries: array(ref('LootLogRow')), total: num }),
   RulesPage: object({

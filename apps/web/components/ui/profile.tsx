@@ -1,6 +1,13 @@
-import { COMBAT_ROLE_LABELS, RANK_LABELS, formatWeapons, type PlayerProfile } from '@dkp/shared';
+import {
+  COMBAT_ROLE_LABELS,
+  RANK_LABELS,
+  formatWeapons,
+  isLootAwaitingHandoff,
+  lootHandoffAt,
+  type PlayerProfile,
+} from '@dkp/shared';
 import { Card, Muted, SectionTitle } from './layout';
-import { Table } from './data';
+import { Badge, Table } from './data';
 import { Avatar } from '../avatar';
 
 /** Подписи типов операций журнала ДКП (профиль и статистика). */
@@ -110,8 +117,9 @@ export function ProfileLoot({
             <tbody>
               {loot.map((award) => (
                 <tr key={award.awardId}>
+                  {/* «Когда» — момент подтверждённой передачи предмета (#388); у ожидающей выдачи и исторических записей — время записи выдачи. */}
                   <Table.Td className="whitespace-nowrap">
-                    {new Date(award.createdAt).toLocaleString('ru-RU', {
+                    {new Date(lootHandoffAt(award)).toLocaleString('ru-RU', {
                       day: 'numeric',
                       month: 'short',
                       hour: '2-digit',
@@ -121,6 +129,12 @@ export function ProfileLoot({
                   <Table.Td className="font-medium">
                     {award.itemName}
                     {award.rarity ? ` (${award.rarity})` : ''}
+                    {isLootAwaitingHandoff(award) && (
+                      <>
+                        {' '}
+                        <Badge tone="warning">Ожидает выдачи</Badge>
+                      </>
+                    )}
                   </Table.Td>
                   <Table.Td>{award.eventName ?? <Muted>Хранилище гильдии</Muted>}</Table.Td>
                   <Table.Td className="tabular-nums">

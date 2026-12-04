@@ -150,8 +150,11 @@ interface StoredProfileAward {
   markupPct: number;
   discountPct: number;
   createdAt: Date;
+  /** Подтверждение передачи предмета (#388): null — предмет ещё не передан. */
+  handedOffAt: Date | null;
   auction: {
     id: string;
+    status: string;
     lootDrop: {
       /** null — лот вне ивента, «хранилище гильдии» (#137). */
       event: { id: string; name: string; startsAt: Date } | null;
@@ -259,6 +262,8 @@ export class ProfilesService {
       eventName: drop.event?.name ?? null,
       eventStartsAt: drop.event?.startsAt.toISOString() ?? null,
       createdAt: award.createdAt.toISOString(),
+      lotStatus: award.auction.status as ProfileLootRow['lotStatus'],
+      handedOffAt: award.handedOffAt?.toISOString() ?? null,
     };
   }
 

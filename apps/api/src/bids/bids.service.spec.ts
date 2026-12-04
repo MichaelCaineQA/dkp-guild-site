@@ -246,8 +246,9 @@ describe('BidsService (issue #94)', () => {
     expect(auctions[0]!.firstBidAt).toBeNull();
   });
 
-  it('закрытый и отменённый лот ставок не принимает — 409', async () => {
-    for (const status of ['CLOSED', 'CANCELLED']) {
+  it('закрытый, ожидающий выдачи и отменённый лот ставок не принимает — 409', async () => {
+    // Ожидающий выдачи лот (#388): победитель и цена зафиксированы, ставки прекращены.
+    for (const status of ['CLOSED', 'PENDING_HANDOFF', 'CANCELLED']) {
       const { db, bids, audit } = makeDb({ auctions: [{ ...LIVE_LOT, status }] });
       await expect(service(db).place('a-1', { amount: 100 }, ACTOR)).rejects.toThrow(
         ConflictException,

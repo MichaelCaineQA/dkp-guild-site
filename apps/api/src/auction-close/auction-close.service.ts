@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { lotExpired, winningBid, type LotCloseResult } from '@dkp/shared';
+import { lotAwardRow, lotExpired, winningBid, type LotCloseResult } from '@dkp/shared';
 import { serializable } from '../prisma/serializable';
 import type { Prisma } from '@prisma/client';
 import { enqueueLotResult } from '../discord-notifications/lot-result-notifications';
@@ -46,7 +46,10 @@ export interface CloseTx {
       where: { id: string };
       include: { lootDrop: { include: { item: true } }; bids: { include: { member: true } } };
     }): Promise<StoredAuction | null>;
-    update(args: { where: { id: string }; data: { status: 'CLOSED' } }): Promise<unknown>;
+    update(args: {
+      where: { id: string };
+      data: { status: 'CLOSED' | 'PENDING_HANDOFF' };
+    }): Promise<unknown>;
   };
   lootAward: {
     create(args: {
@@ -87,7 +90,7 @@ export interface CloseDb extends CloseTx {
 }
 
 /**
- * Закрытие истёкших лотов, выдача предмета и атомарное списание ДКП
+ * Закрытие истёкших лотов, определение победителя и атомарное списание ДКП
  * (issue #95, план 2.4 и 6, п. 3, 7 и 9).
  *
  * Источник истины — серверное время: свипер периодически проходит по открытым
@@ -100,8 +103,11 @@ export interface CloseDb extends CloseTx {
  * Победитель — автор последней (максимальной) валидной ставки; списывается
  * полная стоимость с применимой наценкой из ставки, запись в журнал ДКП —
  * единственная, append-only. Баланс может уйти в минус (план 6, п. 7).
- * Лот без ставок закрывается без победителя и расхода (план 6, п. 9).
- * Аудит пишется от системы (без автора-игрока) в той же транзакции.
+ * Лот с победителем переходит в «Ожидает выдачи» (#388, решение 28): ставки
+ * прекращаются, получатель и цена зафиксированы, а факт передачи предмета
+ * подтверждает отдельное действие. Лот без ставок закрывается без победителя
+ * и расхода (план 6, п. 9). Аудит пишется от системы (без автора-игрока) в той
+ * же транзакции.
  */
 @Injectable()
 export class AuctionCloseService {
@@ -178,7 +184,11 @@ export class AuctionCloseService {
 
       const itemName = auction.lootDrop.item.name;
       const top = winningBid(auction.bids);
-      await tx.auction.update({ where: { id: auctionId }, data: { status: 'CLOSED' } });
+      // С победителем — в ожидание выдачи (#388); без ставок — завершён.
+      await tx.auction.update({
+        where: { id: auctionId },
+        data: { status: top ? 'PENDING_HANDOFF' : 'CLOSED' },
+      });
 
       if (!top) {
         await tx.auditLog.create({
@@ -225,9 +235,10 @@ export class AuctionCloseService {
           entityType: 'Auction',
           entityId: auctionId,
           comment:
-            `Лот «${itemName}» завершён: победитель ${top.member.nickname}, ` +
+            `Торги лота «${itemName}» окончены: победитель ${top.member.nickname}, ` +
             `списано ${top.fullCost} ДКП` +
-            priceModifiers(top),
+            priceModifiers(top) +
+            '; предмет ожидает выдачи',
         },
       });
       await enqueueLotResult(tx as unknown as Prisma.TransactionClient, auctionId, 'close', {
@@ -240,13 +251,15 @@ export class AuctionCloseService {
       return {
         closed: true,
         skipped: false,
-        winner: {
-          memberId: top.memberId,
-          memberName: top.member.nickname,
+        winner: lotAwardRow(top.member, {
+          winnerId: top.memberId,
           finalPrice: top.fullCost,
           markupPct: top.markupPct,
           discountPct: top.discountPct,
-        },
+          handedOffAt: null,
+          handedOffBy: null,
+          handedOffByAdmin: false,
+        }),
       };
     });
     // Realtime-событие — после фиксации закрытия (issue #97); повторный

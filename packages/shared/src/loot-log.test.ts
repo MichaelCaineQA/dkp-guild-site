@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { lootLogQuerySchema, PROFILE_LOOT_LIMIT } from './loot-log';
+import {
+  isLootAwaitingHandoff,
+  lootHandoffAt,
+  lootLogQuerySchema,
+  PROFILE_LOOT_LIMIT,
+} from './loot-log';
 
 /** Схема фильтров лут-лога (issue #99): каждый фильтр необязателен. */
 describe('lootLogQuerySchema', () => {
@@ -42,5 +47,29 @@ describe('lootLogQuerySchema', () => {
   it('лимит профиля положителен и ограничен сверху лимитом лут-лога', () => {
     expect(PROFILE_LOOT_LIMIT).toBeGreaterThan(0);
     expect(PROFILE_LOOT_LIMIT).toBeLessThanOrEqual(200);
+  });
+});
+
+/** Отметка о передаче предмета в строках лута (#388). */
+describe('lootHandoffAt / isLootAwaitingHandoff', () => {
+  const createdAt = '2026-12-01T18:00:00.000Z';
+
+  it('подтверждённая передача показывается временем подтверждения', () => {
+    expect(
+      lootHandoffAt({ lotStatus: 'CLOSED', createdAt, handedOffAt: '2026-12-03T12:30:00.000Z' }),
+    ).toBe('2026-12-03T12:30:00.000Z');
+    expect(isLootAwaitingHandoff({ lotStatus: 'CLOSED' })).toBe(false);
+  });
+
+  it('ожидающий выдачи — временем записи выдачи и с признаком ожидания', () => {
+    expect(lootHandoffAt({ lotStatus: 'PENDING_HANDOFF', createdAt, handedOffAt: null })).toBe(
+      createdAt,
+    );
+    expect(isLootAwaitingHandoff({ lotStatus: 'PENDING_HANDOFF' })).toBe(true);
+  });
+
+  it('историческая выдача без отметки — временем записи, без выдуманного времени передачи', () => {
+    expect(lootHandoffAt({ lotStatus: 'CLOSED', createdAt, handedOffAt: null })).toBe(createdAt);
+    expect(isLootAwaitingHandoff({ lotStatus: 'CLOSED' })).toBe(false);
   });
 });

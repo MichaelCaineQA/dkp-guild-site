@@ -1,4 +1,18 @@
+import { createHash } from 'node:crypto';
 import { test, expect, type Locator, type Page } from '@playwright/test';
+
+/** Детерминированный по игроку UUID начисления: повторный прогон на той же базе не удваивает ДКП. */
+const grantRequestId = (memberId: string) => {
+  const hex = createHash('sha256')
+    .update(`e2e-388:${memberId}`)
+    .digest('hex')
+    .slice(0, 32)
+    .split('');
+  hex[12] = '4'; // версия
+  hex[16] = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16); // вариант RFC 4122
+  const h = hex.join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+};
 
 test(
   'участник входит, открывает расписание и свой профиль; чужой GS закрыт',
@@ -435,6 +449,300 @@ test(
         expect([200, 201, 409]).toContain(cleanup.status());
       }
       await leader.close();
+    }
+  },
+);
+
+test(
+  'лот с победителем ждёт выдачи: Офицер отмечает выдачу из списка, Глава — из карточки (#388)',
+  { tag: '@mobile' },
+  async ({ browser, context: member, page, isMobile }, testInfo) => {
+    // Три учётные записи, три страницы и около сорока обращений к API — сценарий
+    // длиннее соседних, и стандартных 30 с может не хватить: один локальный
+    // прогон (04.12.2026) остановился на «Загрузка…», точная причина не установлена.
+    test.setTimeout(60_000);
+    const stamp = Date.now();
+    const staffItem = `Посох ожидания выдачи ${stamp}`;
+    const cardItem = `Щит подтверждения выдачи ${stamp}`;
+    const viewport = page.viewportSize() ?? undefined;
+    /** Снимок для docs/screenshots: десктоп и мобильный webkit — светлая тема, мобильный chromium — тёмная. */
+    const shot = (name: string) =>
+      `docs/screenshots/388-${name}-${isMobile ? 'mobile' : 'desktop'}${
+        testInfo.project.name === 'mobile-chromium' ? '-dark' : ''
+      }.png`;
+    const leader = await browser.newContext({ baseURL: 'http://localhost:3090', viewport });
+    const officer = await browser.newContext({ baseURL: 'http://localhost:3090', viewport });
+    /** Лоты, которые ещё можно отменить, если сценарий оборвался на действующем лоте. */
+    const cancellable: string[] = [];
+    try {
+      type User = { memberId: string };
+      const enter = async (who: typeof leader, username: string): Promise<User> => {
+        await who.request.post('/api/auth/test-login', { data: { username } });
+        return (await (await who.request.get('/api/auth/me')).json()).user;
+      };
+      const leaderUser = await enter(leader, 'test-leader');
+      const officerUser = await enter(officer, 'test-officer');
+      const memberUser = await enter(member, 'test-member');
+      const roster = (await (await leader.request.get('/api/members')).json()) as Array<{
+        id: string;
+        nickname: string;
+      }>;
+      const nickname = (user: User) => roster.find((row) => row.id === user.memberId)!.nickname;
+      // Ставки сценария — на собственные ДКП рядового: начисляем их идемпотентно,
+      // чтобы проверка не зависела от порядка соседних сценариев.
+      const funded = await leader.request.post('/api/dkp/admin-grants', {
+        data: {
+          requestId: grantRequestId(memberUser.memberId),
+          memberId: memberUser.memberId,
+          amount: 100,
+          comment: 'Подготовка браузерной проверки выдачи',
+        },
+      });
+      expect([200, 201], await funded.text()).toContain(funded.status());
+
+      /** Лот «живая раздача» вне ивента: старт 5, шаг 1 — одна ставка и досрочное завершение. */
+      const createLot = async (itemName: string) => {
+        const item = await leader.request.post('/api/items', {
+          data: { name: itemName, targetRoles: ['ALL'], defaultStartPrice: 5 },
+        });
+        expect(item.ok(), await item.text()).toBe(true);
+        const lot = await leader.request.post('/api/auctions', {
+          data: {
+            itemId: (await item.json()).id,
+            startPrice: 5,
+            step: 1,
+            timerKind: 'FIRST_BID',
+            durationValue: 10,
+            durationUnit: 'MINUTES',
+            antiSnipeSec: 30,
+            noBidTimeoutSec: 120,
+          },
+        });
+        expect(lot.ok(), await lot.text()).toBe(true);
+        const lotId = (await lot.json()).id as string;
+        cancellable.push(lotId);
+        return lotId;
+      };
+      type FinishedRow = { id: string; status: string; winner: Record<string, unknown> | null };
+      /** Строка лота на общей вкладке «Завершённые» (нет — undefined). */
+      const finishedRow = async (lotId: string): Promise<FinishedRow | undefined> =>
+        (
+          (await (await leader.request.get('/api/auctions?status=CLOSED')).json()) as FinishedRow[]
+        ).find((row) => row.id === lotId);
+      const lootRow = async (lotId: string) =>
+        (
+          (await (
+            await member.request.get(`/api/auctions/loot-log?memberId=${memberUser.memberId}`)
+          ).json()) as { entries: Array<Record<string, unknown>> }
+        ).entries.find((row) => row.lotId === lotId);
+      /** Вычисленный фон карточки и «приглушённый» фон темы — в одном формате. */
+      const backgroundOf = (p: Page, lotName: string) =>
+        p
+          .getByRole('group', { name: `Лот ${lotName}`, exact: true })
+          .evaluate((node) => getComputedStyle(node).backgroundColor);
+      const mutedBackground = (p: Page) =>
+        p.evaluate(() => {
+          const probe = document.createElement('div');
+          probe.style.background = 'var(--bg-surface-muted)';
+          document.body.append(probe);
+          const color = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+          return color;
+        });
+
+      /** Ставка рядового и досрочное завершение: лот с победителем ждёт выдачи. */
+      const awaitingLot = async (itemName: string, comment: string) => {
+        const lotId = await createLot(itemName);
+        const bid = await member.request.post(`/api/auctions/${lotId}/bids`, {
+          data: { amount: 5 },
+        });
+        expect(bid.status(), await bid.text()).toBe(201);
+        const closed = await leader.request.post(`/api/auctions/${lotId}/close`, {
+          data: { comment },
+        });
+        expect([200, 201], await closed.text()).toContain(closed.status());
+        expect(await closed.json()).toMatchObject({
+          lot: { status: 'PENDING_HANDOFF' },
+          winner: {
+            memberId: memberUser.memberId,
+            finalPrice: 5,
+            handedOffAt: null,
+            handedOffBy: null,
+          },
+        });
+        cancellable.splice(cancellable.indexOf(lotId), 1); // ждущий выдачи лот не отменить
+        return lotId;
+      };
+
+      // ── Два лота с победителем ждут выдачи ──
+      const staffLot = await awaitingLot(staffItem, 'предмет передали сразу');
+      const cardLot = await awaitingLot(cardItem, 'выдача на месте');
+      // «Завершённые» — общая вкладка: ожидающие лоты с победителем и без отметки
+      for (const lotId of [staffLot, cardLot]) {
+        expect(await finishedRow(lotId)).toMatchObject({
+          status: 'PENDING_HANDOFF',
+          winner: { handedOffAt: null, handedOffBy: null },
+        });
+      }
+      expect(await lootRow(staffLot)).toMatchObject({
+        lotStatus: 'PENDING_HANDOFF',
+        handedOffAt: null,
+      });
+      // ставки прекращены; рядовой подтвердить выдачу не может — сервер проверяет сам
+      expect(
+        (
+          await member.request.post(`/api/auctions/${staffLot}/bids`, { data: { amount: 6 } })
+        ).status(),
+      ).toBe(409);
+      expect(
+        (
+          await member.request.post(`/api/auctions/${staffLot}/handoff`, {
+            data: { winnerId: memberUser.memberId },
+          })
+        ).status(),
+      ).toBe(403);
+
+      // Рядовой в интерфейсе: статус и победитель видны, кнопки выдачи нет.
+      await page.goto('/auction');
+      await page.getByRole('tab', { name: 'Завершённые' }).click();
+      const memberRow = page.getByRole('group', { name: `Лот ${staffItem}`, exact: true });
+      await expect(memberRow.getByText('Ожидает выдачи', { exact: true })).toBeVisible();
+      await expect(memberRow.getByText(/победитель/)).toBeVisible();
+      await expect(memberRow.getByRole('button', { name: 'Отметить выдачу' })).toHaveCount(0);
+      await memberRow.getByRole('button', { name: 'Открыть' }).click();
+      const memberCard = page.getByRole('dialog', { name: `Лот: ${staffItem}` });
+      // итог торгов приходит по realtime: на холодном дев-сервере дольше обычных 5 с
+      await expect(memberCard.getByText(/Ставки прекращены, предмет ждёт выдачи/)).toBeVisible({
+        timeout: 15_000,
+      });
+      await expect(memberCard.getByRole('button', { name: 'Отметить выдачу' })).toHaveCount(0);
+      await expect(memberCard.getByRole('button', { name: 'Сделать ставку' })).toHaveCount(0);
+
+      // Офицер: у обоих ожидающих лотов кнопка рядом с «Открыть»; карточки ещё не приглушены.
+      const officerPage = await officer.newPage();
+      await officerPage.goto('/auction');
+      await officerPage.getByRole('tab', { name: 'Завершённые' }).click();
+      const officerHandoff = officerPage
+        .getByRole('group', { name: `Лот ${staffItem}`, exact: true })
+        .getByRole('button', { name: 'Отметить выдачу' });
+      await expect(officerHandoff).toBeVisible();
+      await expect(
+        officerPage
+          .getByRole('group', { name: `Лот ${cardItem}`, exact: true })
+          .getByRole('button', { name: 'Отметить выдачу' }),
+      ).toBeVisible();
+      const muted = await mutedBackground(officerPage);
+      expect(await backgroundOf(officerPage, staffItem)).not.toBe(muted);
+      expect(await backgroundOf(officerPage, cardItem)).not.toBe(muted);
+
+      await officerHandoff.click();
+      const officerConfirm = officerPage.getByRole('dialog', {
+        name: `Отметить выдачу: ${staffItem}`,
+      });
+      await expect(officerConfirm).toBeVisible();
+      await officerConfirm.getByRole('button', { name: 'Отметить выдачу' }).click();
+      await expect(officerConfirm).toHaveCount(0);
+      // список обновлён после ответа: «Завершён», карточка приглушена, кнопка исчезла;
+      // второй лот ждёт выдачи — обычная карточка со своей кнопкой
+      const officerRow = officerPage.getByRole('group', { name: `Лот ${staffItem}`, exact: true });
+      await expect(officerRow.getByText('Завершён', { exact: true })).toBeVisible();
+      await expect(officerRow.getByRole('button', { name: 'Отметить выдачу' })).toHaveCount(0);
+      await expect(officerRow.getByRole('button', { name: 'Открыть' })).toBeVisible();
+      await expect.poll(() => backgroundOf(officerPage, staffItem)).toBe(muted);
+      expect(await backgroundOf(officerPage, cardItem)).not.toBe(muted);
+      if (process.env.CAPTURE_SCREENSHOTS) {
+        await officerPage.screenshot({ path: shot('lot-list'), fullPage: true });
+        // тёмная тема десктопа — тот же список после переключения темы шапкой;
+        // тема выбирается при загрузке, эмуляция media на живой странице не действует
+        if (!isMobile) {
+          const toggleTheme = officerPage.getByRole('button', { name: 'Переключить тему' });
+          await toggleTheme.click();
+          await officerPage.screenshot({
+            path: 'docs/screenshots/388-lot-list-desktop-dark.png',
+            fullPage: true,
+          });
+          await toggleTheme.click();
+        }
+      }
+
+      // Сервер: автор и время сохранены, повторное подтверждение ничего не меняет.
+      const handed = await finishedRow(staffLot);
+      expect(handed).toMatchObject({
+        status: 'CLOSED',
+        winner: { handedOffBy: nickname(officerUser) },
+      });
+      expect(handed?.winner?.handedOffAt).toBeTruthy();
+      expect(await lootRow(staffLot)).toMatchObject({ lotStatus: 'CLOSED' });
+      const again = await officer.request.post(`/api/auctions/${staffLot}/handoff`, {
+        data: { winnerId: memberUser.memberId },
+      });
+      expect([200, 201]).toContain(again.status());
+      expect(await again.json()).toMatchObject({
+        repeated: true,
+        winner: { handedOffAt: handed?.winner?.handedOffAt },
+      });
+      const audit = await (
+        await leader.request.get(
+          '/api/audit?entityType=Auction&action=AUCTION_HANDOFF_CONFIRM&limit=50',
+        )
+      ).json();
+      const facts = (audit.entries as Array<{ entityId: string; comment: string }>).filter(
+        (entry) => entry.entityId === staffLot,
+      );
+      expect(facts).toHaveLength(1); // повтор не добавил вторую запись
+      expect(facts[0]!.comment).toContain(nickname(memberUser));
+      // открытая карточка рядового получила подтверждение по realtime, без перезагрузки
+      await expect(memberCard.getByText(/Выдача подтверждена — /)).toBeVisible({
+        timeout: 15_000,
+      });
+      await expect(memberCard.getByText('Завершён', { exact: true })).toBeVisible();
+
+      // ── Второй лот: выдачу отмечает Глава из открытой карточки ──
+      const leaderPage = await leader.newPage();
+      await leaderPage.goto('/auction');
+      await leaderPage.getByRole('tab', { name: 'Завершённые' }).click();
+      await leaderPage
+        .getByRole('group', { name: `Лот ${cardItem}`, exact: true })
+        .getByRole('button', { name: 'Открыть' })
+        .click();
+      const leaderCard = leaderPage.getByRole('dialog', { name: `Лот: ${cardItem}` });
+      const cardHandoff = leaderCard.getByRole('button', { name: 'Отметить выдачу' });
+      await expect(cardHandoff).toBeVisible({ timeout: 15_000 });
+      if (process.env.CAPTURE_SCREENSHOTS) await leaderPage.screenshot({ path: shot('lot-card') });
+      await cardHandoff.click();
+      const leaderConfirm = leaderPage.getByRole('dialog', {
+        name: `Отметить выдачу: ${cardItem}`,
+      });
+      if (isMobile) {
+        expect(
+          await leaderPage.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth,
+          ),
+        ).toBe(true);
+        expect(await leaderConfirm.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(
+          true,
+        );
+      }
+      await leaderConfirm.getByRole('button', { name: 'Отметить выдачу' }).click();
+      // карточка обновлена после ответа: итог, автор и время, кнопки выдачи нет
+      await expect(leaderCard.getByText(/Выдача отмечена: предмет получил/)).toBeVisible();
+      await expect(leaderCard.getByText(/Выдача подтверждена — /)).toBeVisible();
+      await expect(leaderCard.getByText('Завершён', { exact: true })).toBeVisible();
+      await expect(leaderCard.getByRole('button', { name: 'Отметить выдачу' })).toHaveCount(0);
+      expect(await finishedRow(cardLot)).toMatchObject({
+        status: 'CLOSED',
+        winner: { handedOffBy: nickname(leaderUser) },
+      });
+    } finally {
+      // Ожидающий и завершённый лоты отменить нельзя (409) — чистим только действующие.
+      for (const lotId of cancellable) {
+        const cleanup = await leader.request.post(`/api/auctions/${lotId}/cancel`, {
+          data: { comment: 'Завершение браузерной проверки' },
+        });
+        expect([200, 201, 409]).toContain(cleanup.status());
+      }
+      await leader.close();
+      await officer.close();
     }
   },
 );

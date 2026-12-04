@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
-import type {
-  AuctionLiveState,
-  AuctionLotRow,
-  BidRow,
-  ItemTargetRole,
-  LotStatus,
-  LotTimerKind,
+import {
+  lotAwardRow,
+  type AuctionLiveState,
+  type AuctionLotRow,
+  type BidRow,
+  type ItemTargetRole,
+  type LotAwardFields,
+  type LotStatus,
+  type LotTimerKind,
 } from '@dkp/shared';
 
 interface StoredBid {
@@ -38,13 +40,7 @@ interface StoredAuction {
   createdAt: Date;
   lootDrop: { item: { name: string } };
   bids: StoredBid[];
-  award: {
-    winnerId: string;
-    finalPrice: number;
-    markupPct: number;
-    discountPct: number;
-    winner: { nickname: string };
-  } | null;
+  award: (LotAwardFields & { winner: { nickname: string } }) | null;
 }
 
 /** Минимальный интерфейс БД — для юнит-тестов без Prisma. */
@@ -55,7 +51,7 @@ export interface SnapshotDb {
       include: {
         lootDrop: { include: { item: true } };
         bids: { include: { member: true } };
-        award: { include: { winner: true } };
+        award: { include: { winner: true; handedOffBy: { select: { nickname: true } } } };
       };
     }): Promise<StoredAuction | null>;
   };
@@ -65,7 +61,9 @@ export interface SnapshotDb {
  * Полный срез состояния лота (issue #97): ответ на подписку и повторное
  * соединение — клиент заменяет своё состояние целиком, поэтому потери и
  * дублирование отображаемых ставок исключены. serverTime — для расчёта
- * остатка таймера по единому серверному времени (план 6).
+ * остатка таймера по единому серверному времени (план 6). Победитель несёт
+ * отметку о передаче предмета (#388): лот в ожидании выдачи отличим от
+ * завершённого.
  */
 @Injectable()
 export class AuctionSnapshotService {
@@ -80,21 +78,13 @@ export class AuctionSnapshotService {
       include: {
         lootDrop: { include: { item: true } },
         bids: { include: { member: true } },
-        award: { include: { winner: true } },
+        award: { include: { winner: true, handedOffBy: { select: { nickname: true } } } },
       },
     });
     if (!auction) return null;
     return {
       lot: toLotRow(auction),
-      winner: auction.award
-        ? {
-            memberId: auction.award.winnerId,
-            memberName: auction.award.winner.nickname,
-            finalPrice: auction.award.finalPrice,
-            markupPct: auction.award.markupPct,
-            discountPct: auction.award.discountPct,
-          }
-        : null,
+      winner: auction.award ? lotAwardRow(auction.award.winner, auction.award) : null,
       bids: [...auction.bids]
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
         .map((bid) => toBidRow(bid)),

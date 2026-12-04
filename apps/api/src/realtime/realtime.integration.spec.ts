@@ -25,7 +25,7 @@ interface LotRow {
     winner: { nickname: string };
   } | null;
   id: string;
-  status: 'OPEN' | 'CLOSED' | 'CANCELLED';
+  status: 'OPEN' | 'PENDING_HANDOFF' | 'CLOSED' | 'CANCELLED';
   startPrice: number;
   step: number;
   timerFromFirstBid: boolean;
@@ -377,7 +377,7 @@ describe('Realtime аукциона: интеграция Socket.IO (issue #97)'
     expect(fresh!.lot.endsAt).toBe(bid1A.endsAt);
     b2.disconnect();
 
-    // закрытие по истечении: свежий срез со статусом CLOSED и лёгкое событие
+    // закрытие по истечении: свежий срез со статусом «Ожидает выдачи» (#388) и лёгкое событие
     store.auctions[0]!.endsAt = new Date(Date.now() - 1000); // просрочен
     const closedPromise = once<{
       auctionId: string;
@@ -390,7 +390,8 @@ describe('Realtime аукциона: интеграция Socket.IO (issue #97)'
     const afterClose = await closedState;
     expect(closed.reason).toBe('EXPIRED');
     expect(closed.winner).toMatchObject({ memberName: 'Целитель', finalPrice: 150 });
-    expect(afterClose.lot.status).toBe('CLOSED');
+    // победитель определён, предмет ещё не передан
+    expect(afterClose.lot.status).toBe('PENDING_HANDOFF');
     expect(afterClose.bids).toHaveLength(2);
 
     a.disconnect();

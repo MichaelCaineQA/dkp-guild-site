@@ -111,7 +111,7 @@ suite('Закрытие лотов: настоящие транзакции Post
     const result = await closer.closeExpiredLot(lotId);
     expect(result).toMatchObject({
       closed: true,
-      winner: { memberId: healerId, finalPrice: 225, markupPct: 50 },
+      winner: { memberId: healerId, finalPrice: 225, markupPct: 50, handedOffAt: null },
     });
 
     const [award, entries, lot, audit] = await Promise.all([
@@ -120,12 +120,22 @@ suite('Закрытие лотов: настоящие транзакции Post
       db.auction.findUniqueOrThrow({ where: { id: lotId } }),
       db.auditLog.findMany({ where: { action: 'AUCTION_CLOSE', entityId: lotId } }),
     ]);
-    expect(award).toMatchObject({ winnerId: healerId, finalPrice: 225, markupPct: 50 });
+    expect(award).toMatchObject({
+      winnerId: healerId,
+      finalPrice: 225,
+      markupPct: 50,
+      // предмет ещё не передан: отметка о выдаче пуста (#388)
+      handedOffAt: null,
+      handedOffById: null,
+      handedOffByAdmin: false,
+    });
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({ type: 'AUCTION_SPEND', amount: -225, memberId: healerId });
-    expect(lot.status).toBe('CLOSED');
+    // победитель определён — лот ждёт выдачи предмета (#388)
+    expect(lot.status).toBe('PENDING_HANDOFF');
     expect(audit).toHaveLength(1);
     expect(audit[0].actorMemberId).toBeNull(); // системное действие
+    expect(audit[0].comment).toContain('предмет ожидает выдачи');
 
     // Повторная обработка: статус уже не OPEN — новых записей нет.
     const again = await closer.closeExpiredLot(lotId);
@@ -199,9 +209,9 @@ suite('Закрытие лотов: настоящие транзакции Post
       // следующих тестов и свипер закрытия посчитает его лишним.
       await db.auction.update({ where: { id: lotId }, data: { status: 'CANCELLED' } });
     } else {
-      // Закрытие успело: ставка отклонена без побочных эффектов.
+      // Закрытие успело: ставка отклонена без побочных эффектов, лот ждёт выдачи.
       expect(bidCount).toBe(0);
-      expect(lot.status).toBe('CLOSED');
+      expect(lot.status).toBe('PENDING_HANDOFF');
       expect(awards).toBe(1);
       expect(entries).toBe(1);
     }
@@ -223,7 +233,8 @@ suite('Закрытие лотов: настоящие транзакции Post
       where: { id: { in: [expiredLong, expiredLive, alive] } },
     });
     const byId = new Map(rows.map((r) => [r.id, r.status]));
-    expect(byId.get(expiredLong)).toBe('CLOSED');
+    // со ставкой — ждёт выдачи, без ставок — завершён (#388)
+    expect(byId.get(expiredLong)).toBe('PENDING_HANDOFF');
     expect(byId.get(expiredLive)).toBe('CLOSED');
     expect(byId.get(alive)).toBe('OPEN');
     expect(await db.lootAward.count({ where: { auctionId: expiredLong } })).toBe(1);

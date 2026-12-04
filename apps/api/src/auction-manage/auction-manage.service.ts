@@ -11,22 +11,31 @@ import {
   cancelLotSchema,
   canDecideLotOutcome,
   checkLotExtendAllowed,
+  checkLotHandoffAllowed,
   checkLotRestartAllowed,
   closeLotEarlySchema,
+  confirmLotHandoffSchema,
   extendedEndsAt,
   extendLotSchema,
+  isLotHandoffConfirmed,
+  lotAwardRow,
   restartLotSchema,
   restartedLotTimers,
   winningBid,
   type AuctionLotRow,
   type ItemTargetRole,
+  type LotHandoffResult,
+  type LotHandoffRejection,
   type LotManageResult,
   type LotTimerKind,
   type LotStatus,
 } from '@dkp/shared';
 import { serializable } from '../prisma/serializable';
 import type { Prisma } from '@prisma/client';
-import { enqueueLotResult } from '../discord-notifications/lot-result-notifications';
+import {
+  enqueueLotHandoff,
+  enqueueLotResult,
+} from '../discord-notifications/lot-result-notifications';
 import { NOOP_AUCTION_EVENTS, type AuctionEventsPort } from '../realtime/auction-events';
 
 interface StoredBid {
@@ -45,6 +54,10 @@ interface StoredAward {
   finalPrice: number;
   markupPct: number;
   discountPct: number;
+  /** Подтверждение передачи предмета (#388): пусто, пока предмет не выдан. */
+  handedOffAt: Date | null;
+  handedOffBy: { nickname: string } | null;
+  handedOffByAdmin: boolean;
   winner: { nickname: string };
 }
 
@@ -81,13 +94,13 @@ export interface ManageTx {
       include: {
         lootDrop: { include: { item: true } };
         bids: { include: { member: true } };
-        award: { include: { winner: true } };
+        award: { include: { winner: true; handedOffBy: { select: { nickname: true } } } };
       };
     }): Promise<StoredAuction | null>;
     update(args: {
       where: { id: string };
       data: {
-        status?: 'CLOSED' | 'CANCELLED';
+        status?: 'PENDING_HANDOFF' | 'CLOSED' | 'CANCELLED';
         /** Сброс таймеров перезапуска (#386): у живой раздачи endsAt пуст до первой ставки. */
         endsAt?: Date | null;
         firstBidAt?: Date | null;
@@ -111,7 +124,16 @@ export interface ManageTx {
     }): Promise<unknown>;
     update(args: {
       where: { auctionId: string };
-      data: { winnerId: string; finalPrice: number; markupPct: number; discountPct: number };
+      data: {
+        winnerId?: string;
+        finalPrice?: number;
+        markupPct?: number;
+        discountPct?: number;
+        /** Подтверждение передачи предмета (#388): время, автор и признак резервного админа. */
+        handedOffAt?: Date | null;
+        handedOffById?: string | null;
+        handedOffByAdmin?: boolean;
+      };
     }): Promise<unknown>;
   };
   dkpEntry: {
@@ -157,7 +179,7 @@ export interface ManageActor {
 }
 
 /**
- * Ручное управление лотом и аудит (issue #96 и #386, план 2.4/2.6/2.9/6,
+ * Ручное управление лотом и аудит (issue #96, #386 и #388, план 2.4/2.6/2.9/6,
  * п. 8–10).
  *
  * Продлить лот могут управляющие ивента (events.conduct по ивенту лота —
@@ -169,6 +191,13 @@ export interface ManageActor {
  * списание сразу и может увести баланс в минус. При смене победителя
  * завершённого лота прежнему возвращается уплаченная сумма новой записью
  * журнала, получение передаётся новому.
+ *
+ * Лот с определённым победителем — при досрочном завершении или назначении —
+ * переходит в «Ожидает выдачи» (#388, решение 28): ставки прекращаются,
+ * получатель и цена зафиксированы, ДКП списано один раз. Факт передачи предмета
+ * подтверждает Глава, Админ или Офицер (`confirmHandoff`); смена получателя
+ * возвращает лот в ожидание выдачи нового получателя, даже если прежнему
+ * предмет уже передан.
  *
  * Каждое действие — сериализуемая транзакция с повтором при гонке (ставка
  * или закрытие свипером успеют раньше — статус перечитывается и действие
@@ -348,7 +377,8 @@ export class AuctionManageService {
   /**
    * Досрочное завершение лота Главой/Админом (план 6, п. 8): победитель —
    * автор ведущей ставки, списание как при обычном закрытии (свипер #95
-   * увидит CLOSED и повторит ничего).
+   * увидит не OPEN и повторит ничего). С победителем лот ждёт выдачи
+   * предмета (#388), без ставок — завершён.
    */
   async closeEarly(auctionId: string, body: unknown, actor: ManageActor): Promise<LotManageResult> {
     const parsed = closeLotEarlySchema.safeParse(body);
@@ -365,7 +395,11 @@ export class AuctionManageService {
 
       const itemName = auction.lootDrop.item.name;
       const top = winningBid(auction.bids);
-      await tx.auction.update({ where: { id: auctionId }, data: { status: 'CLOSED' } });
+      // С победителем — в ожидание выдачи (#388); без ставок — завершён.
+      await tx.auction.update({
+        where: { id: auctionId },
+        data: { status: top ? 'PENDING_HANDOFF' : 'CLOSED' },
+      });
 
       if (!top) {
         await this.audit(
@@ -405,7 +439,8 @@ export class AuctionManageService {
         actor,
         'AUCTION_CLOSE_EARLY',
         auctionId,
-        `Лот «${itemName}» завершён досрочно: победитель ${top.member.nickname}, списано ${top.fullCost} ДКП`,
+        `Торги лота «${itemName}» окончены досрочно: победитель ${top.member.nickname}, ` +
+          `списано ${top.fullCost} ДКП; предмет ожидает выдачи`,
         parsed.data.comment,
       );
       await enqueueLotResult(tx as unknown as Prisma.TransactionClient, auctionId, 'close', {
@@ -416,14 +451,16 @@ export class AuctionManageService {
         correction: false,
       });
       return this.result(
-        { ...auction, status: 'CLOSED' },
-        {
-          memberId: top.memberId,
-          memberName: top.member.nickname,
+        { ...auction, status: 'PENDING_HANDOFF' },
+        lotAwardRow(top.member, {
+          winnerId: top.memberId,
           finalPrice: top.fullCost,
           markupPct: top.markupPct,
           discountPct: top.discountPct,
-        },
+          handedOffAt: null,
+          handedOffBy: null,
+          handedOffByAdmin: false,
+        }),
         null,
         false,
       );
@@ -441,6 +478,11 @@ export class AuctionManageService {
    * наценки; списание сразу, без проверки баланса (может уйти в минус).
    * Повтор запроса с тем же requestId — уже применённое назначение
    * возвращается без новых записей (requestId у финансовых записей).
+   *
+   * С победителем лот ждёт выдачи предмета (#388). Отметка о передаче
+   * принадлежит получателю: новый получатель ждёт своего подтверждения даже
+   * тогда, когда прежнему предмет уже передан, а смена только цены у того же
+   * получателя отметку не трогает.
    */
   async assignWinner(
     auctionId: string,
@@ -470,25 +512,15 @@ export class AuctionManageService {
 
         const itemName = auction.lootDrop.item.name;
 
-        // Повтор запроса: тот же получатель и цена уже зафиксированы.
+        // Повтор запроса: тот же получатель и цена уже зафиксированы — у лота
+        // в ожидании выдачи и у завершённого.
         if (
-          auction.status === 'CLOSED' &&
+          (auction.status === 'CLOSED' || auction.status === 'PENDING_HANDOFF') &&
           auction.award &&
           auction.award.winnerId === winner.id &&
           auction.award.finalPrice === input.price
         ) {
-          return this.result(
-            { ...auction },
-            {
-              memberId: winner.id,
-              memberName: winner.nickname,
-              finalPrice: input.price,
-              markupPct: auction.award.markupPct,
-              discountPct: auction.award.discountPct,
-            },
-            null,
-            true,
-          );
+          return this.result({ ...auction }, lotAwardRow(winner, auction.award), null, true);
         }
 
         const spent =
@@ -496,32 +528,42 @@ export class AuctionManageService {
             ? null // торги остановлены назначением — записей выдачи ещё не было
             : auction.award; // завершённый лот: выдано раньше, вернём прежнему
 
+        // Отметка о передаче принадлежит получателю (#388): подтверждение для
+        // прежнего не засчитывается за нового — тот ждёт своего. Лот без
+        // записи выдачи (завершён без ставок) получает её назначением.
+        const recipientChanged = auction.award !== null && auction.award.winnerId !== winner.id;
+        const awaiting = auction.status === 'OPEN' || !auction.award || recipientChanged;
+        const handoffReset = { handedOffAt: null, handedOffById: null, handedOffByAdmin: false };
+        const awardData = {
+          winnerId: winner.id,
+          finalPrice: input.price,
+          markupPct: 0,
+          discountPct: 0,
+        };
+
         if (auction.status === 'OPEN') {
-          await tx.auction.update({ where: { id: auctionId }, data: { status: 'CLOSED' } });
-          await tx.lootAward.create({
-            data: {
-              auctionId,
-              winnerId: winner.id,
-              finalPrice: input.price,
-              markupPct: 0,
-              discountPct: 0,
-            },
+          await tx.auction.update({
+            where: { id: auctionId },
+            data: { status: 'PENDING_HANDOFF' },
           });
+          await tx.lootAward.create({ data: { auctionId, ...awardData } });
         } else if (auction.award) {
           await tx.lootAward.update({
             where: { auctionId },
-            data: { winnerId: winner.id, finalPrice: input.price, markupPct: 0, discountPct: 0 },
+            data: recipientChanged ? { ...awardData, ...handoffReset } : awardData,
           });
+          if (recipientChanged) {
+            await tx.auction.update({
+              where: { id: auctionId },
+              data: { status: 'PENDING_HANDOFF' },
+            });
+          }
         } else {
           // завершён без ставок (план 6, п. 9) — выдача назначается вручную
-          await tx.lootAward.create({
-            data: {
-              auctionId,
-              winnerId: winner.id,
-              finalPrice: input.price,
-              markupPct: 0,
-              discountPct: 0,
-            },
+          await tx.lootAward.create({ data: { auctionId, ...awardData } });
+          await tx.auction.update({
+            where: { id: auctionId },
+            data: { status: 'PENDING_HANDOFF' },
           });
         }
 
@@ -560,7 +602,8 @@ export class AuctionManageService {
           auctionId,
           `Лот «${itemName}»: победитель назначен вручную — ${winner.nickname} за ${input.price} ДКП` +
             (auction.status === 'OPEN' ? ' (торги остановлены)' : '') +
-            (refund ? `; прежнему победителю возвращено ${refund.amount} ДКП` : ''),
+            (refund ? `; прежнему победителю возвращено ${refund.amount} ДКП` : '') +
+            (awaiting ? '; предмет ожидает выдачи' : ''),
           input.comment,
         );
         await enqueueLotResult(
@@ -576,14 +619,13 @@ export class AuctionManageService {
           },
         );
         return this.result(
-          { ...auction, status: 'CLOSED' },
-          {
-            memberId: winner.id,
-            memberName: winner.nickname,
-            finalPrice: input.price,
-            markupPct: 0,
-            discountPct: 0,
-          },
+          { ...auction, status: awaiting ? 'PENDING_HANDOFF' : auction.status },
+          lotAwardRow(winner, {
+            ...awardData,
+            handedOffAt: recipientChanged ? null : (auction.award?.handedOffAt ?? null),
+            handedOffBy: recipientChanged ? null : (auction.award?.handedOffBy ?? null),
+            handedOffByAdmin: !recipientChanged && (auction.award?.handedOffByAdmin ?? false),
+          }),
           refund,
           false,
         );
@@ -599,13 +641,108 @@ export class AuctionManageService {
     return result;
   }
 
+  /**
+   * Подтверждение фактической передачи предмета (issue #388, план 2.4/2.6 и 6,
+   * п. 8; решение 28) — Глава, Админ или любой Офицер, в том числе у лота вне
+   * ивента. Запрос называет получателя: если победителя тем временем
+   * переназначили, подтверждение для прежнего отклоняется. Повтор (второй
+   * оператор, повторное нажатие) не создаёт ни аудита, ни сообщения —
+   * возвращается уже зафиксированный результат. Автор и время сохраняются
+   * в записи выдачи; ДКП не меняется — списание выполнено при окончании
+   * торгов один раз.
+   */
+  async confirmHandoff(
+    auctionId: string,
+    body: unknown,
+    actor: ManageActor,
+  ): Promise<LotHandoffResult> {
+    const parsed = confirmLotHandoffSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.issues[0]?.message ?? 'Укажите получателя');
+    }
+    const recipientId = parsed.data.winnerId;
+    const result = await serializable(this.db, async (tx) => {
+      await this.lockLot(tx, auctionId);
+      const now = this.now();
+      const auction = await this.mustLoadLot(tx, auctionId);
+      // Право проверяет сервер независимо от интерфейса (план 2.6).
+      if (
+        !can(
+          { rank: actor.rank as never, isAdmin: actor.isAdmin, memberId: actor.memberId },
+          'auctions.confirm_handoff',
+        )
+      ) {
+        throw new ForbiddenException('Подтвердить выдачу может Офицер, Глава или Админ');
+      }
+
+      const lot = { status: auction.status as LotStatus, award: auction.award };
+      if (lot.award && isLotHandoffConfirmed(lot, recipientId)) {
+        return {
+          lot: this.toLotRow(auction),
+          winner: lotAwardRow(lot.award.winner, lot.award),
+          repeated: true,
+        };
+      }
+      const rejection = checkLotHandoffAllowed(lot, recipientId);
+      // Правило называет отказ и для лота без записи выдачи (NO_WINNER).
+      if (rejection || lot.award === null) {
+        throw new ConflictException(HANDOFF_REJECTIONS[rejection ?? 'NO_WINNER']);
+      }
+      const award = lot.award;
+      const author =
+        actor.memberId === null
+          ? null
+          : await tx.member.findUnique({ where: { id: actor.memberId } });
+      await tx.lootAward.update({
+        where: { auctionId },
+        data: { handedOffAt: now, handedOffById: actor.memberId, handedOffByAdmin: actor.isAdmin },
+      });
+      const updated = await tx.auction.update({
+        where: { id: auctionId },
+        data: { status: 'CLOSED' },
+      });
+      // Аудит — сам факт: причина не нужна, автор и время хранит запись выдачи.
+      await tx.auditLog.create({
+        data: {
+          actorMemberId: actor.memberId,
+          actorIsAdmin: actor.isAdmin,
+          action: 'AUCTION_HANDOFF_CONFIRM',
+          entityType: 'Auction',
+          entityId: auctionId,
+          comment:
+            `Лот «${auction.lootDrop.item.name}»: выдача подтверждена — ` +
+            `получатель ${award.winner.nickname}, ${award.finalPrice} ДКП`,
+        },
+      });
+      await enqueueLotHandoff(
+        tx as unknown as Prisma.TransactionClient,
+        auctionId,
+        `${award.winnerId}:${now.getTime()}`,
+        { itemName: auction.lootDrop.item.name, winnerName: award.winner.nickname },
+      );
+      return {
+        lot: this.toLotRow(updated),
+        winner: lotAwardRow(award.winner, {
+          ...award,
+          handedOffAt: now,
+          handedOffBy: author,
+          handedOffByAdmin: actor.isAdmin,
+        }),
+        repeated: false,
+      };
+    });
+    // Подтверждение — обновление лота после фиксации (issue #97); повтор молчит.
+    if (!result.repeated) this.events.lotUpdated(auctionId, result.lot, result.winner);
+    return result;
+  }
+
   private async mustLoadLot(tx: ManageTx, auctionId: string): Promise<StoredAuction> {
     const auction = await tx.auction.findUnique({
       where: { id: auctionId },
       include: {
         lootDrop: { include: { item: true } },
         bids: { include: { member: true } },
-        award: { include: { winner: true } },
+        award: { include: { winner: true, handedOffBy: { select: { nickname: true } } } },
       },
     });
     if (!auction) throw new NotFoundException('Лот не найден');
@@ -732,3 +869,12 @@ function priceModifiers(bid: { markupPct: number; discountPct: number }): string
   if (bid.discountPct > 0) parts.push(`со скидкой ${bid.discountPct}%`);
   return parts.length > 0 ? ` (${parts.join(', ')})` : '';
 }
+
+/** Отказы подтверждения выдачи — словами для интерфейса (план 6, п. 8). */
+const HANDOFF_REJECTIONS: Record<LotHandoffRejection, string> = {
+  LOT_CANCELLED: 'Отменённый лот не меняется',
+  LOT_TRADING: 'Торги ещё идут — выдачу подтверждают после их окончания',
+  NO_WINNER: 'Лот завершился без победителя — выдавать нечего',
+  RECIPIENT_CHANGED: 'Победитель лота изменён — подтвердите выдачу новому получателю',
+  LOT_NOT_AWAITING: 'Лот уже завершён — подтверждение выдачи не требуется',
+};

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuctionListRow, AuctionLiveState } from '@dkp/shared';
 import { AuctionLots } from './auction-lots';
@@ -31,6 +31,24 @@ const row = (overrides: Partial<AuctionListRow> = {}): AuctionListRow => ({
   winner: null,
   ...overrides,
 });
+
+/** Победитель определён, предмет ждёт выдачи (issue #388). */
+const AWARDED: AuctionListRow['winner'] = {
+  memberId: 'm-2',
+  memberName: 'Целитель',
+  finalPrice: 225,
+  markupPct: 50,
+  discountPct: 0,
+  handedOffAt: null,
+  handedOffBy: null,
+};
+
+/** Выдача подтверждена: автор и время известны. */
+const HANDED_OFF: AuctionListRow['winner'] = {
+  ...AWARDED,
+  handedOffAt: '2026-11-10T19:00:00.000Z',
+  handedOffBy: 'Глава',
+};
 
 const state = (overrides: Partial<AuctionLiveState> = {}): AuctionLiveState => ({
   lot: {
@@ -220,26 +238,15 @@ describe('AuctionLots: список (issue #98)', () => {
         status: 'CLOSED',
         topBid: null,
         myBid: null,
-        winner: {
-          memberId: 'm-2',
-          memberName: 'Целитель',
-          finalPrice: 225,
-          markupPct: 50,
-          discountPct: 0,
-        },
+        // закрыт до появления отметки выдачи: автор и время не выдумываются
+        winner: { ...AWARDED, handedOffAt: null, handedOffBy: null },
         endsAt: '2026-11-10T18:01:31.000Z',
       }),
     ]);
     vi.mocked(useAuctionLot).mockReturnValue({
       state: state({
         lot: { ...state().lot, status: 'CLOSED', endsAt: '2026-11-10T18:01:31.000Z' },
-        winner: {
-          memberId: 'm-2',
-          memberName: 'Целитель',
-          finalPrice: 225,
-          markupPct: 50,
-          discountPct: 0,
-        },
+        winner: { ...AWARDED, handedOffAt: null, handedOffBy: null },
       }),
       connection: { status: 'live' },
       rejoin: vi.fn(),
@@ -517,5 +524,246 @@ describe('AuctionLots: подвкладки состояний (#387)', () => {
     expect(within(list).getAllByRole('tab')).toHaveLength(3);
     expect(within(list).queryByRole('button', { name: 'Создать лот' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Создать лот' })).toBeDefined();
+  });
+});
+
+describe('AuctionLots: ожидание выдачи и подтверждение выдачи (#388)', () => {
+  /** Торги окончены, победитель определён — предмет ждёт выдачи. */
+  const PENDING = row({
+    status: 'PENDING_HANDOFF',
+    topBid: null,
+    myBid: null,
+    endsAt: '2026-11-10T18:01:31.000Z',
+    winner: AWARDED,
+  });
+  const DONE = row({
+    id: 'a-0',
+    itemName: 'Щит стража',
+    rarity: null,
+    status: 'CLOSED',
+    winner: HANDED_OFF,
+  });
+  const awaiting = state({
+    lot: { ...state().lot, status: 'PENDING_HANDOFF', endsAt: '2026-11-10T18:01:31.000Z' },
+    winner: AWARDED,
+  });
+  const live = { connection: { status: 'live' as const }, rejoin: vi.fn() };
+
+  let handedOff: AuctionListRow['winner'] | null;
+  let repeated = false;
+  let handoffBody: Record<string, unknown> | null = null;
+  let handoffFailure: { status: number; message: string } | null = null;
+  let listLoads = 0;
+
+  /** Список «Завершённых» и подтверждение: после ответа сервера лот в списке — завершённый. */
+  const mockHandoffApi = () =>
+    vi.mocked(api).mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('/auctions?status=')) {
+        listLoads += 1;
+        return [PENDING, DONE].map((lot) =>
+          handedOff && lot.id === PENDING.id
+            ? { ...lot, status: 'CLOSED', winner: handedOff }
+            : lot,
+        );
+      }
+      if (path === '/auctions/a-1/handoff') {
+        if (handoffFailure)
+          throw { status: handoffFailure.status, body: { message: handoffFailure.message } };
+        handoffBody = JSON.parse(init!.body as string);
+        handedOff = HANDED_OFF;
+        return { lot: { ...awaiting.lot, status: 'CLOSED' }, winner: HANDED_OFF, repeated };
+      }
+      throw new Error(`unexpected ${path}`);
+    });
+
+  const pendingCard = () => screen.getByRole('group', { name: 'Лот Клинок рассвета' });
+  const openFinished = async (props: Partial<Parameters<typeof AuctionLots>[0]> = {}) => {
+    mockHandoffApi();
+    render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" {...props} />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Завершённые' }));
+    await screen.findByRole('group', { name: 'Лот Клинок рассвета' });
+  };
+  const openCard = async () => {
+    fireEvent.click(within(pendingCard()).getByRole('button', { name: 'Открыть' }));
+    const card = within(await screen.findByRole('dialog', { name: 'Лот: Клинок рассвета' }));
+    await card.findByText(/Ставки прекращены, предмет ждёт выдачи/);
+    return card;
+  };
+
+  beforeEach(() => {
+    handedOff = null;
+    repeated = false;
+    handoffBody = null;
+    handoffFailure = null;
+    listLoads = 0;
+    live.rejoin = vi.fn();
+  });
+
+  it('в «Завершённых» видны ожидающие и завершённые лоты с разными статусами', async () => {
+    await openFinished();
+    const pending = pendingCard();
+    const done = screen.getByRole('group', { name: 'Лот Щит стража' });
+
+    expect(within(pending).getByText('победитель Целитель')).toBeDefined();
+    expect(within(pending).getByText('Ожидает выдачи').className).toContain('text-warning');
+    expect(within(done).getByText('получил Целитель')).toBeDefined();
+    expect(within(done).getByText('Завершён').className).toContain('text-secondary');
+    // завершённый лот приглушён фоном и остаётся доступным: «Открыть» на месте
+    expect(done.className).toContain('bg-surface-muted');
+    expect(pending.className).not.toContain('bg-surface-muted');
+    expect(within(done).getByRole('button', { name: 'Открыть' })).toBeDefined();
+    // без права Офицера/Главы/Админа кнопки выдачи нет
+    expect(screen.queryByRole('button', { name: 'Отметить выдачу' })).toBeNull();
+  });
+
+  it('с правом кнопка «Отметить выдачу» — только у ожидающего лота, рядом с «Открыть»', async () => {
+    await openFinished({ canConfirmHandoff: true });
+    expect(within(pendingCard()).getAllByRole('button', { name: 'Отметить выдачу' })).toHaveLength(
+      1,
+    );
+    expect(
+      within(screen.getByRole('group', { name: 'Лот Щит стража' })).queryByRole('button', {
+        name: 'Отметить выдачу',
+      }),
+    ).toBeNull();
+  });
+
+  it('подтверждение из списка: запрос с получателем, список перечитан, лот стал завершённым', async () => {
+    await openFinished({ canConfirmHandoff: true });
+    const loadsBefore = listLoads;
+    fireEvent.click(within(pendingCard()).getByRole('button', { name: 'Отметить выдачу' }));
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Отметить выдачу: Клинок рассвета' }),
+    );
+    // в окне — получатель и цена; запрос уходит только после подтверждения
+    expect(dialog.getByText('Целитель за 225 ДКП')).toBeDefined();
+    expect(dialog.getByText(/Ставки и списание не меняются/)).toBeDefined();
+    expect(handoffBody).toBeNull();
+
+    fireEvent.click(dialog.getByRole('button', { name: 'Отметить выдачу' }));
+
+    await waitFor(() => expect(handoffBody).toEqual({ winnerId: 'm-2' }));
+    // список перечитан после ответа: карточка стала завершённой и приглушённой
+    await waitFor(() => expect(pendingCard().className).toContain('bg-surface-muted'));
+    expect(listLoads).toBe(loadsBefore + 1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const card = pendingCard();
+    expect(within(card).getByText('Завершён')).toBeDefined();
+    expect(within(card).getByText('получил Целитель')).toBeDefined();
+    // кнопка выдачи исчезла, «Открыть» остался
+    expect(within(card).queryByRole('button', { name: 'Отметить выдачу' })).toBeNull();
+    expect(within(card).getByRole('button', { name: 'Открыть' })).toBeDefined();
+  });
+
+  it('отказ сервера (получателя переназначили) остаётся в окне, список перечитывается', async () => {
+    handoffFailure = {
+      status: 409,
+      message: 'Победитель лота изменён — подтвердите выдачу новому получателю',
+    };
+    await openFinished({ canConfirmHandoff: true });
+    const loadsBefore = listLoads;
+    fireEvent.click(within(pendingCard()).getByRole('button', { name: 'Отметить выдачу' }));
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Отметить выдачу: Клинок рассвета' }),
+    );
+    fireEvent.click(dialog.getByRole('button', { name: 'Отметить выдачу' }));
+
+    expect(
+      await dialog.findByText('Победитель лота изменён — подтвердите выдачу новому получателю'),
+    ).toBeDefined();
+    expect(handoffBody).toBeNull();
+    // лот мог измениться — список перечитан, окно открыто для повторной попытки
+    await waitFor(() => expect(listLoads).toBe(loadsBefore + 1));
+    expect(dialog.getByRole('button', { name: 'Отметить выдачу' })).toBeDefined();
+  });
+
+  it('в карточке ожидающего лота — итог торгов; без права кнопки выдачи и ставки нет', async () => {
+    vi.mocked(useAuctionLot).mockReturnValue({ ...live, state: awaiting });
+    await openFinished();
+    const card = await openCard();
+
+    expect(card.getByText('Ожидает выдачи').className).toContain('text-warning');
+    expect(card.getByText(/Торги окончены: победитель/)).toBeDefined();
+    expect(card.queryByRole('button', { name: 'Отметить выдачу' })).toBeNull();
+    expect(card.queryByRole('button', { name: 'Сделать ставку' })).toBeNull();
+  });
+
+  it('подтверждение из карточки: итог показан, карточка стала завершённой с автором и временем', async () => {
+    vi.mocked(useAuctionLot).mockReturnValue({ ...live, state: awaiting });
+    await openFinished({ canConfirmHandoff: true });
+    const card = await openCard();
+
+    fireEvent.click(card.getByRole('button', { name: 'Отметить выдачу' }));
+    const confirm = within(
+      await screen.findByRole('dialog', { name: 'Отметить выдачу: Клинок рассвета' }),
+    );
+    fireEvent.click(confirm.getByRole('button', { name: 'Отметить выдачу' }));
+
+    expect(
+      await screen.findByText('Выдача отмечена: предмет получил Целитель за 225 ДКП.'),
+    ).toBeDefined();
+    expect(handoffBody).toEqual({ winnerId: 'm-2' });
+    // карточка после ответа: «Завершён», автор и время выдачи, кнопки выдачи нет
+    const updated = within(screen.getByRole('dialog', { name: 'Лот: Клинок рассвета' }));
+    expect(updated.getByText('Завершён').className).toContain('text-secondary');
+    expect(
+      updated.getByText(
+        (_, el) =>
+          el?.tagName === 'DIV' &&
+          /^Предмет получил Целитель за 225 ДКП\. Выдача подтверждена — Глава .+\.$/.test(
+            el.textContent ?? '',
+          ),
+      ),
+    ).toBeDefined();
+    expect(updated.queryByRole('button', { name: 'Отметить выдачу' })).toBeNull();
+    // список перечитан, подписка на срез обновлена
+    await waitFor(() => expect(pendingCard().className).toContain('bg-surface-muted'));
+    expect(live.rejoin).toHaveBeenCalled();
+  });
+
+  it('повторное подтверждение: сервер ответил, что выдача уже была отмечена', async () => {
+    repeated = true;
+    vi.mocked(useAuctionLot).mockReturnValue({ ...live, state: awaiting });
+    await openFinished({ canConfirmHandoff: true });
+    const card = await openCard();
+
+    fireEvent.click(card.getByRole('button', { name: 'Отметить выдачу' }));
+    const confirm = within(
+      await screen.findByRole('dialog', { name: 'Отметить выдачу: Клинок рассвета' }),
+    );
+    fireEvent.click(confirm.getByRole('button', { name: 'Отметить выдачу' }));
+
+    expect(await screen.findByText('Выдача уже была отмечена — данные не менялись.')).toBeDefined();
+    expect(handoffBody).toEqual({ winnerId: 'm-2' });
+    expect(
+      within(screen.getByRole('dialog', { name: 'Лот: Клинок рассвета' })).getByText('Завершён'),
+    ).toBeDefined();
+  });
+
+  it('опоздавший ответ прежней вкладки не опустошает список текущей', async () => {
+    // первый ответ «Открытых» зависает и приходит последним — как на медленной
+    // загрузке страницы в браузерном прогоне
+    let resolveOpen: ((value: AuctionListRow[]) => void) | undefined;
+    const openPromise = new Promise<AuctionListRow[]>((resolve) => {
+      resolveOpen = resolve;
+    });
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path === '/auctions?status=OPEN') return openPromise;
+      if (path === '/auctions?status=CLOSED')
+        return [row({ status: 'PENDING_HANDOFF', topBid: null, myBid: null, winner: AWARDED })];
+      throw new Error(`unexpected ${path}`);
+    });
+    render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" />);
+    await screen.findByText('Загрузка…');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Завершённые' }));
+    expect(await screen.findByRole('group', { name: 'Лот Клинок рассвета' })).toBeDefined();
+
+    // ответ «Открытых» приходит последним — список «Завершённых» остаётся как есть
+    await act(async () => {
+      resolveOpen!([]);
+    });
+    expect(screen.getByRole('group', { name: 'Лот Клинок рассвета' })).toBeDefined();
+    expect(screen.queryByText('Завершённых лотов пока нет.')).toBeNull();
   });
 });

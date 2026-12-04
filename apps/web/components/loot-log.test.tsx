@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { LootLog } from './loot-log';
 import { api } from '../lib/api';
@@ -117,4 +117,46 @@ it('пустое состояние без фильтров и с фильтра
 
   fireEvent.change(screen.getByLabelText('Фильтр по игроку'), { target: { value: 'm-2' } });
   expect(await screen.findByText('По этим фильтрам лута нет')).toBeDefined();
+});
+
+it('«Когда» — момент передачи; ожидающий выдачи лот помечен (#388)', async () => {
+  const when = (iso: string) =>
+    new Date(iso).toLocaleString('ru-RU', {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path === '/members') return members;
+    if (path === '/events') return events;
+    if (path === '/items') return items;
+    return {
+      entries: [
+        row({
+          awardId: 'w-2',
+          lotId: 'a-2',
+          itemName: 'Щит стража',
+          winnerId: 'm-2',
+          winnerName: 'Целитель',
+          lotStatus: 'CLOSED',
+          createdAt: '2026-11-09T19:00:00.000Z',
+          handedOffAt: '2026-11-10T20:15:00.000Z',
+        }),
+        row({ lotStatus: 'PENDING_HANDOFF', handedOffAt: null }),
+      ],
+      total: 2,
+    };
+  });
+  render(<LootLog />);
+
+  const delivered = await screen.findByRole('row', { name: /Щит стража/ });
+  const awaiting = screen.getByRole('row', { name: /Клинок зари/ });
+  // подтверждённая передача — временем подтверждения, а не записи выдачи
+  expect(delivered.textContent).toContain(when('2026-11-10T20:15:00.000Z'));
+  expect(delivered.textContent).not.toContain(when('2026-11-09T19:00:00.000Z'));
+  expect(within(delivered).queryByText('Ожидает выдачи')).toBeNull();
+  // ожидающей выдаче времени передачи нет — время записи, с пометкой
+  expect(awaiting.textContent).toContain(when('2026-11-09T19:00:00.000Z'));
+  expect(within(awaiting).getByText('Ожидает выдачи').className).toContain('text-warning');
 });

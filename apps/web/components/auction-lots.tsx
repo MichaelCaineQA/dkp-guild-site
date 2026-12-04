@@ -14,12 +14,20 @@ import {
   type BidRow,
   type CombatRole,
   type LotManageResult,
+  type LotStatus,
   type LotTimerKind,
 } from '@dkp/shared';
 import { api } from '../lib/api';
 import { useAuctionLot } from '../lib/use-auction-lot';
 import { CreateLotDialog } from './create-lot-dialog';
-import { describeLotManage, useLotManage, type LotManageKind } from './lot-manage';
+import {
+  describeLotHandoff,
+  describeLotManage,
+  useLotHandoff,
+  useLotManage,
+  type LotHandoffTarget,
+  type LotManageKind,
+} from './lot-manage';
 import {
   Badge,
   Button,
@@ -39,6 +47,7 @@ type StatusTab = AuctionListStatus;
 
 const STATUS_TABS: Array<TabItem<StatusTab>> = [
   { key: 'OPEN', label: 'Открытые' },
+  // Общая вкладка ожидающих выдачи и завершённых лотов (#388)
   { key: 'CLOSED', label: 'Завершённые' },
   { key: 'CANCELLED', label: 'Отменённые' },
 ];
@@ -47,6 +56,30 @@ const TIMER_KIND_LABELS: Record<LotTimerKind, string> = {
   FIRST_BID: 'Живая раздача',
   OPENING: 'Длинный лот',
 };
+
+/** Цвет статуса: действующие и ожидающие выдачи — заметные, прочие — нейтральные. */
+function lotStatusTone(status: LotStatus): 'accent' | 'warning' | 'neutral' {
+  if (status === 'OPEN') return 'accent';
+  if (status === 'PENDING_HANDOFF') return 'warning';
+  return 'neutral';
+}
+
+/** Кому подтверждаем выдачу: получатель лота в ожидании (null — подтверждать нечего). */
+function handoffTargetOf(lot: {
+  id: string;
+  itemName: string;
+  status: LotStatus;
+  winner: AuctionListRow['winner'];
+}): LotHandoffTarget | null {
+  if (lot.status !== 'PENDING_HANDOFF' || !lot.winner) return null;
+  return {
+    lotId: lot.id,
+    itemName: lot.itemName,
+    winnerId: lot.winner.memberId,
+    winnerName: lot.winner.memberName,
+    finalPrice: lot.winner.finalPrice,
+  };
+}
 
 /** Остаток времени лота: единое серверное время + локальный тик. */
 function useCountdown(endsAt: string | null, serverTime: string | null): string | null {
@@ -86,12 +119,15 @@ function errorMessage(error: unknown, fallback: string): string {
  * и формой ставки обновляется в реальном времени (#97). Глава/Админ
  * создаёт здесь лот вне ивента — «хранилище гильдии» (#137) — и в карточке
  * действующего лота начинает торги заново или отменяет лот (#386).
+ * «Завершённые» — общая вкладка ожидающих выдачи и завершённых лотов:
+ * Глава, Админ и Офицер отмечают факт передачи предмета (#388).
  */
 export function AuctionLots({
   viewerMemberId,
   viewerRole,
   canCreateLot = false,
   canDecideLot = false,
+  canConfirmHandoff = false,
 }: {
   viewerMemberId: string | null;
   viewerRole: CombatRole | null;
@@ -99,18 +135,28 @@ export function AuctionLots({
   canCreateLot?: boolean;
   /** Глава/Админ: «Начать заново» и «Отменить лот» в карточке действующего лота (#386). */
   canDecideLot?: boolean;
+  /** Глава/Админ/Офицер: «Отметить выдачу» у лота в ожидании выдачи (#388). */
+  canConfirmHandoff?: boolean;
 }) {
   const [status, setStatus] = useState<StatusTab>('OPEN');
   const [rows, setRows] = useState<AuctionListRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<AuctionListRow | null>(null);
   const [creating, setCreating] = useState(false);
+  // Ответы списков идут по вкладкам не по порядку: опоздавший ответ прежней
+  // вкладки не должен перетирать показанную (замечено в прогоне #388, когда
+  // медленные «Открытые» опустошали выбранные «Завершённые»).
+  const latestLoad = useRef(0);
 
   const load = useCallback(async (tab: StatusTab) => {
+    const seq = ++latestLoad.current;
     try {
-      setRows(await api<AuctionListRow[]>(`/auctions?status=${tab}`));
+      const fetched = await api<AuctionListRow[]>(`/auctions?status=${tab}`);
+      if (seq !== latestLoad.current) return;
+      setRows(fetched);
       setError(null);
     } catch {
+      if (seq !== latestLoad.current) return;
       setError('Не удалось загрузить лоты');
       setRows([]);
     }
@@ -127,6 +173,17 @@ export function AuctionLots({
     if (selected.status !== 'OPEN') return;
     void load(status);
   }, [selected, status, load]);
+
+  // Подтверждение выдачи из карточки списка: после ответа (или отказа —
+  // получатель мог смениться) список перечитывается.
+  const {
+    open: openHandoff,
+    busy: handoffBusy,
+    dialog: handoffDialog,
+  } = useLotHandoff({
+    onDone: () => void load(status),
+    onError: () => void load(status),
+  });
 
   return (
     <Card>
@@ -159,7 +216,16 @@ export function AuctionLots({
               <ul className="flex flex-col gap-3">
                 {rows.map((row) => (
                   <li key={row.id}>
-                    <LotCard row={row} onOpen={() => setSelected(row)} />
+                    <LotCard
+                      row={row}
+                      canConfirmHandoff={canConfirmHandoff}
+                      handoffBusy={handoffBusy}
+                      onOpen={() => setSelected(row)}
+                      onHandoff={() => {
+                        const target = handoffTargetOf(row);
+                        if (target) openHandoff(target);
+                      }}
+                    />
                   </li>
                 ))}
               </ul>
@@ -174,6 +240,7 @@ export function AuctionLots({
           viewerMemberId={viewerMemberId}
           viewerRole={viewerRole}
           canDecideLot={canDecideLot}
+          canConfirmHandoff={canConfirmHandoff}
           onChanged={() => void load(status)}
           onClose={() => setSelected(null)}
         />
@@ -182,23 +249,38 @@ export function AuctionLots({
       {creating && (
         <CreateLotDialog onClose={() => setCreating(false)} onCreated={() => void load(status)} />
       )}
+      {handoffDialog}
     </Card>
   );
 }
 
-function LotCard({ row, onOpen }: { row: AuctionListRow; onOpen: () => void }) {
+function LotCard({
+  row,
+  canConfirmHandoff = false,
+  handoffBusy = false,
+  onOpen,
+  onHandoff,
+}: {
+  row: AuctionListRow;
+  /** Глава/Админ/Офицер: «Отметить выдачу» у лота в ожидании (#388). */
+  canConfirmHandoff?: boolean;
+  handoffBusy?: boolean;
+  onOpen: () => void;
+  onHandoff: () => void;
+}) {
+  // Завершённый лот приглушён фоном, но остаётся читаемым (#388); ожидающий
+  // выдачи — обычная карточка: действие по нему ещё не сделано.
+  const frame = row.status === 'CLOSED' ? 'border-line bg-surface-muted' : 'border-(--border)';
   return (
     <div
       role="group"
       aria-label={`Лот ${row.itemName}`}
-      className="flex flex-wrap items-center justify-between gap-3 rounded border border-(--border) p-3"
+      className={`flex flex-wrap items-center justify-between gap-3 rounded border p-3 ${frame}`}
     >
       <div className="flex flex-col gap-1">
         <span className="font-medium">
           {row.itemName} {row.rarity && <Badge tone="neutral">{row.rarity}</Badge>}{' '}
-          <Badge tone={row.status === 'OPEN' ? 'accent' : 'neutral'}>
-            {LOT_STATUS_LABELS[row.status]}
-          </Badge>
+          <Badge tone={lotStatusTone(row.status)}>{LOT_STATUS_LABELS[row.status]}</Badge>
         </span>
         <Muted>
           Кому нужна: {formatTargetRoles(row.targetRoles)}
@@ -223,12 +305,20 @@ function LotCard({ row, onOpen }: { row: AuctionListRow; onOpen: () => void }) {
           ) : row.winner ? (
             <>
               <div className="tabular-nums">{row.winner.finalPrice} ДКП</div>
-              <Muted>получил {row.winner.memberName}</Muted>
+              <Muted>
+                {row.status === 'PENDING_HANDOFF' ? 'победитель' : 'получил'}{' '}
+                {row.winner.memberName}
+              </Muted>
             </>
           ) : (
             <Muted>{row.status === 'CANCELLED' ? 'отменён' : 'без победителя'}</Muted>
           )}
         </div>
+        {canConfirmHandoff && row.status === 'PENDING_HANDOFF' && row.winner && (
+          <Button disabled={handoffBusy} onClick={onHandoff}>
+            Отметить выдачу
+          </Button>
+        )}
         <Button onClick={onOpen}>Открыть</Button>
       </div>
     </div>
@@ -240,6 +330,7 @@ function LotModal({
   viewerMemberId,
   viewerRole: currentViewerRole,
   canDecideLot,
+  canConfirmHandoff,
   onChanged,
   onClose,
 }: {
@@ -248,6 +339,8 @@ function LotModal({
   viewerRole: CombatRole | null;
   /** Глава/Админ: «Начать заново» и «Отменить лот» для действующего лота (#386). */
   canDecideLot: boolean;
+  /** Глава/Админ/Офицер: «Отметить выдачу» у лота в ожидании выдачи (#388). */
+  canConfirmHandoff: boolean;
   /** Ручное действие изменило лот — список перечитывает родитель. */
   onChanged: () => void;
   onClose: () => void;
@@ -255,9 +348,11 @@ function LotModal({
   const { state, connection, rejoin } = useAuctionLot(row.id);
   const viewerRole = row.myCombatRole === undefined ? currentViewerRole : row.myCombatRole;
   /** Итог ручного действия до свежего среза сервера: карточка меняется сразу. */
-  const [applied, setApplied] = useState<{ lot: AuctionLotRow; bids: BidRow[] | null } | null>(
-    null,
-  );
+  const [applied, setApplied] = useState<{
+    lot: AuctionLotRow;
+    bids: BidRow[] | null;
+    winner: AuctionListRow['winner'];
+  } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // Срез сервера (подтверждение действия, ставка, закрытие) новее локального итога.
   useEffect(() => {
@@ -265,7 +360,9 @@ function LotModal({
   }, [state]);
   const lot = applied?.lot ?? state?.lot ?? null;
   const bids = applied?.bids ?? state?.bids ?? null;
-  const winner = state?.winner ?? null;
+  // Итог действия заменяет выдачу среза целиком: у действия без победителя
+  // (отмена, перезапуск) она пустая, пока не придёт свежий срез.
+  const winner = applied ? applied.winner : (state?.winner ?? null);
   const countdown = useCountdown(lot?.endsAt ?? null, state?.serverTime ?? null);
   const status = lot?.status ?? row.status;
 
@@ -277,12 +374,30 @@ function LotModal({
     onDone: async (kind: LotManageKind, result: LotManageResult) => {
       setNotice(describeLotManage(kind, result));
       // Ответ сервера применяется сразу; срез по подписке подтвердит его следом.
-      setApplied({ lot: result.lot, bids: kind === 'restart' ? [] : null });
+      setApplied({ lot: result.lot, bids: kind === 'restart' ? [] : null, winner: result.winner });
       onChanged();
       rejoin();
     },
     onError: () => {
       // Лот мог закрыться или отмениться раньше запроса — карточка перечитывается.
+      onChanged();
+      rejoin();
+    },
+  });
+  // Подтверждение передачи предмета — то же окно, что и в списке (#388).
+  const {
+    open: openHandoff,
+    busy: handoffBusy,
+    dialog: handoffDialog,
+  } = useLotHandoff({
+    onDone: (result) => {
+      setNotice(describeLotHandoff(result));
+      setApplied({ lot: result.lot, bids: null, winner: result.winner });
+      onChanged();
+      rejoin();
+    },
+    onError: () => {
+      // Победителя могли переназначить или выдать другим оператором раньше запроса.
       onChanged();
       rejoin();
     },
@@ -294,12 +409,24 @@ function LotModal({
       lotStatus: status,
       timerKind: row.timerKind,
     });
+  const startHandoff = () => {
+    // Получатель — из свежего среза лота; строка списка — до его прихода.
+    const current = winner ?? row.winner;
+    if (status !== 'PENDING_HANDOFF' || !current) return;
+    openHandoff({
+      lotId: row.id,
+      itemName: row.itemName,
+      winnerId: current.memberId,
+      winnerName: current.memberName,
+      finalPrice: current.finalPrice,
+    });
+  };
 
   return (
     <Modal title={`Лот: ${row.itemName}`} onClose={onClose} wide>
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge tone={status === 'OPEN' ? 'accent' : 'neutral'}>{LOT_STATUS_LABELS[status]}</Badge>
+          <Badge tone={lotStatusTone(status)}>{LOT_STATUS_LABELS[status]}</Badge>
           {row.rarity && <Badge tone="neutral">{row.rarity}</Badge>}
           <Badge tone={row.targetRoles.includes('ALL') ? 'neutral' : 'accent'}>
             Кому нужна: {formatTargetRoles(row.targetRoles)}
@@ -376,15 +503,51 @@ function LotModal({
               myMemberId={viewerMemberId}
             />
           </>
+        ) : status === 'PENDING_HANDOFF' ? (
+          !state && !applied ? (
+            <Muted>Загрузка результата…</Muted>
+          ) : winner ? (
+            <div className="flex flex-col gap-3">
+              <div>
+                Торги окончены: победитель <strong>{winner.memberName}</strong> за{' '}
+                <span className="tabular-nums">{winner.finalPrice} ДКП</span>
+                {winner.markupPct > 0 && ` (с наценкой ${winner.markupPct}%)`}
+                {winner.discountPct > 0 && ` (со скидкой ${winner.discountPct}%)`}. Ставки
+                прекращены, предмет ждёт выдачи.
+              </div>
+              {/* Отметить факт передачи — Главе/Админу/Офицеру (#388); сервер
+                  перепроверяет право и статус сам. */}
+              {canConfirmHandoff && (
+                <div>
+                  <Button disabled={handoffBusy} onClick={startHandoff}>
+                    Отметить выдачу
+                  </Button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <Muted>Загрузка результата…</Muted>
+          )
         ) : status === 'CLOSED' ? (
-          !state ? (
+          !state && !applied ? (
             <Muted>Загрузка результата…</Muted>
           ) : winner ? (
             <div>
-              Торги завершены: предмет получил <strong>{winner.memberName}</strong> за{' '}
-              <span className="tabular-nums">{winner.finalPrice} ДКП</span>
-              {winner.markupPct > 0 && ` (с наценкой ${winner.markupPct}%)`}
-              {winner.discountPct > 0 && ` (со скидкой ${winner.discountPct}%)`}.
+              {winner.handedOffAt ? (
+                <>
+                  Предмет получил <strong>{winner.memberName}</strong> за{' '}
+                  <span className="tabular-nums">{winner.finalPrice} ДКП</span>. Выдача подтверждена
+                  {winner.handedOffBy && ` — ${winner.handedOffBy}`}{' '}
+                  {formatTime(winner.handedOffAt)}.
+                </>
+              ) : (
+                <>
+                  Торги завершены: предмет получил <strong>{winner.memberName}</strong> за{' '}
+                  <span className="tabular-nums">{winner.finalPrice} ДКП</span>
+                  {winner.markupPct > 0 && ` (с наценкой ${winner.markupPct}%)`}
+                  {winner.discountPct > 0 && ` (со скидкой ${winner.discountPct}%)`}.
+                </>
+              )}
             </div>
           ) : (
             <div>Торги завершены без победителя — предмет остаётся в гильдии.</div>
@@ -449,6 +612,7 @@ function LotModal({
         </div>
 
         {manageDialog}
+        {handoffDialog}
       </div>
     </Modal>
   );
