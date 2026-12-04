@@ -1,18 +1,19 @@
 'use client';
-import { AUDIT_ENTITY_LABELS } from '@dkp/shared';
 
 import { useEffect, useState } from 'react';
-import { can, type AuditRow } from '@dkp/shared';
+import { AUDIT_ENTITY_LABELS, can, type AuditRow } from '@dkp/shared';
 import { useSession } from '../../components/session-context';
 import { api } from '../../lib/api';
+import { pageParams, usePagedQuery } from '../../lib/pagination';
 import {
-  Button,
   Card,
   ErrorText,
   Field,
   Input,
+  LoadError,
   Page,
   PageHeader,
+  Pagination,
   Select,
   AuditFeed,
 } from '../../components/ui';
@@ -22,18 +23,13 @@ export default function AuditPage() {
   const allowed =
     !!user &&
     can({ rank: user.rank, isAdmin: user.isAdmin, memberId: user.memberId }, 'members.view_roster');
-  const [entries, setEntries] = useState<AuditRow[]>([]);
-  const [total, setTotal] = useState(0);
   const [members, setMembers] = useState<Array<{ id: string; nickname: string }>>([]);
   const [limit, setLimit] = useState(50);
   const [actor, setActor] = useState('');
   const [entity, setEntity] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [offset, setOffset] = useState(0);
-  const [error, setError] = useState('');
   const [filterError, setFilterError] = useState('');
-  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!allowed) return;
@@ -50,42 +46,24 @@ export default function AuditPage() {
     };
   }, [allowed]);
 
-  useEffect(() => {
-    if (!allowed) return;
-    let active = true;
-    if (from && to && new Date(from) > new Date(to)) {
-      setError('Начало периода должно быть не позже конца');
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-    if (actor === '__system__') params.set('system', 'true');
-    else if (actor) params.set('actorMemberId', actor);
-    if (entity) params.set('entityType', entity);
-    if (from) params.set('from', new Date(from).toISOString());
-    if (to) params.set('to', new Date(to).toISOString());
-    api<{ entries: AuditRow[]; total: number }>(`/audit?${params}`)
-      .then((data) => {
-        if (active) {
-          setEntries(data.entries);
-          setTotal(data.total);
-          setError('');
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setEntries([]);
-          setError('Не удалось загрузить аудит-лог');
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [allowed, actor, entity, from, to, offset, limit]);
+  // Период задан неверно — запрос не отправляем, ошибка показывается у фильтров.
+  const periodInvalid = !!(from && to && new Date(from) > new Date(to));
+  // Страницы журнала (#389): общая навигация, смена фильтра или размера
+  // страницы открывает первую, повтор перезагружает ту же страницу.
+  const entries = usePagedQuery<AuditRow>({
+    url: (page) =>
+      allowed && !periodInvalid
+        ? `/audit?${pageParams(page, {
+            system: actor === '__system__' ? 'true' : null,
+            actorMemberId: actor && actor !== '__system__' ? actor : null,
+            entityType: entity || null,
+            from: from ? new Date(from).toISOString() : null,
+            to: to ? new Date(to).toISOString() : null,
+          })}`
+        : null,
+    limit,
+    resetKey: `${actor}|${entity}|${from}|${to}`,
+  });
 
   if (sessionLoading) return <Page>Загрузка…</Page>;
   if (!allowed)
@@ -106,13 +84,7 @@ export default function AuditPage() {
       <Card className="mb-4">
         <div className="flex flex-wrap gap-3">
           <Field label="Кто">
-            <Select
-              value={actor}
-              onChange={(e) => {
-                setActor(e.target.value);
-                setOffset(0);
-              }}
-            >
+            <Select value={actor} onChange={(e) => setActor(e.target.value)}>
               <option value="">Все авторы</option>
               <option value="__system__">Система</option>
               {members.map((member) => (
@@ -123,13 +95,7 @@ export default function AuditPage() {
             </Select>
           </Field>
           <Field label="Сущность">
-            <Select
-              value={entity}
-              onChange={(e) => {
-                setEntity(e.target.value);
-                setOffset(0);
-              }}
-            >
+            <Select value={entity} onChange={(e) => setEntity(e.target.value)}>
               <option value="">Все сущности</option>
               {Object.entries(AUDIT_ENTITY_LABELS).map(([value, label]) => (
                 <option key={value} value={value}>
@@ -139,13 +105,7 @@ export default function AuditPage() {
             </Select>
           </Field>
           <Field label="Записей на странице">
-            <Select
-              value={limit}
-              onChange={(e) => {
-                setLimit(Number(e.target.value));
-                setOffset(0);
-              }}
-            >
+            <Select value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
               {[10, 50, 100].map((size) => (
                 <option key={size} value={size}>
                   {size}
@@ -154,57 +114,36 @@ export default function AuditPage() {
             </Select>
           </Field>
           <Field label="С">
-            <Input
-              type="datetime-local"
-              value={from}
-              onChange={(e) => {
-                setFrom(e.target.value);
-                setOffset(0);
-              }}
-            />
+            <Input type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />
           </Field>
           <Field label="По">
-            <Input
-              type="datetime-local"
-              value={to}
-              onChange={(e) => {
-                setTo(e.target.value);
-                setOffset(0);
-              }}
-            />
+            <Input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />
           </Field>
         </div>
       </Card>
       {filterError && <ErrorText>{filterError}</ErrorText>}
-      {error && (
+      {/* Неверный период — только ошибка у фильтров: пустой журнал не показываем. */}
+      {periodInvalid ? (
         <div role="alert">
-          <ErrorText>{error}</ErrorText>
+          <ErrorText>Начало периода должно быть не позже конца</ErrorText>
         </div>
-      )}
-      {loading ? (
-        <p role="status">Загрузка журнала…</p>
       ) : (
-        !error && (
-          <Card>
-            {entries.length === 0 ? (
-              <p>Записей по выбранным фильтрам нет</p>
-            ) : (
-              <AuditFeed entries={entries} />
-            )}
-            <div className="mt-4 flex items-center gap-3">
-              <Button
-                disabled={offset === 0}
-                onClick={() => setOffset(Math.max(0, offset - limit))}
-              >
-                Назад
-              </Button>
-              <span>Страница {Math.floor(offset / limit) + 1}</span>
-              <Button disabled={offset + limit >= total} onClick={() => setOffset(offset + limit)}>
-                Далее
-              </Button>
-            </div>
-          </Card>
-        )
+        <Card id="audit-log" focusAnchor>
+          {entries.error ? (
+            <LoadError message="Не удалось загрузить аудит-лог" onRetry={entries.reload} />
+          ) : entries.loading ? (
+            <p role="status">Загрузка журнала…</p>
+          ) : (
+            <>
+              {entries.entries.length === 0 ? (
+                <p>Записей по выбранным фильтрам нет</p>
+              ) : (
+                <AuditFeed entries={entries.entries} />
+              )}
+              <Pagination {...entries.pagination} label="Аудит-лог" anchorId="audit-log" />
+            </>
+          )}
+        </Card>
       )}
     </Page>
   );

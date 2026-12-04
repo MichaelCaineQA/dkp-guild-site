@@ -109,6 +109,10 @@ it('показывает профиль, баланс и сохраняет св
   expect(await screen.findByText('Профиль: Алистер')).toBeDefined();
   expect(screen.getByText('75')).toBeDefined();
   expect(screen.getByText('Операций пока нет')).toBeDefined();
+  // Последние операции — вырезка: весь журнал игрока открывается ссылкой (#389).
+  expect(screen.getByRole('link', { name: 'Весь журнал игрока' }).getAttribute('href')).toBe(
+    '/dkp?memberId=m1',
+  );
   fireEvent.change(screen.getByLabelText('Роль'), { target: { value: 'HEALER' } });
   fireEvent.change(screen.getByLabelText('Комментарий'), {
     target: { value: 'Перешёл на лечение' },

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import AuditPage from './page';
 import { api } from '../../lib/api';
@@ -63,16 +63,62 @@ it('рядовой открывает личный журнал', async () => {
 it('показывает журнал, фильтрует и сбрасывает страницу при смене фильтра', async () => {
   render(<AuditPage />);
   expect(await screen.findByText('Комментарий: Назначен офицером')).toBeDefined();
-  fireEvent.click(screen.getByRole('button', { name: 'Далее' }));
+  const nav = screen.getByRole('navigation', { name: 'Страницы: Аудит-лог' });
+  expect(nav.textContent).toContain('1–50 из 100 · Страница 1 из 2');
+  expect((within(nav).getByRole('button', { name: 'Назад' }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+  fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
   await waitFor(() => expect(api).toHaveBeenCalledWith('/audit?limit=50&offset=50'));
+  // На время загрузки страницы навигация снимается — ищем заново.
+  const second = await screen.findByRole('navigation', { name: 'Страницы: Аудит-лог' });
+  expect(second.textContent).toContain('51–100 из 100 · Страница 2 из 2');
+  expect(
+    (within(second).getByRole('button', { name: 'Далее' }) as HTMLButtonElement).disabled,
+  ).toBe(true);
   fireEvent.change(screen.getByLabelText('Кто'), { target: { value: 'm1' } });
   await waitFor(() =>
     expect(api).toHaveBeenCalledWith('/audit?limit=50&offset=0&actorMemberId=m1'),
+  );
+  // фильтр сменился — открыта первая страница
+  await waitFor(() =>
+    expect(screen.getByRole('navigation', { name: 'Страницы: Аудит-лог' }).textContent).toContain(
+      '1–50 из 100 · Страница 1 из 2',
+    ),
   );
   fireEvent.change(screen.getByLabelText('Сущность'), { target: { value: 'Member' } });
   await waitFor(() =>
     expect(api).toHaveBeenCalledWith('/audit?limit=50&offset=0&actorMemberId=m1&entityType=Member'),
   );
+});
+
+it('ошибка загрузки перезагружается повтором; неверный период не отправляется (#389)', async () => {
+  let failed = true;
+  const base = vi.mocked(api).getMockImplementation()!;
+  vi.mocked(api).mockImplementation(async (path, init) => {
+    if (path.startsWith('/audit?') && failed) throw new Error('offline');
+    return base(path, init);
+  });
+  render(<AuditPage />);
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('Не удалось загрузить аудит-лог');
+  failed = false;
+  fireEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
+  expect(await screen.findByText('Комментарий: Назначен офицером')).toBeDefined();
+
+  // Конец периода раньше начала: ошибка у фильтров, запроса с этими датами нет.
+  const before = vi.mocked(api).mock.calls.length;
+  fireEvent.change(screen.getByLabelText('С'), { target: { value: '2026-11-07T12:00' } });
+  fireEvent.change(screen.getByLabelText('По'), { target: { value: '2026-11-01T12:00' } });
+  const invalidAlert = await screen.findByText('Начало периода должно быть не позже конца');
+  expect(invalidAlert.closest('[role="alert"]')).not.toBeNull();
+  expect(screen.queryByRole('navigation', { name: 'Страницы: Аудит-лог' })).toBeNull();
+  expect(
+    vi
+      .mocked(api)
+      .mock.calls.slice(before)
+      .map(([path]) => String(path)),
+  ).not.toEqual(expect.arrayContaining([expect.stringMatching(/^\/audit\?.*from=.*to=/)]));
 });
 
 it('показывает ошибку загрузки', async () => {

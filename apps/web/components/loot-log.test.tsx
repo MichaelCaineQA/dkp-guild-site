@@ -119,6 +119,62 @@ it('пустое состояние без фильтров и с фильтра
   expect(await screen.findByText('По этим фильтрам лута нет')).toBeDefined();
 });
 
+it('страницы — общей навигацией; смена фильтра открывает первую (#389)', async () => {
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path === '/members') return members;
+    if (path === '/events') return events;
+    if (path === '/items/options') return items;
+    return { entries: [row()], total: 120 };
+  });
+  render(<LootLog />);
+  const nav = await screen.findByRole('navigation', { name: 'Страницы: Лут-лог' });
+  expect(nav.textContent).toContain('1–50 из 120 · Страница 1 из 3');
+  expect((within(nav).getByRole('button', { name: 'Назад' }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+
+  fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+  await waitFor(() =>
+    expect(api).toHaveBeenLastCalledWith('/auctions/loot-log?limit=50&offset=50'),
+  );
+  // На время загрузки страницы навигация снимается — ищем заново.
+  const second = await screen.findByRole('navigation', { name: 'Страницы: Лут-лог' });
+  expect(second.textContent).toContain('51–100 из 120 · Страница 2 из 3');
+
+  fireEvent.change(screen.getByLabelText('Фильтр по игроку'), { target: { value: 'm-2' } });
+  await waitFor(() =>
+    expect(api).toHaveBeenLastCalledWith('/auctions/loot-log?limit=50&offset=0&memberId=m-2'),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole('navigation', { name: 'Страницы: Лут-лог' }).textContent).toContain(
+      'Страница 1 из 3',
+    ),
+  );
+});
+
+it('ошибка загрузки — сообщение и повтор той же страницы (#389)', async () => {
+  let fail = true;
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path === '/members') return members;
+    if (path === '/events') return events;
+    if (path === '/items/options') return items;
+    if (fail) throw new Error('offline');
+    return { entries: [row()], total: 1 };
+  });
+  render(<LootLog />);
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toContain('Не удалось загрузить лут-лог');
+  expect(screen.queryByRole('table')).toBeNull();
+
+  fail = false;
+  fireEvent.click(within(alert).getByRole('button', { name: 'Повторить' }));
+  expect(await screen.findByRole('cell', { name: /Клинок зари/ })).toBeDefined();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('navigation', { name: 'Страницы: Лут-лог' }).textContent).toContain(
+    '1–1 из 1 · Страница 1 из 1',
+  );
+});
+
 it('«Когда» — момент передачи; ожидающий выдачи лот помечен (#388)', async () => {
   const when = (iso: string) =>
     new Date(iso).toLocaleString('ru-RU', {

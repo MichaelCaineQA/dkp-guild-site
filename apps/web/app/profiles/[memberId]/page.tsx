@@ -459,7 +459,7 @@ export default function ProfilePage() {
           </Card>
         )}
         <ProfileLoot loot={profile.loot} total={profile.lootTotal} memberId={profile.id} />
-        <ProfileHistory entries={profile.recentEntries} />
+        <ProfileHistory entries={profile.recentEntries} memberId={profile.id} />
       </Stack>
     </Page>
   );

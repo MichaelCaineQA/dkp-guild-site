@@ -1,15 +1,27 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   isLootAwaitingHandoff,
   lootHandoffAt,
   type ItemOption,
-  type LootLogPage,
   type LootLogRow,
 } from '@dkp/shared';
 import { api } from '../lib/api';
-import { Badge, Button, Card, ErrorText, Field, Muted, SectionTitle, Select, Table } from './ui';
+import { pageParams, usePagedQuery } from '../lib/pagination';
+import {
+  Badge,
+  Button,
+  Card,
+  ErrorText,
+  Field,
+  LoadError,
+  Muted,
+  Pagination,
+  SectionTitle,
+  Select,
+  Table,
+} from './ui';
 
 interface MemberRow {
   id: string;
@@ -45,17 +57,14 @@ function initialMemberFilter(): string {
  * и предмету работают по одному и в сочетании.
  */
 export function LootLog({ initialMember = initialMemberFilter() }: { initialMember?: string }) {
-  const [page, setPage] = useState<LootLogPage | null>(null);
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [events, setEvents] = useState<EventOption[]>([]);
   const [items, setItems] = useState<ItemOption[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [filtersError, setFiltersError] = useState<string | null>(null);
 
   const [memberFilter, setMemberFilter] = useState(initialMember);
   const [eventFilter, setEventFilter] = useState('');
   const [itemFilter, setItemFilter] = useState('');
-  const [offset, setOffset] = useState(0);
-  const LIMIT = 50;
 
   useEffect(() => {
     void Promise.all([
@@ -71,48 +80,43 @@ export function LootLog({ initialMember = initialMemberFilter() }: { initialMemb
         setEvents(eventsData);
         setItems(itemsData);
       })
-      .catch(() => setError('Не удалось загрузить данные для фильтров'));
+      .catch(() => setFiltersError('Не удалось загрузить данные для фильтров'));
   }, []);
 
-  const load = useCallback(async () => {
-    try {
-      const params = new URLSearchParams({ limit: String(LIMIT), offset: String(offset) });
-      if (memberFilter) params.set('memberId', memberFilter);
-      if (eventFilter) params.set('eventId', eventFilter);
-      if (itemFilter) params.set('itemId', itemFilter);
-      setPage(await api<LootLogPage>(`/auctions/loot-log?${params}`));
-      setError(null);
-    } catch {
-      setError('Не удалось загрузить лут-лог');
-      setPage({ entries: [], total: 0 });
-    }
-  }, [memberFilter, eventFilter, itemFilter, offset]);
+  // Страницы лут-лога (#389): общая навигация, смена фильтра открывает первую.
+  const rows = usePagedQuery<LootLogRow>({
+    url: (page) =>
+      `/auctions/loot-log?${pageParams(page, {
+        memberId: memberFilter || null,
+        eventId: eventFilter || null,
+        itemId: itemFilter || null,
+      })}`,
+    limit: 50,
+    resetKey: `${memberFilter}|${eventFilter}|${itemFilter}`,
+  });
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  function changeFilters(memberId: string, eventId: string, itemId: string) {
+    setMemberFilter(memberId);
+    setEventFilter(eventId);
+    setItemFilter(itemId);
+  }
 
-  const rows = page?.entries ?? [];
-  const total = page?.total ?? 0;
   const hasFilters = !!(memberFilter || eventFilter || itemFilter);
 
   return (
-    <Card>
+    <Card id="loot-log" focusAnchor>
       <SectionTitle>Лут-лог</SectionTitle>
       <p className="mb-3 text-sm text-secondary">
         Кто что взял и за сколько. Стоимость — фактическая запись журнала ДКП; исправления не
         переписывают журнал.
       </p>
-      {error && <ErrorText>{error}</ErrorText>}
+      {filtersError && <ErrorText>{filtersError}</ErrorText>}
 
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <Field label="Игрок:">
           <Select
             value={memberFilter}
-            onChange={(e) => {
-              setMemberFilter(e.target.value);
-              setOffset(0);
-            }}
+            onChange={(e) => changeFilters(e.target.value, eventFilter, itemFilter)}
             aria-label="Фильтр по игроку"
           >
             <option value="">все</option>
@@ -126,10 +130,7 @@ export function LootLog({ initialMember = initialMemberFilter() }: { initialMemb
         <Field label="Событие:">
           <Select
             value={eventFilter}
-            onChange={(e) => {
-              setEventFilter(e.target.value);
-              setOffset(0);
-            }}
+            onChange={(e) => changeFilters(memberFilter, e.target.value, itemFilter)}
             aria-label="Фильтр по событию"
           >
             <option value="">все</option>
@@ -143,10 +144,7 @@ export function LootLog({ initialMember = initialMemberFilter() }: { initialMemb
         <Field label="Предмет:">
           <Select
             value={itemFilter}
-            onChange={(e) => {
-              setItemFilter(e.target.value);
-              setOffset(0);
-            }}
+            onChange={(e) => changeFilters(memberFilter, eventFilter, e.target.value)}
             aria-label="Фильтр по предмету"
           >
             <option value="">все</option>
@@ -157,60 +155,45 @@ export function LootLog({ initialMember = initialMemberFilter() }: { initialMemb
             ))}
           </Select>
         </Field>
-        {hasFilters && (
-          <Button
-            onClick={() => {
-              setMemberFilter('');
-              setEventFilter('');
-              setItemFilter('');
-              setOffset(0);
-            }}
-          >
-            Сбросить
-          </Button>
-        )}
-        {page && (
-          <>
-            <Muted>
-              {total === 0 ? 0 : offset + 1}–{Math.min(offset + LIMIT, total)} из {total}
-            </Muted>
-            <Button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - LIMIT))}>
-              ←
-            </Button>
-            <Button disabled={offset + LIMIT >= total} onClick={() => setOffset(offset + LIMIT)}>
-              →
-            </Button>
-          </>
-        )}
+        {hasFilters && <Button onClick={() => changeFilters('', '', '')}>Сбросить</Button>}
       </div>
 
-      <Table>
-        <thead>
-          <tr>
-            <Table.Th>Когда</Table.Th>
-            <Table.Th>Предмет</Table.Th>
-            <Table.Th>Получатель</Table.Th>
-            <Table.Th>Событие</Table.Th>
-            <Table.Th>Стоимость</Table.Th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <LootRow key={row.awardId} row={row} />
-          ))}
-          {rows.length === 0 && (
-            <tr>
-              <Table.Td colSpan={5}>
-                <Muted>
-                  {hasFilters
-                    ? 'По этим фильтрам лута нет'
-                    : 'Лута пока нет — выдачи появятся после завершения лотов'}
-                </Muted>
-              </Table.Td>
-            </tr>
-          )}
-        </tbody>
-      </Table>
+      {rows.error ? (
+        <LoadError message="Не удалось загрузить лут-лог" onRetry={rows.reload} />
+      ) : rows.loading ? (
+        <p role="status">Загрузка лут-лога…</p>
+      ) : (
+        <>
+          <Table>
+            <thead>
+              <tr>
+                <Table.Th>Когда</Table.Th>
+                <Table.Th>Предмет</Table.Th>
+                <Table.Th>Получатель</Table.Th>
+                <Table.Th>Событие</Table.Th>
+                <Table.Th>Стоимость</Table.Th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.entries.map((row) => (
+                <LootRow key={row.awardId} row={row} />
+              ))}
+              {rows.entries.length === 0 && (
+                <tr>
+                  <Table.Td colSpan={5}>
+                    <Muted>
+                      {hasFilters
+                        ? 'По этим фильтрам лута нет'
+                        : 'Лута пока нет — выдачи появятся после завершения лотов'}
+                    </Muted>
+                  </Table.Td>
+                </tr>
+              )}
+            </tbody>
+          </Table>
+          <Pagination {...rows.pagination} label="Лут-лог" anchorId="loot-log" />
+        </>
+      )}
     </Card>
   );
 }

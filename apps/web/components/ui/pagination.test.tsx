@@ -80,23 +80,6 @@ describe('Pagination', () => {
     fireEvent.click(next);
     expect(document.activeElement).toBe(document.getElementById('lots'));
   });
-
-  it('выбор размера страницы вызывает onLimitChange', () => {
-    const onLimitChange = vi.fn();
-    render(
-      <Pagination
-        offset={0}
-        limit={50}
-        total={100}
-        onChange={() => {}}
-        label="Аудит"
-        pageSizeOptions={[10, 50, 100]}
-        onLimitChange={onLimitChange}
-      />,
-    );
-    fireEvent.change(screen.getByLabelText('Записей на странице'), { target: { value: '10' } });
-    expect(onLimitChange).toHaveBeenCalledWith(10);
-  });
 });
 
 describe('LoadError', () => {

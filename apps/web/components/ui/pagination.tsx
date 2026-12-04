@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { pageCount, pageRange } from '@dkp/shared';
-import { Button, Field, Select } from './controls';
+import { Button } from './controls';
 import { ErrorText } from './layout';
 
 /**
@@ -19,9 +19,6 @@ export interface PaginationProps {
   onChange: (offset: number) => void;
   /** Название списка: навигация объявляется как «Страницы: <список>». */
   label: string;
-  /** Вариант с выбором размера страницы (аудит: 10 / 50 / 100 — план 2.9). */
-  pageSizeOptions?: readonly number[];
-  onLimitChange?: (limit: number) => void;
   /** Не показывать навигацию, когда всё помещается на одну страницу. */
   hideOnSinglePage?: boolean;
   /**
@@ -39,8 +36,6 @@ export function Pagination({
   total,
   onChange,
   label,
-  pageSizeOptions,
-  onLimitChange,
   hideOnSinglePage = false,
   anchorId,
   disabled = false,
@@ -64,17 +59,6 @@ export function Pagination({
           : `${from}–${to} из ${total} · Страница ${Math.floor(offset / limit) + 1} из ${pages}`}
       </span>
       <div className="flex flex-wrap items-center gap-3">
-        {pageSizeOptions && onLimitChange && (
-          <Field label="Записей на странице">
-            <Select value={limit} onChange={(event) => onLimitChange(Number(event.target.value))}>
-              {pageSizeOptions.map((size) => (
-                <option key={size} value={size}>
-                  {size}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
         <Button
           disabled={disabled || offset === 0}
           onClick={() => move(Math.max(0, offset - limit))}
