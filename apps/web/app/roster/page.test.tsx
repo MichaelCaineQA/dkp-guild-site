@@ -442,4 +442,87 @@ describe('RosterPage', () => {
         .map((button) => button.getAttribute('aria-label') ?? button.textContent),
     ).toEqual(['Закрыть окно', 'Закрыть']);
   });
+
+  describe('страницы состава (#389)', () => {
+    const many = Array.from({ length: 45 }, (_, index) => ({
+      id: `m${index}`,
+      nickname: `Игрок ${String(index).padStart(2, '0')}`,
+      rank: 'MEMBER',
+      combatRole: null,
+      weapons: [],
+      discord: null,
+    }));
+    const nav = () => screen.getByRole('navigation', { name: 'Страницы: Состав гильдии' });
+    const move = (name: 'Назад' | 'Далее') => within(nav()).getByRole('button', { name });
+
+    it('листает по 20 без пропусков; на границах кнопки недоступны, фокус возвращается к списку', async () => {
+      mockRoster(many);
+      render(<RosterPage />);
+
+      expect(await screen.findByText('Игрок 00')).toBeDefined();
+      expect(screen.queryByText('Игрок 20')).toBeNull();
+      expect(nav().textContent).toContain('1–20 из 45 · Страница 1 из 3');
+      expect(move('Назад')).toHaveProperty('disabled', true);
+
+      fireEvent.click(move('Далее'));
+
+      expect(await screen.findByText('Игрок 20')).toBeDefined();
+      expect(screen.queryByText('Игрок 00')).toBeNull();
+      expect(screen.queryByText('Игрок 40')).toBeNull();
+      expect(document.activeElement).toBe(document.getElementById('roster-members'));
+
+      fireEvent.click(move('Далее'));
+
+      expect(await screen.findByText('Игрок 40')).toBeDefined();
+      expect(nav().textContent).toContain('41–45 из 45 · Страница 3 из 3');
+      expect(move('Далее')).toHaveProperty('disabled', true);
+      expect(move('Назад')).toHaveProperty('disabled', false);
+    });
+
+    it('смена серверного фильтра открывает первую страницу', async () => {
+      mockRoster(many);
+      render(<RosterPage />);
+      await screen.findByText('Игрок 00');
+      fireEvent.click(move('Далее'));
+      await screen.findByText('Игрок 20');
+      fireEvent.click(move('Далее'));
+      expect(await screen.findByText('Игрок 40')).toBeDefined();
+
+      fireEvent.change(screen.getByLabelText('Ранг:'), { target: { value: 'OFFICER' } });
+
+      await waitFor(() => expect(api).toHaveBeenCalledWith('/members?rank=OFFICER'));
+      expect(await screen.findByText('Игрок 00')).toBeDefined();
+      expect(screen.queryByText('Игрок 40')).toBeNull();
+      expect(nav().textContent).toContain('Страница 1 из 3');
+    });
+
+    it('смена сортировки открывает первую страницу', async () => {
+      mockRoster(many);
+      render(<RosterPage />);
+      await screen.findByText('Игрок 00');
+      fireEvent.click(move('Далее'));
+      await screen.findByText('Игрок 20');
+      fireEvent.click(move('Далее'));
+      await screen.findByText('Игрок 40');
+
+      fireEvent.click(screen.getByRole('columnheader', { name: /Ник/ }));
+
+      expect(await screen.findByText('Игрок 00')).toBeDefined();
+      expect(screen.queryByText('Игрок 44')).toBeNull();
+      expect(nav().textContent).toContain('Страница 1 из 3');
+
+      fireEvent.click(screen.getByRole('columnheader', { name: /Ник/ }));
+
+      expect(await screen.findByText('Игрок 44')).toBeDefined();
+      expect(screen.queryByText('Игрок 00')).toBeNull();
+      expect(nav().textContent).toContain('Страница 1 из 3');
+    });
+
+    it('список на одну страницу — без навигации', async () => {
+      mockRoster();
+      render(<RosterPage />);
+      expect(await screen.findByText('Alpha')).toBeDefined();
+      expect(screen.queryByRole('navigation', { name: 'Страницы: Состав гильдии' })).toBeNull();
+    });
+  });
 });

@@ -18,6 +18,7 @@ import {
 } from '@dkp/shared';
 import { useSession } from '../../components/session-context';
 import { api } from '../../lib/api';
+import { useClientPage } from '../../lib/pagination';
 import { createRequestId } from '../../lib/request-id';
 import {
   Badge,
@@ -32,6 +33,7 @@ import {
   Notice,
   Page,
   PageHeader,
+  Pagination,
   Select,
   Table,
 } from '../../components/ui';
@@ -87,8 +89,6 @@ export default function RosterPage() {
   // Сортировка столбцов + пагинация (ревью владельца, п.9)
   const [sortKey, setSortKey] = useState<keyof RosterRow | 'kp' | 'pack' | null>(null);
   const [sortAsc, setSortAsc] = useState(true);
-  const [pageOffset, setPageOffset] = useState(0);
-  const PAGE_SIZE = 20;
 
   const RANK_ORDER_UI: Record<string, number> = {
     GUILD_LEADER: 3,
@@ -134,6 +134,21 @@ export default function RosterPage() {
     });
   }, [rows, sortKey, sortAsc, orgMembers, kpFilter, packFilter]);
 
+  // Страницы — по отфильтрованному и отсортированному списку; смена любого
+  // фильтра или сортировки открывает первую (#389).
+  const page = useClientPage(sortedRows, {
+    resetKey: [
+      kpFilter,
+      packFilter,
+      rankFilter,
+      roleFilter,
+      weaponFilter,
+      availableNow,
+      sortKey ?? '',
+      sortAsc,
+    ].join('|'),
+  });
+
   function toggleSort(key: keyof RosterRow | 'kp' | 'pack') {
     if (sortKey === key) {
       setSortAsc((v) => !v);
@@ -141,7 +156,6 @@ export default function RosterPage() {
       setSortKey(key);
       setSortAsc(true);
     }
-    setPageOffset(0);
   }
 
   function sortIndicator(key: keyof RosterRow | 'kp' | 'pack') {
@@ -290,7 +304,6 @@ export default function RosterPage() {
               onChange={(e) => {
                 setKpFilter(e.target.value);
                 setPackFilter('');
-                setPageOffset(0);
               }}
             >
               <option value="">все КП</option>
@@ -306,7 +319,6 @@ export default function RosterPage() {
               value={packFilter}
               onChange={(e) => {
                 setPackFilter(e.target.value);
-                setPageOffset(0);
               }}
             >
               <option value="">все паки</option>
@@ -325,7 +337,6 @@ export default function RosterPage() {
               value={rankFilter}
               onChange={(e) => {
                 setRankFilter(e.target.value as Rank | '');
-                setPageOffset(0);
               }}
             >
               <option value="">все ранги</option>
@@ -341,7 +352,6 @@ export default function RosterPage() {
               value={roleFilter}
               onChange={(e) => {
                 setRoleFilter(e.target.value as CombatRole | '');
-                setPageOffset(0);
               }}
             >
               <option value="">все роли</option>
@@ -357,7 +367,6 @@ export default function RosterPage() {
               value={weaponFilter}
               onChange={(event) => {
                 setWeaponFilter(event.target.value as Weapon | '');
-                setPageOffset(0);
               }}
             >
               <option value="">все оружия</option>
@@ -374,7 +383,6 @@ export default function RosterPage() {
               checked={availableNow}
               onChange={(event) => {
                 setAvailableNow(event.target.checked);
-                setPageOffset(0);
               }}
             />{' '}
             Свободен сейчас
@@ -385,7 +393,7 @@ export default function RosterPage() {
 
       {error && <ErrorText>{error}</ErrorText>}
 
-      <Card className="p-0">
+      <Card className="p-0" id="roster-members" focusAnchor>
         <Table className="p-5">
           <thead>
             <tr>
@@ -429,7 +437,7 @@ export default function RosterPage() {
             </tr>
           </thead>
           <tbody>
-            {sortedRows.slice(pageOffset, pageOffset + PAGE_SIZE).map((row) => {
+            {page.rows.map((row) => {
               const orgMember = orgMembers.find((item) => item.id === row.id);
               const canTransfer = transferGroups(row.id).length > 0;
               return (
@@ -532,26 +540,9 @@ export default function RosterPage() {
             )}
           </tbody>
         </Table>
-        {sortedRows.length > PAGE_SIZE && (
-          <div className="flex items-center justify-between border-t border-line p-3 text-sm">
-            <Muted>
-              {pageOffset + 1}–{Math.min(pageOffset + PAGE_SIZE, sortedRows.length)} из{' '}
-              {sortedRows.length}
-            </Muted>
-            <span className="flex gap-2">
-              <Button
-                disabled={pageOffset === 0}
-                onClick={() => setPageOffset(Math.max(0, pageOffset - PAGE_SIZE))}
-              >
-                ←
-              </Button>
-              <Button
-                disabled={pageOffset + PAGE_SIZE >= sortedRows.length}
-                onClick={() => setPageOffset(pageOffset + PAGE_SIZE)}
-              >
-                →
-              </Button>
-            </span>
+        {sortedRows.length > page.limit && (
+          <div className="border-t border-line px-3 pb-3">
+            <Pagination {...page.pagination} label="Состав гильдии" anchorId="roster-members" />
           </div>
         )}
       </Card>

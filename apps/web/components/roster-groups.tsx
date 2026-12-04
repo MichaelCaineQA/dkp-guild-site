@@ -12,8 +12,20 @@ import {
   type SessionUser,
 } from '@dkp/shared';
 import { api, API_URL_VALUE } from '../lib/api';
+import { useClientPage } from '../lib/pagination';
 import { Avatar } from './avatar';
-import { Button, Card, ErrorText, Field, Input, Modal, Muted, Select, Table } from './ui';
+import {
+  Button,
+  Card,
+  ErrorText,
+  Field,
+  Input,
+  Modal,
+  Muted,
+  Pagination,
+  Select,
+  Table,
+} from './ui';
 
 type Pack = { id: string; name: string; kpId: string; leaderId: string | null };
 type Group = { id: string; name: string; leaderId: string | null; packs: Pack[] };
@@ -201,6 +213,8 @@ export function RosterGroups({ user, mode }: { user: SessionUser; mode: 'kp' | '
         a.id.localeCompare(b.id),
     );
   }, [data, mode, selectedId]);
+  // участники группы листаются по страницам; смена группы открывает первую (#389)
+  const page = useClientPage(members, { resetKey: `${mode}:${selectedId}` });
   const isGuildManager = can(user, 'members.manage');
   const selectedGroupKp =
     mode === 'kp' ? selectedKp : data?.groups.find((group) => group.id === selectedPack?.kpId);
@@ -328,7 +342,7 @@ export function RosterGroups({ user, mode }: { user: SessionUser; mode: 'kp' | '
         <Muted>Выберите {mode === 'kp' ? 'КП' : 'пак'}, чтобы увидеть участников</Muted>
       )}
       {!loading && !error && selectedId && (
-        <Card className="p-0">
+        <Card className="p-0" id="roster-group-members" focusAnchor>
           <Table className="p-5">
             <thead>
               <tr>
@@ -341,7 +355,7 @@ export function RosterGroups({ user, mode }: { user: SessionUser; mode: 'kp' | '
               </tr>
             </thead>
             <tbody>
-              {members.map((member) => (
+              {page.rows.map((member) => (
                 <Table.Row key={member.id}>
                   <Table.Td className="font-medium">
                     <div className="flex items-center gap-2">
@@ -401,6 +415,15 @@ export function RosterGroups({ user, mode }: { user: SessionUser; mode: 'kp' | '
               )}
             </tbody>
           </Table>
+          {members.length > page.limit && (
+            <div className="border-t border-line px-5 pb-5">
+              <Pagination
+                {...page.pagination}
+                label={mode === 'kp' ? 'Участники КП' : 'Участники пака'}
+                anchorId="roster-group-members"
+              />
+            </div>
+          )}
         </Card>
       )}
 

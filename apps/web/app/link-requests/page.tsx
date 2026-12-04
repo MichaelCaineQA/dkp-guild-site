@@ -5,16 +5,19 @@ import { can, COMBAT_ROLE_LABELS, formatWeapons, type CombatRole, type Weapon } 
 import { useSession } from '../../components/session-context';
 import { ScreenshotLinks } from '../../components/onboarding';
 import { api } from '../../lib/api';
+import { useClientPage } from '../../lib/pagination';
 import {
   RosterTabs,
   TextLink,
   Button,
   Card,
   ErrorText,
+  LoadError,
   Muted,
   Notice,
   Page,
   PageHeader,
+  Pagination,
   Table,
 } from '../../components/ui';
 
@@ -34,15 +37,22 @@ export default function LinkRequestsPage() {
   const { user, loading: sessionLoading } = useSession();
   const [requests, setRequests] = useState<LinkRequest[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const canReview = !!user && can(user, 'link_requests.review');
+  // очередь невелика — страницы режут уже загруженный список (#389); после
+  // принятия заявки на последней странице остаётся существующая страница
+  const page = useClientPage(requests);
 
   const load = useCallback(async () => {
     try {
       setRequests(await api<LinkRequest[]>('/auth/link-requests'));
-      setError(null);
+      setLoadFailed(false);
     } catch {
-      setError('Не удалось загрузить заявки');
+      setLoadFailed(true);
+    } finally {
+      setLoaded(true);
     }
   }, []);
 
@@ -93,57 +103,71 @@ export default function LinkRequestsPage() {
         current="requests"
       />
       {error && <ErrorText>{error}</ErrorText>}
-      <Card className="p-0">
-        <Table className="p-5">
-          <thead>
-            <tr>
-              <Table.Th>Discord</Table.Th>
-              <Table.Th>Игровой ник</Table.Th>
-              <Table.Th>Роль</Table.Th>
-              <Table.Th>Класс (оружия)</Table.Th>
-              <Table.Th>GS и скриншоты</Table.Th>
-              <Table.Th>Подана</Table.Th>
-              <Table.Th>Действия</Table.Th>
-            </tr>
-          </thead>
-          <tbody>
-            {requests.map((request) => (
-              <tr key={request.id}>
-                <Table.Td>{request.user.username}</Table.Td>
-                <Table.Td className="font-medium">
-                  <TextLink href={`/applications/${request.id}`}>{request.nickname}</TextLink>
-                </Table.Td>
-                <Table.Td>
-                  {request.combatRole ? COMBAT_ROLE_LABELS[request.combatRole] : 'Не указана'}
-                </Table.Td>
-                <Table.Td>{formatWeapons(request.weapons ?? [])}</Table.Td>
-                <Table.Td>
-                  {request.gearScore ?? 'Не указан'}
-                  <ScreenshotLinks ids={request.screenshotIds ?? []} />
-                </Table.Td>
-                <Table.Td>{new Date(request.createdAt).toLocaleString('ru-RU')}</Table.Td>
-                <Table.Td>
-                  <span className="flex gap-2">
-                    <Button
-                      disabled={busyId === request.id}
-                      onClick={() => resolve(request.id, 'approve')}
-                    >
-                      Принять в гильдию
-                    </Button>
-                  </span>
-                </Table.Td>
-              </tr>
-            ))}
-            {requests.length === 0 && (
+      {loadFailed && <LoadError message="Не удалось загрузить заявки" onRetry={load} />}
+      {!loaded ? (
+        <p role="status">Загрузка…</p>
+      ) : loadFailed ? null : (
+        <Card className="p-0" id="link-requests" focusAnchor>
+          <Table className="p-5">
+            <thead>
               <tr>
-                <Table.Td colSpan={7}>
-                  <Muted>Новых заявок нет</Muted>
-                </Table.Td>
+                <Table.Th>Discord</Table.Th>
+                <Table.Th>Игровой ник</Table.Th>
+                <Table.Th>Роль</Table.Th>
+                <Table.Th>Класс (оружия)</Table.Th>
+                <Table.Th>GS и скриншоты</Table.Th>
+                <Table.Th>Подана</Table.Th>
+                <Table.Th>Действия</Table.Th>
               </tr>
-            )}
-          </tbody>
-        </Table>
-      </Card>
+            </thead>
+            <tbody>
+              {page.rows.map((request) => (
+                <tr key={request.id}>
+                  <Table.Td>{request.user.username}</Table.Td>
+                  <Table.Td className="font-medium">
+                    <TextLink href={`/applications/${request.id}`}>{request.nickname}</TextLink>
+                  </Table.Td>
+                  <Table.Td>
+                    {request.combatRole ? COMBAT_ROLE_LABELS[request.combatRole] : 'Не указана'}
+                  </Table.Td>
+                  <Table.Td>{formatWeapons(request.weapons ?? [])}</Table.Td>
+                  <Table.Td>
+                    {request.gearScore ?? 'Не указан'}
+                    <ScreenshotLinks ids={request.screenshotIds ?? []} />
+                  </Table.Td>
+                  <Table.Td>{new Date(request.createdAt).toLocaleString('ru-RU')}</Table.Td>
+                  <Table.Td>
+                    <span className="flex gap-2">
+                      <Button
+                        disabled={busyId === request.id}
+                        onClick={() => resolve(request.id, 'approve')}
+                      >
+                        Принять в гильдию
+                      </Button>
+                    </span>
+                  </Table.Td>
+                </tr>
+              ))}
+              {requests.length === 0 && (
+                <tr>
+                  <Table.Td colSpan={7}>
+                    <Muted>Новых заявок нет</Muted>
+                  </Table.Td>
+                </tr>
+              )}
+            </tbody>
+          </Table>
+          {requests.length > page.limit && (
+            <div className="border-t border-line px-5 pb-5">
+              <Pagination
+                {...page.pagination}
+                label="Заявки на вступление"
+                anchorId="link-requests"
+              />
+            </div>
+          )}
+        </Card>
+      )}
     </Page>
   );
 }
