@@ -46,6 +46,13 @@ it('подсказывает, что один канал подходит для
   ).toBeDefined();
 });
 
+it('канал лотов подписан «Лоты аукциона» — в нём и анонс нового лота, и итоги (#390)', async () => {
+  vi.mocked(api).mockResolvedValue({ configured: true, channels: emptyChannels });
+  render(<DiscordSettings />);
+  expect(await screen.findByLabelText('Лоты аукциона')).toBeDefined();
+  expect(screen.queryByLabelText('Итоги лотов')).toBeNull();
+});
+
 it('показывает ошибку Discord и сохраняет введённый канал', async () => {
   vi.mocked(api)
     .mockResolvedValueOnce({

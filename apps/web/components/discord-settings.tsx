@@ -11,7 +11,7 @@ const labels: Record<Kind, string> = {
   announcements: 'Анонсы ивентов',
   reminders: 'Напоминания',
   absences: 'Заявки об отсутствии',
-  lots: 'Итоги лотов',
+  lots: 'Лоты аукциона',
 };
 const NO_CHANNELS: Channels = {
   announcements: null,

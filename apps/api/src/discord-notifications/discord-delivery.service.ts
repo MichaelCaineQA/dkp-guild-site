@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { renderEventAnnouncement } from './render-event-announcement';
 import { renderEventReminder } from './render-event-reminder';
 import { renderAbsenceNotification } from './render-absence-notification';
+import { LOT_NOTIFICATION_KINDS } from './lot-result-notifications';
 
 @Injectable()
 export class DiscordDeliveryService implements OnModuleInit, OnModuleDestroy {
@@ -93,9 +94,10 @@ export class DiscordDeliveryService implements OnModuleInit, OnModuleDestroy {
             content = absence.content;
             channelId = absence.channelId;
           }
-          // Итог торгов и факт передачи предмета (#388) идут в канал лотов
-          // текущей настройки и ждут отправки предыдущего сообщения лота.
-          if (item.kind === 'LOT_RESULT' || item.kind === 'LOT_HANDOFF') {
+          // Анонс нового лота (#390), итог торгов и факт передачи предмета (#388)
+          // идут в канал лотов текущей настройки и ждут отправки предыдущего
+          // сообщения лота.
+          if ((LOT_NOTIFICATION_KINDS as readonly string[]).includes(item.kind)) {
             await tx.$queryRaw`SELECT key FROM "Setting" WHERE key = 'discord.channels' FOR SHARE`;
             const setting = await tx.setting.findUnique({ where: { key: 'discord.channels' } });
             const value = setting?.value;

@@ -32,6 +32,8 @@ import type { AuditWriter } from '../members/members.service';
 import { snapshotBidderProfiles, type BidderProfilesDb } from './bidder-profiles';
 import { bidderProfileAtCreation, type BidderProfiles } from '@dkp/shared';
 import { serializable } from '../prisma/serializable';
+import { enqueueLotCreated } from '../discord-notifications/lot-result-notifications';
+import type { Prisma } from '@prisma/client';
 
 interface StoredBid {
   id: string;
@@ -347,6 +349,11 @@ export class AuctionsService {
         }, анти-снайп ${input.antiSnipeSec} сек (продление ${antiSnipeExtendSec} сек), ` +
         `наценка ${settings.foreignClassMarkupPct}%, скидка ${settings.preferredItemDiscountPct}%`,
     );
+    // Анонс нового лота в Discord (#390) — в той же транзакции, что и лот.
+    await enqueueLotCreated(this.db as unknown as Prisma.TransactionClient, auction.id, {
+      itemName: item.name,
+      startPrice: auction.startPrice,
+    });
     return this.toLotRow(auction);
   }
 
