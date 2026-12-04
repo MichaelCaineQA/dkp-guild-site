@@ -266,13 +266,15 @@ it('пустая выборка, ошибка и повтор различимы
     }),
   });
   vi.mocked(api).mockImplementation(empty.implementation as typeof api);
-  rerenderEmpty();
+  // Проверка ждётся внутри теста: без ожидания она переживает очистку и на
+  // медленном раннере падает необработанным отказом после зелёных тестов.
+  await rerenderEmpty();
 });
 
 function rerenderEmpty() {
   cleanup();
   render(<StatisticsLootTab query={QUERY} focus={null} options={OPTIONS} />);
-  return screen.findByText('Нет данных за выбранный период');
+  return screen.findByText('Нет данных за выбранный период', {}, { timeout: 3000 });
 }
 
 it('срез предмета сужает таблицу и обе выгрузки «Выпало» (#263)', async () => {
