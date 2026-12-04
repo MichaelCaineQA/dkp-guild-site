@@ -372,6 +372,100 @@ describe('Итоги ивента', () => {
   });
 });
 
+describe('страницы чек-листа и черновика корректировок (#389)', () => {
+  const NAV = 'Страницы: Чек-лист участников';
+  const DRAFT = 'Страницы: Подготовленные корректировки';
+  const row = (index: number) => ({
+    memberId: `m-${index}`,
+    memberName: `Игрок ${String(index).padStart(2, '0')}`,
+    attendanceStatus: 'PRESENT',
+    automaticStatus: 'PRESENT',
+    statusIsManual: false,
+    checkinStart: 'PASSED',
+    checkinEnd: 'PASSED',
+    dkpEarned: 10,
+  });
+  function mockChecklist(rows: ReturnType<typeof row>[]) {
+    const base = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path, options) =>
+      path.endsWith('/conduct/checklist') ? rows : base(path, options),
+    );
+  }
+  /** Корректировка ДКП через окно: сумма и обоснование → «В черновик». */
+  async function addDkp(name: string, amount: string) {
+    fireEvent.click(await screen.findByRole('button', { name: `ДКП: ${name}` }));
+    fireEvent.change(screen.getByLabelText('ДКП'), { target: { value: amount } });
+    fireEvent.change(screen.getByLabelText('Обоснование'), { target: { value: 'Помощь рейду' } });
+    fireEvent.click(screen.getByRole('button', { name: 'В черновик' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  }
+
+  it('чек-лист листается; сводка — по всему списку, черновик не зависит от страницы таблицы', async () => {
+    mockChecklist(Array.from({ length: 45 }, (_, index) => row(index)));
+    render(<ConductPage />);
+
+    const nav = await screen.findByRole('navigation', { name: NAV });
+    expect(nav.textContent).toContain('1–20 из 45 · Страница 1 из 3');
+    expect(screen.getByText('Игрок 00')).toBeDefined();
+    expect(screen.queryByText('Игрок 20')).toBeNull();
+    expect(screen.getByText(/45 участвовали/)).toBeDefined();
+    expect(within(nav).getByRole('button', { name: 'Назад' })).toHaveProperty('disabled', true);
+
+    await addDkp('Игрок 00', '5');
+    expect(screen.getByText('Подготовленные корректировки (1)')).toBeDefined();
+    expect(screen.getByText('Игрок 00: ДКП +5 — Помощь рейду')).toBeDefined();
+
+    fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+    fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+
+    expect(await screen.findByText('Игрок 44')).toBeDefined();
+    expect(screen.queryByText('Игрок 00')).toBeNull();
+    expect(nav.textContent).toContain('41–45 из 45 · Страница 3 из 3');
+    expect(within(nav).getByRole('button', { name: 'Далее' })).toHaveProperty('disabled', true);
+    // черновик пережил смену страницы таблицы
+    expect(screen.getByText('Подготовленные корректировки (1)')).toBeDefined();
+
+    await addDkp('Игрок 44', '3');
+    expect(screen.getByText('Подготовленные корректировки (2)')).toBeDefined();
+    expect(screen.getByText('Игрок 44: ДКП +3 — Помощь рейду')).toBeDefined();
+    expect(vi.mocked(api).mock.calls.some(([, o]) => o?.method === 'POST')).toBe(false);
+  });
+
+  it('черновик листается; убирается строка по номеру в черновике, а не на странице', async () => {
+    mockChecklist(Array.from({ length: 25 }, (_, index) => row(index)));
+    render(<ConductPage />);
+    await screen.findByRole('navigation', { name: NAV });
+
+    for (let index = 0; index < 20; index += 1) {
+      await addDkp(`Игрок ${String(index).padStart(2, '0')}`, '1');
+    }
+    fireEvent.click(
+      within(screen.getByRole('navigation', { name: NAV })).getByRole('button', {
+        name: 'Далее',
+      }),
+    );
+    await screen.findByText('Игрок 20');
+    await addDkp('Игрок 20', '2');
+
+    const nav = await screen.findByRole('navigation', { name: DRAFT });
+    expect(nav.textContent).toContain('1–20 из 21 · Страница 1 из 2');
+    fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+    expect(nav.textContent).toContain('21–21 из 21 · Страница 2 из 2');
+    expect(screen.getByText('Игрок 20: ДКП +2 — Помощь рейду')).toBeDefined();
+    expect(screen.queryByText('Игрок 00: ДКП +1 — Помощь рейду')).toBeNull();
+
+    // на второй странице одна строка — после уборки остаётся первая
+    fireEvent.click(screen.getByRole('button', { name: 'Убрать корректировку 21' }));
+
+    expect(screen.queryByText('Игрок 20: ДКП +2 — Помощь рейду')).toBeNull();
+    expect(screen.getByText('Подготовленные корректировки (20)')).toBeDefined();
+    expect(screen.getByText('Игрок 00: ДКП +1 — Помощь рейду')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Убрать корректировку 20' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Убрать корректировку 21' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: DRAFT })).toBeNull();
+  });
+});
+
 it('добровольный ивент: страница проведения недоступна, чек-лист не запрашивается (#354)', async () => {
   session();
   vi.mocked(api).mockImplementation(async (path) => {

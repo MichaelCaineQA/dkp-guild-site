@@ -49,7 +49,9 @@ export function useClientPage<T>(
 ) {
   const { requested, setOffset } = usePageOffset(limit, resetKey);
   const offset = clampPageOffset(requested, rows.length, limit);
-  const pageRows = useMemo(() => slicePage(rows, offset, limit), [rows, offset, limit]);
+  // Без мемо по ссылке на массив: список могли дополнить на месте, а срез
+  // копейки стоит — он всегда строится из текущего содержимого.
+  const pageRows = slicePage(rows, offset, limit);
   const total = rows.length;
   const pagination = useMemo<PageControl>(
     () => ({ offset, limit, total, onChange: setOffset }),

@@ -11,6 +11,7 @@ import {
   type LotManageResult,
 } from '@dkp/shared';
 import { api } from '../lib/api';
+import { useClientPage } from '../lib/pagination';
 import {
   LotParamsFields,
   lotParamsFromDefaults,
@@ -26,6 +27,7 @@ import {
   Modal,
   Muted,
   Notice,
+  Pagination,
   SectionTitle,
   Select,
   Table,
@@ -80,6 +82,9 @@ export function LootPanel({
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState<LotFormState | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  // Дроп листается по страницам (#389): действия с лотом перечитывают список,
+  // и показанная страница сохраняется.
+  const page = useClientPage(drops, { resetKey: eventId });
 
   // Предметы для записи дропа — полный список выбора: страницы справочника
   // его не обрезают (#389).
@@ -184,7 +189,7 @@ export function LootPanel({
   };
 
   return (
-    <Card>
+    <Card id={`event-loot-${eventId}`} focusAnchor>
       <SectionTitle>Дроп и лоты</SectionTitle>
       <Muted>
         Живая раздача запускает таймер торгов от первой ставки и закрывается без ставок по
@@ -240,7 +245,7 @@ export function LootPanel({
               </tr>
             </thead>
             <tbody>
-              {drops.map((drop) => (
+              {page.rows.map((drop) => (
                 <tr key={drop.id}>
                   <Table.Td className="font-medium">
                     {drop.itemName}
@@ -316,6 +321,12 @@ export function LootPanel({
             </tbody>
           </Table>
         )}
+        <Pagination
+          {...page.pagination}
+          label="Дроп и лоты"
+          hideOnSinglePage
+          anchorId={`event-loot-${eventId}`}
+        />
       </div>
 
       {form && (

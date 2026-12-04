@@ -10,7 +10,9 @@ import {
   type Weapon,
 } from '@dkp/shared';
 import { api } from '../lib/api';
+import { useClientPage } from '../lib/pagination';
 import { Avatar } from './avatar';
+import { Pagination } from './ui';
 
 type Member = {
   avatar?: string | null;
@@ -28,6 +30,38 @@ type Member = {
   gearScoreStale?: boolean;
   attending: boolean;
 };
+
+const kpKey = (member: Member) => member.kpId ?? '';
+const packKey = (member: Member) => `${kpKey(member)}|${member.packId ?? ''}`;
+
+function groupBy(
+  rows: readonly Member[],
+  keyOf: (member: Member) => string,
+): Map<string, Member[]> {
+  const groups = new Map<string, Member[]>();
+  for (const member of rows) {
+    const key = keyOf(member);
+    groups.set(key, [...(groups.get(key) ?? []), member]);
+  }
+  return groups;
+}
+
+/** Внутри пака идущие первыми, затем по нику; равные ники не путаются. */
+const byAttending = (a: Member, b: Member) =>
+  Number(b.attending) - Number(a.attending) ||
+  a.nickname.localeCompare(b.nickname, 'ru') ||
+  a.id.localeCompare(b.id);
+
+/** Состав в порядке показа: КП → пак → участники. */
+function inDisplayOrder(members: readonly Member[]): Member[] {
+  const ordered: Member[] = [];
+  for (const [, kpMembers] of groupBy(members, kpKey)) {
+    for (const [, packMembers] of groupBy(kpMembers, packKey)) {
+      ordered.push(...[...packMembers].sort(byAttending));
+    }
+  }
+  return ordered;
+}
 
 export function EventRoster({ eventId }: { eventId: string }) {
   const [members, setMembers] = useState<Member[] | null>(null);
@@ -47,11 +81,13 @@ export function EventRoster({ eventId }: { eventId: string }) {
       active = false;
     };
   }, [eventId]);
-  const groups = new Map<string, Member[]>();
-  for (const member of members ?? []) {
-    const key = member.kpId ?? '';
-    groups.set(key, [...(groups.get(key) ?? []), member]);
-  }
+  // Состав листается в порядке показа (#389): страница режет участников, а
+  // не группы — большая группа продолжается на следующей странице, счётчики
+  // в заголовках остаются по всей группе.
+  const ordered = inDisplayOrder(members ?? []);
+  const page = useClientPage(ordered, { resetKey: eventId });
+  const wholeKp = groupBy(ordered, kpKey);
+  const wholePack = groupBy(ordered, packKey);
   const count = (rows: Member[]) => `${rows.filter((m) => m.attending).length}/${rows.length}`;
   const progress = (rows: Member[]) => {
     const attending = rows.filter((member) => member.attending).length;
@@ -68,38 +104,34 @@ export function EventRoster({ eventId }: { eventId: string }) {
     );
   };
   return (
-    <section className="mt-4">
+    <section
+      className="mt-4 scroll-mt-24"
+      id={`event-roster-${eventId}`}
+      tabIndex={-1}
+      aria-label="Участники ивента"
+    >
       <h3 className="font-semibold">Участники {members && count(members)}</h3>
       {error && <p>Не удалось загрузить состав</p>}
-      {!error && !members && <p>Загрузка состава…</p>}
+      {!error && !members && <p role="status">Загрузка состава…</p>}
       {members?.length === 0 && <p>Нет приглашённых участников</p>}
-      {[...groups.entries()].map(([kpId, rows]) => {
-        const packs = new Map<string, Member[]>();
-        for (const member of rows) {
-          const key = member.packId ?? '';
-          packs.set(key, [...(packs.get(key) ?? []), member]);
-        }
+      {[...groupBy(page.rows, kpKey).entries()].map(([kp, shown]) => {
+        const kpAll = wholeKp.get(kp) ?? shown;
         return (
-          <details key={kpId} open>
+          <details key={kp} open>
             <summary>
-              {rows[0]?.kpName ?? 'Без КП'}
-              {progress(rows)}
+              {kpAll[0]?.kpName ?? 'Без КП'}
+              {progress(kpAll)}
             </summary>
-            {[...packs.entries()].map(([packId, pack]) => (
-              <details key={packId} open className="ml-3">
-                <summary>
-                  {pack[0]?.packName ?? 'Без пака'}
-                  {progress(pack)}
-                </summary>
-                <ul>
-                  {[...pack]
-                    .sort(
-                      (a, b) =>
-                        Number(b.attending) - Number(a.attending) ||
-                        a.nickname.localeCompare(b.nickname, 'ru') ||
-                        a.id.localeCompare(b.id),
-                    )
-                    .map((member) => (
+            {[...groupBy(shown, packKey).entries()].map(([pack, packShown]) => {
+              const packAll = wholePack.get(pack) ?? packShown;
+              return (
+                <details key={pack} open className="ml-3">
+                  <summary>
+                    {packAll[0]?.packName ?? 'Без пака'}
+                    {progress(packAll)}
+                  </summary>
+                  <ul>
+                    {[...packShown].sort(byAttending).map((member) => (
                       <li
                         key={member.id}
                         className="ml-3 flex min-w-0 items-center gap-2 py-1 text-sm"
@@ -132,12 +164,19 @@ export function EventRoster({ eventId }: { eventId: string }) {
                         </span>
                       </li>
                     ))}
-                </ul>
-              </details>
-            ))}
+                  </ul>
+                </details>
+              );
+            })}
           </details>
         );
       })}
+      <Pagination
+        {...page.pagination}
+        label="Участники ивента"
+        hideOnSinglePage
+        anchorId={`event-roster-${eventId}`}
+      />
     </section>
   );
 }
