@@ -22,5 +22,5 @@ export * from './event-summary';
 
 export * from './charts';
 
-export { Pagination, LoadError } from './pagination';
+export { Pagination, LoadError, PageAnchor } from './pagination';
 export type { PaginationProps } from './pagination';

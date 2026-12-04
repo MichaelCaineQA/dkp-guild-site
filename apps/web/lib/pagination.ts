@@ -58,7 +58,7 @@ export function useClientPage<T>(
   return { rows: pageRows, offset, limit, total, setOffset, pagination };
 }
 
-export interface PagedQueryOptions<T> {
+export interface PagedQueryOptions {
   /** Адрес страницы; null — запрос не нужен (нет прав или данных для адреса). */
   url: (page: PageQuery) => string | null;
   limit?: number;
@@ -77,7 +77,7 @@ export function usePagedQuery<T>({
   url,
   limit = DEFAULT_PAGE_SIZE,
   resetKey = '',
-}: PagedQueryOptions<T>) {
+}: PagedQueryOptions) {
   const { requested, setOffset } = usePageOffset(limit, resetKey);
   const requestUrl = url({ limit, offset: requested });
   const [result, setResult] = useState<{ url: string; page: Page<T> } | null>(null);
@@ -118,6 +118,8 @@ export function usePagedQuery<T>({
 
   const page = result?.url === requestUrl ? result.page : null;
   const error = requestUrl !== null && failedUrl === requestUrl;
+  // Стабильная функция: на reload подписываются эффекты и хуки действий.
+  const reload = useCallback(() => setRevision((value) => value + 1), []);
   const pagination = useMemo<PageControl>(
     () => ({ offset: requested, limit, total: page?.total ?? 0, onChange: setOffset }),
     [requested, limit, page, setOffset],
@@ -131,7 +133,7 @@ export function usePagedQuery<T>({
     /** Идёт повторная загрузка уже показанной страницы. */
     refreshing: pendingUrl === requestUrl && page !== null,
     error,
-    reload: () => setRevision((value) => value + 1),
+    reload,
     offset: requested,
     limit,
     setOffset,

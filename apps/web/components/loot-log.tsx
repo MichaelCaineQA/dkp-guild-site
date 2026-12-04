@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   isLootAwaitingHandoff,
   lootHandoffAt,
+  type ItemOption,
   type LootLogPage,
   type LootLogRow,
 } from '@dkp/shared';
@@ -20,11 +21,6 @@ interface EventOption {
   id: string;
   name: string;
   startsAt: string;
-}
-
-interface ItemOption {
-  id: string;
-  name: string;
 }
 
 function formatDateTime(iso: string): string {
@@ -65,7 +61,8 @@ export function LootLog({ initialMember = initialMemberFilter() }: { initialMemb
     void Promise.all([
       api<MemberRow[]>('/members'),
       api<EventOption[]>('/events'),
-      api<ItemOption[]>('/items'),
+      // полный список предметов для фильтра — страницами не режется (#389)
+      api<ItemOption[]>('/items/options'),
     ])
       .then(([membersData, eventsData, itemsData]) => {
         setMembers(membersData);

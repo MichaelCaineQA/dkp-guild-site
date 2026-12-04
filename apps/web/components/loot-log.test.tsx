@@ -35,7 +35,7 @@ beforeEach(() => {
   vi.mocked(api).mockImplementation(async (path) => {
     if (path === '/members') return members;
     if (path === '/events') return events;
-    if (path === '/items') return items;
+    if (path === '/items/options') return items;
     return { entries: [row()], total: 1 };
   });
 });
@@ -64,7 +64,7 @@ it('выдача лота вне ивента помечается «Храни�
   vi.mocked(api).mockImplementation(async (path) => {
     if (path === '/members') return members;
     if (path === '/events') return events;
-    if (path === '/items') return items;
+    if (path === '/items/options') return items;
     return {
       entries: [row({ eventId: null, eventName: null, eventStartsAt: null })],
       total: 1,
@@ -109,7 +109,7 @@ it('пустое состояние без фильтров и с фильтра
   vi.mocked(api).mockImplementation(async (path) => {
     if (path === '/members') return members;
     if (path === '/events') return events;
-    if (path === '/items') return items;
+    if (path === '/items/options') return items;
     return { entries: [], total: 0 };
   });
   render(<LootLog />);
@@ -130,7 +130,7 @@ it('«Когда» — момент передачи; ожидающий выд�
   vi.mocked(api).mockImplementation(async (path) => {
     if (path === '/members') return members;
     if (path === '/events') return events;
-    if (path === '/items') return items;
+    if (path === '/items/options') return items;
     return {
       entries: [
         row({

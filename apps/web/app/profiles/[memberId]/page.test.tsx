@@ -38,7 +38,7 @@ beforeEach(() => {
     reload: vi.fn(),
   });
   vi.mocked(api).mockImplementation(async (path, init) => {
-    if (path === '/items') return [];
+    if (path === '/items/options') return [];
     return init?.method === 'PATCH' ? { ok: true } : profile;
   });
 });
@@ -277,7 +277,7 @@ it('без выдач — пустое состояние блока лута', 
 
 it('выбор предпочитаемого предмета уходит в PATCH с комментарием (#101)', async () => {
   vi.mocked(api).mockImplementation(async (path, init) => {
-    if (path === '/items') return [{ id: 'item-1', name: 'Клинок рассвета' }];
+    if (path === '/items/options') return [{ id: 'item-1', name: 'Клинок рассвета' }];
     return init?.method === 'PATCH' ? { ok: true } : profile;
   });
   render(<ProfilePage />);
@@ -301,7 +301,7 @@ it('выбор предпочитаемого предмета уходит в P
 
 it('отказ кулдауна с сервера показывается в форме (#101)', async () => {
   vi.mocked(api).mockImplementation(async (path, init) => {
-    if (path === '/items') return [{ id: 'item-1', name: 'Клинок рассвета' }];
+    if (path === '/items/options') return [{ id: 'item-1', name: 'Клинок рассвета' }];
     if (init?.method === 'PATCH')
       throw { status: 409, body: { message: 'Предпочитаемый предмет можно менять раз в 14 дн.' } };
     return profile;
@@ -318,7 +318,7 @@ it('отказ кулдауна с сервера показывается в ф
 
 it('два списка желаемого: обычный без архибоссов, второй — только архибоссы (#208)', async () => {
   vi.mocked(api).mockImplementation(async (path, init) => {
-    if (path === '/items')
+    if (path === '/items/options')
       return [
         { id: 'item-1', name: 'Клинок рассвета', isArchboss: false },
         { id: 'item-arch', name: 'Боевой клинок Тевента', isArchboss: true },

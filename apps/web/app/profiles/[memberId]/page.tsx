@@ -10,7 +10,7 @@ import {
   canEditOwnProfile,
   updateOwnProfileSchema,
   type CombatRole,
-  type ItemRow,
+  type ItemOption,
   type Weapon,
   type PlayerProfile,
   AVATARS,
@@ -48,7 +48,7 @@ export default function ProfilePage() {
   const actor = { rank: user?.rank ?? null, memberId: user?.memberId, isAdmin: user?.isAdmin };
   const allowed = !!user && can(actor, 'profile.view');
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
-  const [items, setItems] = useState<ItemRow[] | null>(null);
+  const [items, setItems] = useState<ItemOption[] | null>(null);
   const [error, setError] = useState('');
   const [nickname, setNickname] = useState('');
   const [role, setRole] = useState<CombatRole | ''>('');
@@ -99,8 +99,9 @@ export default function ProfilePage() {
                 : 'Не удалось загрузить профиль',
           );
       });
-    // Справочник предметов — для выбора предпочитаемого в своей форме (2.4).
-    api<ItemRow[]>('/items')
+    // Полный список выбора желаемого предмета (2.4): страницы справочника
+    // выбор не обрезают (#389).
+    api<ItemOption[]>('/items/options')
       .then((data) => {
         if (active) setItems(data);
       })

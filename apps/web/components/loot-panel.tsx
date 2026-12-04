@@ -5,7 +5,7 @@ import {
   createLotSchema,
   formatTargetRoles,
   LOT_STATUS_LABELS,
-  type ItemRow,
+  type ItemOption,
   type LootDropRow,
   type LotDefaults,
   type LotManageResult,
@@ -72,7 +72,7 @@ export function LootPanel({
   canDecide?: boolean;
 }) {
   const [drops, setDrops] = useState<LootDropRow[]>([]);
-  const [items, setItems] = useState<ItemRow[]>([]);
+  const [items, setItems] = useState<ItemOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -81,11 +81,13 @@ export function LootPanel({
   const [form, setForm] = useState<LotFormState | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
+  // Предметы для записи дропа — полный список выбора: страницы справочника
+  // его не обрезают (#389).
   const load = useCallback(async () => {
     try {
       const [lootRows, itemRows] = await Promise.all([
         api<LootDropRow[]>(`/events/${eventId}/loot`),
-        api<ItemRow[]>('/items'),
+        api<ItemOption[]>('/items/options'),
       ]);
       setDrops(lootRows);
       setItems(itemRows);

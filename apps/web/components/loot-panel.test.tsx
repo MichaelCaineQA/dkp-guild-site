@@ -59,7 +59,7 @@ const LOT = {
 
 function mockApi(drops: unknown[] = [DROP], opts: { postOk?: boolean } = {}) {
   vi.mocked(api).mockImplementation(async (path: string, init?: RequestInit) => {
-    if (path === '/items') return [ITEM];
+    if (path === '/items/options') return [ITEM];
     if (path === '/events/e-1/loot') return drops;
     if (path === '/events/e-1/loot/defaults/i-1') return DEFAULTS;
     if (path === '/events/e-1/loot/drops' && init?.method === 'POST') {
@@ -111,7 +111,7 @@ it('фиксирует дроп выбранным предметом', async ()
   mockApi([]);
   render(<LootPanel eventId="e-1" canEdit />);
   const select = await screen.findByLabelText('Предмет из справочника');
-  // селект существует до загрузки /items: ждём опцию, иначе change не прилипнет (гонка на медленном CI, #116)
+  // селект существует до загрузки /items/options: ждём опцию, иначе change не прилипнет (гонка на медленном CI, #116)
   await screen.findByText('Клинок рассвета (Эпический)');
   fireEvent.change(select, { target: { value: 'i-1' } });
   fireEvent.click(screen.getByRole('button', { name: 'Зафиксировать дроп' }));
@@ -217,7 +217,7 @@ describe('ручное управление лотом (issue #96)', () => {
   const mockManageApi = (drops: unknown[]) =>
     vi.mocked(api).mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === '/events/e-1/loot') return drops;
-      if (path === '/items') return [ITEM];
+      if (path === '/items/options') return [ITEM];
       if (path === '/members')
         return [
           { id: 'm-1', nickname: 'Воин' },

@@ -1,5 +1,6 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { pageCount, pageRange } from '@dkp/shared';
 import { Button, Field, Select } from './controls';
 import { ErrorText } from './layout';
@@ -94,6 +95,19 @@ export function LoadError({ message, onRetry }: { message: string; onRetry?: () 
     <div role="alert" className="flex flex-wrap items-center gap-3">
       <ErrorText>{message}</ErrorText>
       {onRetry && <Button onClick={onRetry}>Повторить</Button>}
+    </div>
+  );
+}
+
+/**
+ * Начало списка, когда карточка целиком не годится как якорь (список внутри
+ * окна или среди других блоков): Pagination с тем же anchorId после смены
+ * страницы возвращает сюда фокус и прокрутку.
+ */
+export function PageAnchor({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <div id={id} tabIndex={-1} className="scroll-mt-24">
+      {children}
     </div>
   );
 }
