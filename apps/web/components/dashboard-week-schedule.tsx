@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   getLocalWeekBounds,
   groupEventsByLocalDay,
+  isPastEvent,
   localDayKey,
   weekDays,
   type WeekEvent,
@@ -141,7 +142,7 @@ export function DashboardWeekSchedule({
                       <WeekScheduleEventButton
                         key={event.id}
                         event={event}
-                        past={event.status === 'FINISHED' || +new Date(event.endsAt) <= +now}
+                        past={isPastEvent(event, now)}
                         onClick={() => onSelect(event)}
                       />
                     ))

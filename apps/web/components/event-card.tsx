@@ -7,6 +7,7 @@ import {
   isEventEditable,
   splitIntoPhaseSegments,
   EVENT_PARTICIPATION_LABELS,
+  EVENT_STATUS_LABELS,
   type EventMode,
   type GamePhaseConfig,
 } from '@dkp/shared';
@@ -18,22 +19,28 @@ import {
   FINISH_VOLUNTARY_COPY,
   START_EVENT_COPY,
   START_VOLUNTARY_COPY,
+  finishStatus,
 } from './event-actions';
 import { AbsentMembersPanel } from './absent-members-panel';
 import { EventRoster } from './event-roster';
 import { EventSignups } from './event-signups';
 import { EditEventRewardDialog } from './edit-event-reward-dialog';
 import { EditEventScopeDialog } from './edit-event-scope-dialog';
-import { Badge, Button, Card, ConfirmDialog, ErrorText, Field, Modal, Select } from './ui';
+import {
+  Badge,
+  Button,
+  ButtonLink,
+  Card,
+  ConfirmDialog,
+  ErrorText,
+  Field,
+  Modal,
+  Select,
+} from './ui';
 const MODE_LABELS: Record<EventMode, string> = { PVE: 'PvE', PVP: 'PvP' };
-const STATUS_LABELS: Record<string, string> = {
-  PLANNED: 'Запланирован',
-  RUNNING: 'Идёт',
-  FINISHED: 'Завершён',
-  CANCELLED: 'Отменён',
-};
-/** Действие, которое меняет статус ивента; начало и завершение открывают окно кода. */
-type StatusAction = 'RUNNING' | 'FINISHED' | 'CANCELLED';
+const STATUS_LABELS: Record<string, string> = EVENT_STATUS_LABELS;
+/** Действие, которое меняет статус ивента; начало и окончание рейда открывают окно кода. */
+type StatusAction = 'RUNNING' | 'FINALIZING' | 'FINISHED' | 'CANCELLED';
 /** Карточка ивента: шкала фаз на его длительность, детали, статусы. */
 export function EventCard({
   event,
@@ -72,12 +79,15 @@ export function EventCard({
    * строку отчёта) — пока он не принёс новый статус, показываем свой.
    */
   const [statusOverride, setStatusOverride] = useState<{ from: string; to: string } | null>(null);
-  /** Действие, ждущее подтверждения: окно кода открывается один раз, завершённый ивент не вернуть. */
-  const [pending, setPending] = useState<'RUNNING' | 'FINISHED' | null>(null);
+  /** Действие, ждущее подтверждения: окно кода открывается один раз, оконченный рейд не вернуть. */
+  const [pending, setPending] = useState<'RUNNING' | 'FINALIZING' | 'FINISHED' | null>(null);
   const status =
     statusOverride && statusOverride.from === event.status ? statusOverride.to : event.status;
   // Добровольный ивент (#354): без чек-ина, отсутствий и проведения — набор участников.
   const voluntary = event.participation === 'VOLUNTARY';
+  // Рейд окончен, итоги ждут управляющего (#399): кнопка статуса уже не нужна,
+  // нужен переход к подведению итогов.
+  const awaitingSummary = !voluntary && status === 'FINALIZING';
   const showConductActions = canConduct && isEventEditable(status);
   const showScopeAction = canManage && !voluntary && status === 'PLANNED';
   const showCancelAction = canManage && isEventEditable(status);
@@ -135,17 +145,16 @@ export function EventCard({
       });
       setStatusOverride({ from: event.status, to: action });
       setPending(null);
-      // У добровольного ивента чек-ин коды не создаются (план 2.2).
       setMessage(
         action === 'RUNNING'
           ? voluntary
             ? 'Ивент начат'
             : 'Ивент начат — окно стартового кода открыто'
-          : action === 'FINISHED'
-            ? voluntary
+          : action === 'FINALIZING'
+            ? 'Окно финального кода открыто. Проверьте отметки и подведите итоги.'
+            : action === 'FINISHED'
               ? 'Ивент завершён'
-              : 'Ивент завершён — окно финального кода открыто'
-            : 'Статус изменён',
+              : 'Статус изменён',
       );
       // Код появляется в карточке сразу, не дожидаясь опроса.
       setCodesVersion((v) => v + 1);
@@ -302,13 +311,13 @@ export function EventCard({
           )}
 
           {/* Чек-ин кодами (план 2.2): игрок отмечается, управляющий видит код.
-              Финальное окно открыто и после завершения ивента — его и закрывает «Завершить». */}
+              Финальное окно открыто и после окончания рейда — его открывает «Завершить ивент». */}
           {status !== 'CANCELLED' && <CheckInPanel eventId={event.id} />}
           {canConduct && status !== 'CANCELLED' && (
             <RaidLeadCodePanel key={codesVersion} eventId={event.id} />
           )}
 
-          {/* Оформленно отсутствующие (план 2.3): всем, авто-отметка при закрытии */}
+          {/* Оформленно отсутствующие (план 2.3): всем, авто-отметка при окончании рейда */}
           <AbsentMembersPanel
             key={`absences:${event.id}:${rosterVersion}`}
             eventId={event.id}
@@ -319,25 +328,28 @@ export function EventCard({
         </>
       )}
 
-      {(showConductActions || showScopeAction || showCancelAction) && (
+      {(showConductActions || awaitingSummary || showScopeAction || showCancelAction) && (
         <div className="mt-6 border-t border-line/60 pt-5">
           <div className="mx-auto flex max-w-md flex-wrap justify-center gap-3">
             {showConductActions && (
               <Button
                 variant="primary"
                 disabled={busy}
-                onClick={() => setPending(status === 'PLANNED' ? 'RUNNING' : 'FINISHED')}
+                onClick={() =>
+                  setPending(status === 'PLANNED' ? 'RUNNING' : finishStatus(event.participation))
+                }
               >
                 {status === 'PLANNED' ? 'Начать ивент' : 'Завершить ивент'}
               </Button>
             )}
             {showConductActions && !voluntary && (
-              <a
-                href={`/schedule/${event.id}/conduct`}
-                className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-surface-elevated px-5 py-2.5 text-center text-sm font-semibold text-primary transition-colors hover:border-line-accent hover:bg-surface-hover md:min-h-0"
-              >
-                Страница проведения
-              </a>
+              <ButtonLink href={`/schedule/${event.id}/conduct`}>Страница проведения</ButtonLink>
+            )}
+            {/* Рейд окончен: осталось проверить отметки и подтвердить итоги (#399). */}
+            {canConduct && awaitingSummary && (
+              <ButtonLink variant="primary" href={`/schedule/${event.id}/conduct`}>
+                Подвести итоги
+              </ButtonLink>
             )}
             {showScopeAction && (
               <Button onClick={() => setEditingScope(true)}>Изменить состав</Button>

@@ -174,8 +174,8 @@ describe('LootService (issue #93)', () => {
     });
   });
 
-  it('на завершённом и отменённом ивенте дроп не фиксируется — 409 (2.6)', async () => {
-    for (const status of ['FINISHED', 'CANCELLED']) {
+  it('на оконченном (в том числе в подведении итогов) и отменённом ивенте дроп не фиксируется — 409 (2.6)', async () => {
+    for (const status of ['FINALIZING', 'FINISHED', 'CANCELLED']) {
       const { db } = makeDb({
         event: { id: 'e-1', status, raidLeadId: 'm-rl', creatorId: null },
       });

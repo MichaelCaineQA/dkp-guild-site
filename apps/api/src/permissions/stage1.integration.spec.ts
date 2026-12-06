@@ -99,6 +99,7 @@ describe('PLAN 1.1: права через реальные HTTP-маршруты
     event = {
       id: 'e1',
       status: 'PLANNED',
+      participation: 'MANDATORY',
       raidLeadId: 'rl',
       startsAt: new Date(Date.now() + 3600000),
       endsAt: new Date(Date.now() + 7200000),
@@ -151,14 +152,17 @@ describe('PLAN 1.1: права через реальные HTTP-маршруты
     expect(ledger).not.toHaveBeenCalled();
     expect(record).not.toHaveBeenCalled();
   });
-  it('Офицер без назначения РЛ читает состояние чек-ина, начинает и завершает ивент', async () => {
+  it('Офицер без назначения РЛ читает состояние чек-ина, начинает и заканчивает ивент (#399)', async () => {
     expect((await request('/events/e1/checkin/code', 'GET')).status).toBe(200);
     const start = await request('/events/e1/status', 'POST', { status: 'RUNNING' });
     expect(start.status).toBe(201);
     expect(await start.json()).toMatchObject({ status: 'RUNNING' });
-    const finish = await request('/events/e1/status', 'POST', { status: 'FINISHED' });
+    const finish = await request('/events/e1/status', 'POST', { status: 'FINALIZING' });
     expect(finish.status).toBe(201);
-    expect(await finish.json()).toMatchObject({ status: 'FINISHED' });
+    expect(await finish.json()).toMatchObject({ status: 'FINALIZING' });
+    // Оконченный рейд не отменить и не вернуть в идущий — только подвести итоги.
+    expect((await request('/events/e1/status', 'POST', { status: 'CANCELLED' })).status).toBe(409);
+    expect((await request('/events/e1/status', 'POST', { status: 'FINISHED' })).status).toBe(409);
   });
   it('Офицер сохраняет отмену и удаление запланированных ивентов', async () => {
     expect((await request('/events/e1', 'PATCH', { place: 'Место сбора' })).status).toBe(200);
@@ -188,13 +192,16 @@ describe('PLAN 1.1: права через реальные HTTP-маршруты
     expect((await request('/events/e1/status', 'POST', { status: 'RUNNING' })).status).toBe(403);
     expect(update).toHaveBeenCalledTimes(1);
   });
-  it.each(['FINISHED', 'CANCELLED'])('даже Глава не редактирует параметры %s', async (status) => {
-    actor.rank = 'GUILD_LEADER';
-    event.status = status;
-    expect((await request('/events/e1', 'PATCH', { place: 'Новое место' })).status).toBe(409);
-    expect(update).not.toHaveBeenCalled();
-    expect(record).not.toHaveBeenCalled();
-  });
+  it.each(['FINALIZING', 'FINISHED', 'CANCELLED'])(
+    'даже Глава не редактирует параметры %s',
+    async (status) => {
+      actor.rank = 'GUILD_LEADER';
+      event.status = status;
+      expect((await request('/events/e1', 'PATCH', { place: 'Новое место' })).status).toBe(409);
+      expect(update).not.toHaveBeenCalled();
+      expect(record).not.toHaveBeenCalled();
+    },
+  );
   it('РЛ корректирует завершённый ивент, отменённый доступен только для чтения', async () => {
     actor.rank = 'MEMBER';
     actor.memberId = 'rl';

@@ -7,6 +7,7 @@ import {
   canManageEvent,
   getLocalWeekBounds,
   groupEventsByLocalDay,
+  isPastEvent,
   localDayKey,
   splitIntoPhaseSegments,
   type DashboardEvent as EventRow,
@@ -125,6 +126,8 @@ export default function SchedulePage() {
         ),
       ]);
       if (request !== generation.current) return;
+      // Список недели скрывает завершённые; ждущие подведения итогов (#399)
+      // остаются в нём со своим статусом, пока управляющий не подведёт итоги.
       const visibleWeekEvents =
         view === 'week' ? (data as WeekEvent[]).filter((event) => event.status !== 'FINISHED') : [];
       setEvents(view === 'week' ? visibleWeekEvents : data);
@@ -467,7 +470,7 @@ function MonthGrid({
                       key={event.id}
                       type="button"
                       onClick={() => onSelect(event)}
-                      className={`w-full text-left ${+new Date(event.endsAt) <= Date.now() || event.status === 'FINISHED' ? 'opacity-60' : ''}`}
+                      className={`w-full text-left ${isPastEvent(event, new Date()) ? 'opacity-60' : ''}`}
                       title={`${event.name || event.eventTypeName} · ${new Date(event.startsAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })} · РЛ ${event.raidLeadName}`}
                     >
                       <EventPhaseBar event={event} gameTime={gameTime} />

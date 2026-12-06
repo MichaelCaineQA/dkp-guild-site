@@ -82,6 +82,9 @@ enum EventMode {
 enum EventStatus {
   PLANNED
   RUNNING
+  /// «Подведение итогов» (#399): рейд окончен и финальный код открыт, итоги
+  /// ждёт управляющий. Проходит только обязательный ивент.
+  FINALIZING
   FINISHED
   CANCELLED
 }

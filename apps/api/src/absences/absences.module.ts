@@ -23,9 +23,9 @@ import { AbsencesService, type AbsencesDb, type AbsencesSettings } from './absen
           settings,
           () => new Date(),
         );
-        // Хук (план 2.3): при FINISHED отсутствующим — EXCUSED_ABSENCE.
-        events.onEventFinished = (eventId, startsAt, endsAt) =>
-          service.markExcusedForFinishedEvent(eventId, startsAt, endsAt);
+        // Хук (план 2.3): при окончании рейда отсутствующим — EXCUSED_ABSENCE.
+        events.onRaidEnded = (eventId, startsAt, endsAt) =>
+          service.markExcusedAfterRaid(eventId, startsAt, endsAt);
         return service;
       },
       inject: [PrismaService, EventsService],

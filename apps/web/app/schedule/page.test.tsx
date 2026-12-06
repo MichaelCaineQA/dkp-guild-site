@@ -243,6 +243,33 @@ describe('SchedulePage', () => {
     expect(screen.queryByText('Завершённый босс')).toBeNull();
   });
 
+  it('ивент «Подведение итогов» остаётся в списке недели со своим статусом и не затемнён (#399)', async () => {
+    mockSession({ userId: 'u', memberId: 'm3', rank: 'MEMBER', isAdmin: false });
+    const mockApi = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (!path.startsWith('/schedule/week')) return mockApi(path);
+      return [
+        // Время окончания давно прошло, но итоги ещё не подведены.
+        eventFixture({
+          id: 'pending',
+          name: 'Босс без итогов',
+          status: 'FINALIZING',
+          startsAt: new Date(2026, 0, 5, 0, 30).toISOString(),
+        }),
+        eventFixture({ id: 'done', name: 'Завершённый босс', status: 'FINISHED' }),
+      ];
+    });
+
+    render(<SchedulePage />);
+
+    const row = await screen.findByRole('button', { name: /Босс без итогов/ });
+    expect(within(row).getByText('Подведение итогов')).toBeDefined();
+    // Ждущий итогов не считается прошедшим: строка остаётся такой же заметной, как идущая.
+    expect(row.className).not.toContain('opacity-60');
+    // Завершённые список по-прежнему скрывает.
+    expect(screen.queryByText('Завершённый босс')).toBeNull();
+  });
+
   it('показывает пустое состояние недели из завершённых ивентов, доступных в календаре', async () => {
     mockSession({ userId: 'u', memberId: 'm3', rank: 'MEMBER', isAdmin: false });
     const mockApi = vi.mocked(api).getMockImplementation()!;

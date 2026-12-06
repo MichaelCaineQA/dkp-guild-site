@@ -597,6 +597,8 @@ export const schemas: Record<string, SchemaObject> = {
     ok: { type: 'boolean', enum: [true] },
     applied: num,
     repeated: { type: 'boolean' },
+    /** Ивент в «Подведении итогов» стал «Завершён» этим запросом (#399). */
+    finished: { type: 'boolean' },
   }),
   ChecklistRow: object({
     automaticStatus: enumeration(shared.ATTENDANCE_STATUSES),

@@ -9,6 +9,7 @@ let actor: SessionUser | undefined;
 let eventStatus = 'FINISHED';
 const ledger = jest.fn(async () => ({ id: 'd' }));
 const record = jest.fn(async () => ({}));
+const setStatus = jest.fn(async () => ({}));
 const db = {
   $transaction: async <T>(work: (tx: unknown) => Promise<T>) => work(db),
   event: {
@@ -22,6 +23,7 @@ const db = {
       creatorId: 'author',
       dkpReward: 10,
     }),
+    update: setStatus,
   },
   member: { findMany: async () => [{ id: 'm', nickname: 'Игрок' }] },
   attendance: { findMany: async () => [] },
@@ -140,5 +142,38 @@ describe('Пакет итогов через HTTP', () => {
     expect(ledger).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ createdById: null }) }),
     );
+  });
+  it('«Подвести итоги» без корректировок завершает ивент в «Подведении итогов» (#399)', async () => {
+    eventStatus = 'FINALIZING';
+    const response = await post({ requestId: body.requestId, actions: [] });
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({
+      ok: true,
+      applied: 0,
+      repeated: false,
+      finished: true,
+    });
+    expect(setStatus).toHaveBeenCalledWith({
+      where: { id: 'e' },
+      data: { status: 'FINISHED' },
+    });
+    expect(ledger).not.toHaveBeenCalled();
+    expect(record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: 'EVENT_STATUS_CHANGE',
+          comment: 'Статус FINALIZING → FINISHED',
+        }),
+      }),
+    );
+  });
+  it('пустой пакет не завершает прочие статусы: завершённому и идущему — 409', async () => {
+    for (const status of ['FINISHED', 'RUNNING']) {
+      eventStatus = status;
+      expect((await post({ requestId: body.requestId, actions: [] })).status).toBe(409);
+    }
+    expect(setStatus).not.toHaveBeenCalled();
+    expect(ledger).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
   });
 });

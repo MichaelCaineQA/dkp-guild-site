@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { getMoscowDayBounds, selectDashboardEvents, sortTeamMembers } from './dashboard';
+import {
+  getMoscowDayBounds,
+  isPastEvent,
+  selectDashboardEvents,
+  sortTeamMembers,
+} from './dashboard';
 import { canViewGuildGearScore } from './profile';
 const event = (hour: number) => ({
   id: String(hour),
@@ -41,6 +46,19 @@ describe('Главная: день по Москве', () => {
         new Date('2026-11-07T12:30:00Z'),
       ).map((e) => e.id),
     ).toEqual(['10', '11', '13']);
+  });
+  it('ивент «Подведение итогов» не считается прошедшим, пока итоги не подведены (#399)', () => {
+    const now = new Date('2026-11-07T12:30:00Z');
+    const pending = { ...event(10), status: 'FINALIZING' };
+    expect(isPastEvent(pending, now)).toBe(false);
+    expect(isPastEvent({ ...event(10), status: 'FINISHED' }, now)).toBe(true);
+    expect(isPastEvent({ ...event(10), status: 'CANCELLED' }, now)).toBe(true);
+    expect(isPastEvent({ ...event(10), status: 'RUNNING' }, now)).toBe(true); // по времени
+    expect(isPastEvent({ ...event(13), status: 'RUNNING' }, now)).toBe(false);
+    // В выборке дня он остаётся среди актуальных, а не уходит в «недавние».
+    expect(
+      selectDashboardEvents([pending, { ...event(14), status: 'PLANNED' }], now).map((e) => e.id),
+    ).toEqual(['10', '14']);
   });
 });
 describe('Команда на главной', () => {

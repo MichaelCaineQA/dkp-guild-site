@@ -22,6 +22,8 @@ interface EventRecord {
   endsAt: Date;
   dkpReward: number;
   raidLeadBonusPercent: number;
+  /** Включается окончанием рейда обязательного ивента; до него строка не несёт поля. */
+  raidLeadBonusEnabled?: boolean;
   raidLeadId: string;
   creatorId?: string | null;
   place: string | null;
@@ -743,14 +745,60 @@ describe('EventsService.update', () => {
 });
 
 describe('EventsService.changeStatus', () => {
-  it('planned → running → finished по цепочке, с аудитом', async () => {
-    const { db, audit } = makeDb([{ id: 'e-1' }]);
+  it('planned → running → «подведение итогов» по кнопкам, с аудитом (решение 29)', async () => {
+    const { db, events, audit } = makeDb([{ id: 'e-1' }]);
     const service = new EventsService(db);
 
     await service.changeStatus('e-1', { status: 'RUNNING' }, ACTOR);
-    await service.changeStatus('e-1', { status: 'FINISHED' }, ACTOR);
+    await expect(service.changeStatus('e-1', { status: 'FINALIZING' }, ACTOR)).resolves.toEqual({
+      id: 'e-1',
+      status: 'FINALIZING',
+    });
+
+    expect(events[0]!.status).toBe('FINALIZING');
     expect(audit).toHaveLength(2);
-    expect(audit[1]!.comment).toContain('RUNNING → FINISHED');
+    expect(audit[1]!.comment).toContain('RUNNING → FINALIZING');
+  });
+
+  it('«Завершён» даёт только «Подвести итоги»: из «подведения итогов» кнопкой — ни завершить, ни отменить, ни вернуть', async () => {
+    const { db, events, audit } = makeDb([{ id: 'e-1', status: 'FINALIZING' }]);
+    const service = new EventsService(db);
+
+    for (const status of ['FINISHED', 'CANCELLED', 'RUNNING'] as const) {
+      await expect(service.changeStatus('e-1', { status }, ACTOR)).rejects.toThrow(
+        ConflictException,
+      );
+    }
+    expect(events[0]!.status).toBe('FINALIZING');
+    expect(audit).toHaveLength(0);
+  });
+
+  it('запрос FINISHED от вкладки прежней версии переводит обязательный ивент в «подведение итогов»', async () => {
+    const { db, events } = makeDb([{ id: 'e-1', status: 'RUNNING' }]);
+    const service = new EventsService(db);
+
+    await expect(service.changeStatus('e-1', { status: 'FINISHED' }, ACTOR)).resolves.toEqual({
+      id: 'e-1',
+      status: 'FINALIZING',
+    });
+    expect(events[0]!.status).toBe('FINALIZING');
+  });
+
+  it('добровольный ивент без кодов завершается сразу, без «подведения итогов»', async () => {
+    const voluntary = { id: 'e-1', participation: 'VOLUNTARY' as const, status: 'RUNNING' };
+    const organizer: EventsActor = { memberId: 'm-rl', isAdmin: false, rank: 'MEMBER' };
+
+    const direct = makeDb([voluntary]);
+    await expect(
+      new EventsService(direct.db).changeStatus('e-1', { status: 'FINISHED' }, organizer),
+    ).resolves.toMatchObject({ status: 'FINISHED' });
+    expect(direct.events[0]!.status).toBe('FINISHED');
+
+    const refused = makeDb([voluntary]);
+    await expect(
+      new EventsService(refused.db).changeStatus('e-1', { status: 'FINALIZING' }, organizer),
+    ).rejects.toThrow(ConflictException);
+    expect(refused.events[0]!.status).toBe('RUNNING');
   });
 
   it('недопустимый переход — 409', async () => {
@@ -790,7 +838,45 @@ describe('EventsService.changeStatus', () => {
       ['e-1', 'START', pressedAt],
       ['e-1', 'END', pressedAt],
     ]);
-    expect(events[0]!.status).toBe('FINISHED');
+    // Финальный код открыт, рейд окончен — итоги ждут управляющего.
+    expect(events[0]!.status).toBe('FINALIZING');
+  });
+
+  it('окончание рейда: бонус РЛ включается и начисляется, отсутствующим — авто-отметка после коммита', async () => {
+    const { db, events, audit } = makeDb([{ id: 'e-1', status: 'RUNNING' }]);
+    const service = new EventsService(db);
+    // РЛ отметился стартовым кодом на 5 ДКП — бонус 10% с округлением вверх.
+    db.dkpEntry.findMany = async () => [{ amount: 5, type: 'CHECKIN_EARN' }];
+    const createEntry = jest.spyOn(db.dkpEntry, 'create');
+    const ended: Array<[string, Date, Date]> = [];
+    service.onRaidEnded = async (eventId, startsAt, endsAt) => {
+      ended.push([eventId, startsAt, endsAt]);
+      return 2;
+    };
+
+    await service.changeStatus('e-1', { status: 'FINALIZING' }, ACTOR);
+
+    expect(events[0]).toMatchObject({ status: 'FINALIZING', raidLeadBonusEnabled: true });
+    expect(createEntry).toHaveBeenCalledWith({
+      data: expect.objectContaining({ type: 'RAID_LEAD_BONUS', amount: 1, memberId: 'm-rl' }),
+    });
+    expect(ended).toEqual([
+      ['e-1', new Date('2026-03-03T17:00:00Z'), new Date('2026-03-03T19:00:00Z')],
+    ]);
+    expect(audit.map((row) => row.action)).toEqual(['EVENT_STATUS_CHANGE', 'ABSENCE_AUTO_MARK']);
+  });
+
+  it('старт не трогает бонус РЛ и авто-отметки', async () => {
+    const { db, events, audit } = makeDb([{ id: 'e-1' }]);
+    const service = new EventsService(db);
+    const createEntry = jest.spyOn(db.dkpEntry, 'create');
+    service.onRaidEnded = async () => 2;
+
+    await service.changeStatus('e-1', { status: 'RUNNING' }, ACTOR);
+
+    expect(events[0]!.raidLeadBonusEnabled).toBeUndefined();
+    expect(createEntry).not.toHaveBeenCalled();
+    expect(audit.map((row) => row.action)).toEqual(['EVENT_STATUS_CHANGE']);
   });
 
   it('отмена ивента окно кода не открывает', async () => {
@@ -854,14 +940,14 @@ describe('EventsService.changeStatus', () => {
     const own = makeDb([{ id: 'e-1' }]);
     const ownService = new EventsService(own.db);
     await ownService.changeStatus('e-1', { status: 'RUNNING' }, raidLead);
-    await ownService.changeStatus('e-1', { status: 'FINISHED' }, raidLead);
-    expect(own.events[0]!.status).toBe('FINISHED');
+    await ownService.changeStatus('e-1', { status: 'FINALIZING' }, raidLead);
+    expect(own.events[0]!.status).toBe('FINALIZING');
 
     const unassigned = makeDb([{ id: 'e-1', creatorId: 'm-author' }]);
     const unassignedService = new EventsService(unassigned.db);
     await unassignedService.changeStatus('e-1', { status: 'RUNNING' }, officer);
-    await unassignedService.changeStatus('e-1', { status: 'FINISHED' }, officer);
-    expect(unassigned.events[0]!.status).toBe('FINISHED');
+    await unassignedService.changeStatus('e-1', { status: 'FINALIZING' }, officer);
+    expect(unassigned.events[0]!.status).toBe('FINALIZING');
   });
 });
 
@@ -1223,14 +1309,17 @@ describe('назначенный РЛ и финальные состояния',
     expect(events.map((e) => e.id)).toEqual(['other-series']);
     expect(audit).toHaveLength(1);
   });
-  it.each(['FINISHED', 'CANCELLED'])('параметры %s не меняются даже Главой', async (status) => {
-    const { db, events, audit } = makeDb([{ id: 'e1', status }]);
-    await expect(
-      new EventsService(db).update('e1', { place: 'Новое место' }, ACTOR, 'GUILD_LEADER'),
-    ).rejects.toThrow(ConflictException);
-    expect(events[0].place).toBeNull();
-    expect(audit).toHaveLength(0);
-  });
+  it.each(['FINALIZING', 'FINISHED', 'CANCELLED'])(
+    'параметры %s не меняются даже Главой',
+    async (status) => {
+      const { db, events, audit } = makeDb([{ id: 'e1', status }]);
+      await expect(
+        new EventsService(db).update('e1', { place: 'Новое место' }, ACTOR, 'GUILD_LEADER'),
+      ).rejects.toThrow(ConflictException);
+      expect(events[0].place).toBeNull();
+      expect(audit).toHaveLength(0);
+    },
+  );
 });
 
 describe('Атомарное создание', () => {
@@ -1431,27 +1520,28 @@ describe('Набор добровольного ивента (#353)', () => {
   it('завершение добровольного не вызывает авто-отметки отсутствий (#352)', async () => {
     const { db, audit } = makeDb([voluntaryEvent()]);
     const service = new EventsService(db);
-    let finishedCalls = 0;
-    service.onEventFinished = async () => {
-      finishedCalls++;
+    let endedCalls = 0;
+    service.onRaidEnded = async () => {
+      endedCalls++;
       return 1;
     };
     await service.changeStatus('ev', { status: 'RUNNING' }, organizer);
     await service.changeStatus('ev', { status: 'FINISHED' }, organizer);
-    expect(finishedCalls).toBe(0);
+    expect(endedCalls).toBe(0);
     expect(audit.map((row) => row.action)).not.toContain('ABSENCE_AUTO_MARK');
   });
 
-  it('завершение обязательного по-прежнему вызывает авто-отметки (#352, регрессия)', async () => {
-    const { db } = makeDb([{ id: 'e-1' }]);
+  it('окончание рейда обязательного по-прежнему вызывает авто-отметки (#352, регрессия)', async () => {
+    const { db, events } = makeDb([{ id: 'e-1' }]);
     const service = new EventsService(db);
-    let finishedCalls = 0;
-    service.onEventFinished = async () => {
-      finishedCalls++;
+    let endedCalls = 0;
+    service.onRaidEnded = async () => {
+      endedCalls++;
       return 0;
     };
     await service.changeStatus('e-1', { status: 'RUNNING' }, ACTOR);
     await service.changeStatus('e-1', { status: 'FINISHED' }, ACTOR);
-    expect(finishedCalls).toBe(1);
+    expect(endedCalls).toBe(1);
+    expect(events[0]!.status).toBe('FINALIZING');
   });
 });

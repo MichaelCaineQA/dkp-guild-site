@@ -3,7 +3,12 @@
 import { useMemo } from 'react';
 import type { ReactNode } from 'react';
 import type { WeekEvent } from '@dkp/shared';
-import { EVENT_PARTICIPATION_LABELS, formatEventTimeRange } from '@dkp/shared';
+import {
+  EVENT_PARTICIPATION_LABELS,
+  EVENT_STATUS_LABELS,
+  formatEventTimeRange,
+  isPastEvent,
+} from '@dkp/shared';
 import { useClientPage } from '../../lib/pagination';
 import { Button } from './controls';
 import { Badge } from './data';
@@ -46,7 +51,7 @@ export function MobileCalendarList({
           key={event.id}
           type="button"
           onClick={() => onSelect(event)}
-          className={`w-full rounded-lg border border-line bg-surface p-3 text-left ${+new Date(event.endsAt) <= Date.now() || event.status === 'FINISHED' ? 'opacity-60' : ''}`}
+          className={`w-full rounded-lg border border-line bg-surface p-3 text-left ${isPastEvent(event, new Date()) ? 'opacity-60' : ''}`}
         >
           <span className="block text-xs text-secondary">
             {new Date(event.startsAt).toLocaleString('ru-RU', {
@@ -159,23 +164,24 @@ export function WeekEventButton({
   onSelect: () => void;
   onDecline: () => void;
 }) {
-  const past = +new Date(event.endsAt) <= Date.now();
+  // Ждущий подведения итогов (#399) не считается прошедшим: пока управляющий
+  // не подведёт итоги, строка остаётся такой же заметной, как идущее событие.
+  const past = isPastEvent(event, new Date());
   // Цветная полоса слева по статусу ивента (как на референсе расписания)
   const statusBar: Record<string, string> = {
     PLANNED: 'shadow-[inset_3px_0_0_0_var(--status-warning)]',
     RUNNING: 'shadow-[inset_3px_0_0_0_var(--accent-cyan)]',
+    // Рейд состоялся, итоги ждут управляющего
+    FINALIZING: 'shadow-[inset_3px_0_0_0_var(--status-success)]',
     CANCELLED: 'shadow-[inset_3px_0_0_0_var(--text-muted)]',
   };
   const statusBadge: Record<string, 'success' | 'accent' | 'warning' | 'neutral'> = {
     PLANNED: 'warning',
     RUNNING: 'accent',
+    FINALIZING: 'success',
     CANCELLED: 'neutral',
   };
-  const statusLabel: Record<string, string> = {
-    PLANNED: 'Запланирован',
-    RUNNING: 'Идёт',
-    CANCELLED: 'Отменён',
-  };
+  const statusLabel: Record<string, string> = EVENT_STATUS_LABELS;
   return (
     <div>
       <button

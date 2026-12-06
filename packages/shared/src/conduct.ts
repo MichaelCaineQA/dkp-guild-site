@@ -145,8 +145,14 @@ export const summaryActionSchema = z.discriminatedUnion('kind', [
     .strict(),
 ]);
 export type SummaryAction = z.infer<typeof summaryActionSchema>;
+/**
+ * «Подвести итоги» (план 2.2, решение 29): пакет подготовленных корректировок.
+ * Пустой список — подтверждение итогов без правок; оно завершает ивент
+ * в статусе «Подведение итогов» и ничего не меняет у остальных (проверяет
+ * сервис). У уже завершённого ивента пакет обязан содержать корректировки.
+ */
 export const applyEventSummarySchema = z
-  .object({ requestId: z.string().uuid(), actions: z.array(summaryActionSchema).min(1).max(1000) })
+  .object({ requestId: z.string().uuid(), actions: z.array(summaryActionSchema).max(1000) })
   .strict()
   .superRefine((value, ctx) => {
     const used = new Set<string>();
@@ -167,6 +173,8 @@ export interface ApplyEventSummaryResult {
   ok: true;
   applied: number;
   repeated: boolean;
+  /** Ивент в «Подведении итогов» стал «Завершён» этим запросом; повтор квитанции — false. */
+  finished: boolean;
 }
 export function previewSummaryStatus(
   row: EventSummaryRow,

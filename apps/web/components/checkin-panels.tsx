@@ -203,7 +203,7 @@ export function RaidLeadCodePanel({
       setError(null);
     } catch (err) {
       const status = (err as { status?: number }).status;
-      setError(status === 403 ? 'Код доступен РЛ ивета и офицерам' : 'Код недоступен');
+      setError(status === 403 ? 'Код доступен РЛ ивента и офицерам' : 'Код недоступен');
     }
   }, [eventId]);
 

@@ -8,10 +8,11 @@ import {
 } from '@nestjs/common';
 import {
   DEFAULT_RAID_LEAD_BONUS_PERCENT,
-  EVENT_TRANSITIONS,
   can,
+  canChangeEventStatus,
   canCreateEvent,
   canManageEvent,
+  eventStatusTarget,
   isEventEditable,
   isVoluntaryOrganizer,
   type EventParticipation,
@@ -764,7 +765,7 @@ export class EventsService {
       throw new ForbiddenException('Редактировать может офицер или РЛ ивента');
     }
     if (!isEventEditable(event.status)) {
-      throw new ConflictException('Завершённый или отменённый ивент доступен только для просмотра');
+      throw new ConflictException('Оконченный или отменённый ивент доступен только для просмотра');
     }
     if (
       input.raidLeadId !== undefined &&
@@ -836,11 +837,20 @@ export class EventsService {
   }
 
   /**
-   * Смена статуса: planned → running → finished / cancelled (план 2.1).
+   * Смена статуса кнопками (план 2.1, 2.2, решение 29): planned → running →
+   * «подведение итогов» / finished, отменён — из planned и running.
    * «Начать ивент» и «Завершить ивент» (решение №23) той же транзакцией
    * открывают окно кода — статус и окно не расходятся. Статус перечитывается
    * внутри транзакции: при одновременных нажатиях двух управляющих второй
    * получает конфликт сериализации, повторяет и видит 409 — код один.
+   *
+   * «Завершить ивент» окончившегося рейда: обязательный ивент переходит в
+   * «Подведение итогов» (FINALIZING) — итоги подведёт «Подвести итоги»
+   * (conduct.service), добровольный — сразу в «Завершён». Оба окончания рейда
+   * закрывают состав и параметры ивента; у обязательного включается и
+   * начисляется бонус РЛ, а после коммита отсутствующим по уважительной
+   * ставится авто-отметка — как до появления промежуточного статуса, когда
+   * эти действия выполнялись тем же нажатием.
    */
   async changeStatus(
     id: string,
@@ -849,6 +859,10 @@ export class EventsService {
   ): Promise<{ id: string; status: string }> {
     const input: ChangeEventStatusInput = changeEventStatusSchema.parse(body);
     const event = await this.mustExist(id);
+    // Режим участия неизменяем, поэтому цель запроса известна и до транзакции.
+    const target = eventStatusTarget(input.status, event.participation);
+    const raidEnded = target === 'FINALIZING' || target === 'FINISHED';
+    const mandatory = event.participation !== 'VOLUNTARY';
 
     await serializable(this.db, async (tx) => {
       const current = await tx.event.findUnique({
@@ -860,29 +874,32 @@ export class EventsService {
       });
       if (!current) throw new NotFoundException('Ивент не найден');
       this.assertStatusChange(current, input.status, actor);
-      const finishing = input.status === 'FINISHED';
-      // Добровольный ивент (#351): без ДКП и без окон чек-ин кодов.
-      const voluntary = current.participation === 'VOLUNTARY';
       await tx.event.update({
         where: { id },
         data: {
-          status: input.status,
-          ...(finishing && !voluntary ? { raidLeadBonusEnabled: true } : {}),
+          status: target,
+          ...(raidEnded && mandatory ? { raidLeadBonusEnabled: true } : {}),
         },
       });
-      if (finishing && !voluntary) {
+      if (raidEnded && mandatory) {
         await awardRaidLeadBonus(tx.dkpEntry, id, current.raidLeadId, current.raidLeadBonusPercent);
       }
       await this.audit(
         actor,
         'EVENT_STATUS_CHANGE',
         id,
-        `Статус ${current.status} → ${input.status}`,
+        `Статус ${current.status} → ${target}`,
         tx.auditLog,
       );
-      const phase =
-        input.status === 'RUNNING' ? 'START' : input.status === 'FINISHED' ? 'END' : null;
-      if (phase && !voluntary && this.onEventCodeLaunch) {
+      // Добровольный ивент (#351): без окон чек-ин кодов.
+      const phase = !mandatory
+        ? null
+        : target === 'RUNNING'
+          ? 'START'
+          : target === 'FINALIZING'
+            ? 'END'
+            : null;
+      if (phase && this.onEventCodeLaunch) {
         await this.onEventCodeLaunch(
           tx as unknown as CheckInLaunchDb,
           id,
@@ -893,16 +910,12 @@ export class EventsService {
       }
     });
 
-    // Закрытие ивента: отсутствующим по уважительной — авто-отметка
+    // Окончание рейда: отсутствующим по уважительной — авто-отметка
     // EXCUSED_ABSENCE (план 2.3, issue #11). Хук опционален: без него
-    // (старые вызовы/тесты) завершение работает как раньше.
+    // (старые вызовы/тесты) окончание рейда работает как раньше.
     // Добровольный ивент (#352, решение 26): отсутствий и отметок нет.
-    if (
-      input.status === 'FINISHED' &&
-      event.participation !== 'VOLUNTARY' &&
-      this.onEventFinished
-    ) {
-      const marked = await this.onEventFinished(id, event.startsAt, event.endsAt);
+    if (raidEnded && mandatory && this.onRaidEnded) {
+      const marked = await this.onRaidEnded(id, event.startsAt, event.endsAt);
       if (marked > 0) {
         await this.audit(
           actor,
@@ -912,7 +925,7 @@ export class EventsService {
         );
       }
     }
-    return { id, status: input.status };
+    return { id, status: target };
   }
 
   /** Право и допустимость перехода — по статусу, перечитанному в транзакции. */
@@ -929,14 +942,18 @@ export class EventsService {
           isVoluntaryOrganizer({ ...actor, rank: actor.rank ?? null }, event);
     if (!permitted) throw new ForbiddenException('Нет права на изменение статуса ивента');
 
-    const allowed = EVENT_TRANSITIONS[event.status] ?? [];
-    if (!allowed.includes(status)) {
+    // «Завершён» ивенту в «Подведении итогов» даёт только «Подвести итоги».
+    if (event.status === 'FINALIZING' && status === 'FINISHED')
+      throw new ConflictException(
+        'Ивент в подведении итогов — завершите его кнопкой «Подвести итоги»',
+      );
+    if (!canChangeEventStatus(event.status, status, event.participation)) {
       throw new ConflictException(`Переход ${event.status} → ${status} невозможен`);
     }
   }
 
-  /** Хук завершения ивента — ставится модулем отсутствий (issue #11). */
-  onEventFinished?: (eventId: string, startsAt: Date, endsAt: Date) => Promise<number>;
+  /** Хук окончания рейда — ставит модуль отсутствий (issue #11): авто-отметка уважительных. */
+  onRaidEnded?: (eventId: string, startsAt: Date, endsAt: Date) => Promise<number>;
 
   /**
    * Хук запуска кода — ставит модуль чек-ина (решение №23): «Начать ивент»

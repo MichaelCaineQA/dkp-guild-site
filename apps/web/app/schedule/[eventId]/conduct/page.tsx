@@ -5,6 +5,7 @@ import {
   applyEventSummarySchema,
   can,
   canDecideLotOutcome,
+  EVENT_STATUS_LABELS,
   type ApplyEventSummaryInput,
   type ApplyEventSummaryResult,
   type EventSummaryRow,
@@ -47,12 +48,7 @@ interface EventRow {
   raidLeadName: string;
   participation?: 'MANDATORY' | 'VOLUNTARY';
 }
-const STATUS_LABELS: Record<string, string> = {
-  PLANNED: 'Запланирован',
-  RUNNING: 'Идёт',
-  FINISHED: 'Завершён',
-  CANCELLED: 'Отменён',
-};
+const STATUS_LABELS: Record<string, string> = EVENT_STATUS_LABELS;
 export default function ConductPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const { user, loading } = useSession();
@@ -120,6 +116,11 @@ export default function ConductPage() {
   const allowed = can(user, 'events.conduct', event);
   const canEdit = allowed && event.status !== 'CANCELLED';
   const locked = busy || attempt !== null;
+  // Рейд окончен, итоги ждут управляющего (#399): «Подвести итоги» завершает
+  // ивент — с корректировками или без них. В прочих статусах кнопка применяет
+  // только подготовленные корректировки.
+  const awaitingSummary = event.status === 'FINALIZING';
+  const canApply = allowed && (actions.length > 0 || awaitingSummary || attempt !== null);
   const apply = async () => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -136,7 +137,9 @@ export default function ConductPage() {
       setActions([]);
       setAttempt(null);
       setMessage(
-        `Итоги сохранены. Корректировок: ${result.applied}${result.repeated ? ' (повтор запроса без новых начислений)' : ''}.`,
+        result.finished
+          ? `Итоги подведены — ивент завершён. Корректировок: ${result.applied}.`
+          : `Итоги сохранены. Корректировок: ${result.applied}${result.repeated ? ' (повтор запроса без новых начислений)' : ''}.`,
       );
       window.dispatchEvent(new Event('dkp:changed'));
       await load();
@@ -176,7 +179,7 @@ export default function ConductPage() {
           eventEndsAt={event.endsAt}
         />
         {/* Код виден управляющему при любом статусе, кроме отмены: финальное окно
-            открывается тем же нажатием, что завершает ивент, и действует ещё windowSec. */}
+            открывается тем же нажатием, что оканчивает рейд, и действует ещё windowSec. */}
         {allowed && event.status !== 'CANCELLED' && (
           <ConductActionsPanel
             key={`codes-${version}`}
@@ -239,7 +242,13 @@ export default function ConductPage() {
               ДКП за код рассчитываются по настройкам гильдии. Записи журнала не переписываются.
               Черновик сохраняется только при применении итогов.
             </Muted>
-            {actions.length === 0 && <p className="mt-2">Корректировок пока нет</p>}
+            {actions.length === 0 && (
+              <p className="mt-2">
+                {awaitingSummary
+                  ? 'Корректировок нет — итоги будут подтверждены как есть, ивент станет «Завершён».'
+                  : 'Корректировок пока нет'}
+              </p>
+            )}
             <ol className="my-3 flex flex-col gap-2">
               {corrections.rows.map((action, position) => {
                 // номер и позиция в черновике — от начала списка, а не страницы
@@ -277,11 +286,7 @@ export default function ConductPage() {
               </div>
             )}
             {allowed && (
-              <Button
-                variant="primary"
-                disabled={busy || actions.length === 0}
-                onClick={() => void apply()}
-              >
+              <Button variant="primary" disabled={busy || !canApply} onClick={() => void apply()}>
                 {busy ? 'Сохранение…' : attempt ? 'Повторить применение' : 'Подвести итоги'}
               </Button>
             )}
@@ -336,10 +341,10 @@ function ConductActionsPanel({
   onError: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  /** Действие, ждущее подтверждения: окно кода открывается один раз, завершённый ивент не вернуть. */
-  const [pending, setPending] = useState<'RUNNING' | 'FINISHED' | null>(null);
+  /** Действие, ждущее подтверждения: окно кода открывается один раз, оконченный рейд не вернуть. */
+  const [pending, setPending] = useState<'RUNNING' | 'FINALIZING' | null>(null);
   const copy = pending === 'RUNNING' ? START_EVENT_COPY : FINISH_EVENT_COPY;
-  const changeStatus = async (action: 'RUNNING' | 'FINISHED') => {
+  const changeStatus = async (action: 'RUNNING' | 'FINALIZING') => {
     setBusy(true);
     try {
       await api(`/events/${eventId}/status`, {
@@ -350,7 +355,7 @@ function ConductActionsPanel({
       onDone(
         action === 'RUNNING'
           ? 'Ивент начат — окно стартового кода открыто'
-          : 'Ивент завершён — окно финального кода открыто',
+          : 'Окно финального кода открыто. Проверьте отметки и подведите итоги.',
       );
     } catch (err) {
       const httpStatus = (err as { status?: number }).status;
@@ -382,12 +387,19 @@ function ConductActionsPanel({
         <>
           <p className="mb-3 text-sm text-secondary">
             Завершите ивент, когда рейд закончится: окно финального кода откроется в момент нажатия.
-            Дроп и лоты фиксируются до завершения.
+            Дроп и лоты фиксируются до окончания рейда.
           </p>
-          <Button variant="primary" disabled={busy} onClick={() => setPending('FINISHED')}>
+          <Button variant="primary" disabled={busy} onClick={() => setPending('FINALIZING')}>
             Завершить ивент
           </Button>
         </>
+      )}
+      {status === 'FINALIZING' && (
+        <p className="text-sm text-secondary">
+          Рейд окончен — участники отмечаются финальным кодом, пока окно открыто. Проверьте чек-лист
+          и подведите итоги: с корректировками или без них. Ивент станет «Завершён» только после
+          этого.
+        </p>
       )}
       <RaidLeadCodePanel eventId={eventId} />
       {error && <ErrorText>{error}</ErrorText>}
