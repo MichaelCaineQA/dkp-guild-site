@@ -312,7 +312,9 @@ export function EventCard({
 
           {/* Чек-ин кодами (план 2.2): игрок отмечается, управляющий видит код.
               Финальное окно открыто и после окончания рейда — его открывает «Завершить ивент». */}
-          {status !== 'CANCELLED' && <CheckInPanel eventId={event.id} />}
+          {user?.memberId && status !== 'CANCELLED' && (
+            <CheckInPanel key={`player-code-${codesVersion}`} eventId={event.id} />
+          )}
           {canConduct && status !== 'CANCELLED' && (
             <RaidLeadCodePanel key={codesVersion} eventId={event.id} />
           )}

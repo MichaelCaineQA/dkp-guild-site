@@ -317,13 +317,6 @@ test(
       };
       eventId = await createEvent(name, 0);
       sentinelId = await createEvent(sentinelName, 125);
-      expect(
-        (
-          await officer.request.post(`/api/events/${eventId}/status`, {
-            data: { status: 'RUNNING' },
-          })
-        ).ok(),
-      ).toBe(true);
       await member.request.post('/api/auth/test-login', { data: { username: 'test-member' } });
       await member.request.get('/api/auth/me');
 
@@ -336,15 +329,39 @@ test(
       await officerPage.goto('/schedule');
       await expect(row()).toBeVisible({ timeout: 60_000 });
       await row().click();
+      await officerPage.getByRole('button', { name: 'Начать ивент' }).click();
+      await officerPage
+        .getByRole('dialog', { name: 'Начать ивент?' })
+        .getByRole('button', { name: 'Начать', exact: true })
+        .click();
+      await expect(officerPage.getByText('Отметиться кодом (старт):')).toBeVisible();
+      await expect(
+        officerPage.getByRole('group', { name: 'Мой чек-ин (старт)' }).getByRole('button'),
+      ).toHaveCount(4);
       await expect(cardStatus('Идёт')).toBeVisible();
       await officerPage.getByRole('button', { name: 'Завершить ивент' }).click();
       await officerPage
         .getByRole('dialog', { name: 'Завершить ивент?' })
         .getByRole('button', { name: 'Завершить', exact: true })
         .click();
-      // Сообщение карточки здесь не ждём: страница перечитывает список и на это
-      // время размонтирует карточку (#400). Статус — по бейджу заголовка.
       await expect(cardStatus('Подведение итогов')).toBeVisible({ timeout: 30_000 });
+      await expect(
+        officerPage.getByText('Окно финального кода открыто. Проверьте отметки и подведите итоги.'),
+      ).toBeVisible();
+      await expect(officerPage.getByText('Отметиться кодом (финал):')).toBeVisible();
+      const ownFinalCheckIn = officerPage.getByRole('group', { name: 'Мой чек-ин (финал)' });
+      await expect(ownFinalCheckIn.getByRole('button')).toHaveCount(4);
+      await expect(officerPage.getByRole('group', { name: 'Мой чек-ин (старт)' })).toHaveCount(0);
+      if (process.env.CAPTURE_SCREENSHOTS) {
+        const layout = (page.viewportSize()?.width ?? 1280) < 1024 ? 'mobile' : 'desktop';
+        await officerPage.getByText('Без КП', { exact: false }).first().click();
+        await officerPage
+          .getByText('Окно финального кода открыто. Проверьте отметки и подведите итоги.')
+          .scrollIntoViewIfNeeded();
+        await officerPage.screenshot({
+          path: `docs/screenshots/400-schedule-message-${layout}.png`,
+        });
+      }
       // Статус и окно сверяем на сервере.
       const finalCode = await (
         await officer.request.get(`/api/events/${eventId}/checkin/code`)
@@ -409,9 +426,9 @@ test(
       // Завершённый ивент список недели скрывает; соседняя строка загружена —
       // значит, список уже отрисован.
       await officerPage.goto('/schedule');
-      await expect(
-        officerPage.getByRole('button', { name: new RegExp(sentinelName) }),
-      ).toBeVisible();
+      await expect(officerPage.getByRole('button', { name: new RegExp(sentinelName) })).toBeVisible(
+        { timeout: 30_000 },
+      );
       await expect(row()).toHaveCount(0);
     } finally {
       if (sentinelId)
