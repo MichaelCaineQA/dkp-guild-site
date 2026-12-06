@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { formatTargetRoles, itemInputSchema, itemStartPrice, normalizeTargetRoles } from './items';
+import {
+  formatTargetRoles,
+  itemInputSchema,
+  itemStartPrice,
+  normalizeTargetRoles,
+  rarityRank,
+  sortItemsByRarityDesc,
+} from './items';
 
 describe('items: справочник предметов (issue #92)', () => {
   describe('normalizeTargetRoles', () => {
@@ -80,6 +87,49 @@ describe('items: справочник предметов (issue #92)', () => {
     it('печатает подписи по-русски', () => {
       expect(formatTargetRoles(['ALL'])).toBe('Все');
       expect(formatTargetRoles(['TANK', 'DPS'])).toBe('ДД, Танк');
+    });
+  });
+
+  describe('rarityRank и sortItemsByRarityDesc (пикер аукциона)', () => {
+    it('ранг растёт от «Обычного» к «Легендарному»', () => {
+      expect(rarityRank('Обычный')).toBe(0);
+      expect(rarityRank('Эпический 1')).toBeGreaterThan(rarityRank('Редкий'));
+      expect(rarityRank('Легендарный')).toBeGreaterThan(rarityRank('Эпический 3'));
+    });
+
+    it('неизвестная и пустая редкость — в конце списка', () => {
+      expect(rarityRank('Редкий 2')).toBe(-1);
+      expect(rarityRank(null)).toBe(-1);
+    });
+
+    it('сортирует по убыванию редкости, внутри — по алфавиту', () => {
+      const sorted = sortItemsByRarityDesc([
+        { name: 'Редкий меч', rarity: 'Редкий' },
+        { name: 'Эп 2', rarity: 'Эпический 2' },
+        { name: 'Эп 3', rarity: 'Эпический 3' },
+        { name: 'А-лега', rarity: 'Легендарный' },
+        { name: 'Б-лега', rarity: 'Легендарный' },
+        { name: 'Странная', rarity: 'Редкий 2' },
+        { name: 'Без редкости', rarity: null },
+      ]);
+      expect(sorted.map((item) => item.name)).toEqual([
+        'А-лега',
+        'Б-лега',
+        'Эп 3',
+        'Эп 2',
+        'Редкий меч',
+        'Без редкости',
+        'Странная',
+      ]);
+    });
+
+    it('не мутирует исходный массив', () => {
+      const source = [
+        { name: 'А', rarity: 'Редкий' },
+        { name: 'Б', rarity: 'Легендарный' },
+      ];
+      sortItemsByRarityDesc(source);
+      expect(source.map((item) => item.name)).toEqual(['А', 'Б']);
     });
   });
 });

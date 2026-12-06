@@ -866,6 +866,12 @@ export const schemas: Record<string, SchemaObject> = {
       type: 'boolean',
       description: 'Отметка «Архибосс» (#208): желаемое архибосс-оружие выбирается по ней.',
     },
+    iconPath: {
+      ...str,
+      nullable: true,
+      description:
+        'Иконка из импорта игрового каталога TL (решение 30); null — предмет создан офицерами вручную.',
+    },
   }),
 };
 const manualAmount = schemas.ManualDkp.properties?.amount as SchemaObject;

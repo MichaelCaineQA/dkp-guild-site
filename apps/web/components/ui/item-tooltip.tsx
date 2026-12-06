@@ -15,7 +15,7 @@ import { api } from '../../lib/api';
  */
 
 /** Цвет названия по редкости; незнакомая редкость — нейтральный. */
-const RARITY_COLORS: Record<string, string> = {
+export const ITEM_RARITY_COLORS: Record<string, string> = {
   Обычный: '#9aa0a6',
   Необычный: '#6fbf5f',
   Редкий: '#4aa8ff',
@@ -122,7 +122,9 @@ export function ItemTooltip({
                 )}
                 <span
                   className="font-semibold"
-                  style={{ color: RARITY_COLORS[detail.rarity ?? ''] ?? 'var(--color-primary)' }}
+                  style={{
+                    color: ITEM_RARITY_COLORS[detail.rarity ?? ''] ?? 'var(--color-primary)',
+                  }}
                 >
                   {detail.name}
                 </span>

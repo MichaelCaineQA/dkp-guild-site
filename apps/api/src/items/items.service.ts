@@ -38,8 +38,14 @@ interface StoredItem {
   _count?: { lootDrops: number };
 }
 
-/** Поля предмета для форм выбора (issue #389). */
-const ITEM_OPTION_SELECT = { id: true, name: true, rarity: true, isArchboss: true } as const;
+/** Поля предмета для форм выбора (issue #389): иконка нужна пикеру аукциона. */
+const ITEM_OPTION_SELECT = {
+  id: true,
+  name: true,
+  rarity: true,
+  isArchboss: true,
+  iconPath: true,
+} as const;
 
 interface ItemsTx {
   item: {
@@ -132,6 +138,7 @@ export class ItemsService {
       name: item.name,
       rarity: item.rarity,
       isArchboss: item.isArchboss,
+      iconPath: item.iconPath ?? null,
     }));
   }
 

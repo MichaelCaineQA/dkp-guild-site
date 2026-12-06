@@ -182,6 +182,7 @@ describe('ItemsService (issue #92)', () => {
       name: 'Предмет 00',
       rarity: 'Легендарный',
       isArchboss: false,
+      iconPath: null,
     });
     expect(options[1]!.isArchboss).toBe(true);
     // без числа лотов и стартовой цены — формам выбора они не нужны

@@ -13,7 +13,7 @@ import {
   type LotDefaults,
 } from '@dkp/shared';
 import { api } from '../lib/api';
-import { Button, ErrorText, Field, Input, Modal, Muted, Select } from './ui';
+import { Button, ErrorText, Field, Input, ItemPicker, Modal, Muted, Select } from './ui';
 import {
   LotParamsFields,
   lotParamsFromDefaults,
@@ -135,20 +135,12 @@ export function CreateLotDialog({
           автосписание; продлить или отменить может Глава/Админ.
         </Muted>
         <Field label="Предмет из справочника">
-          <Select
+          <ItemPicker
+            items={items}
             value={itemId}
-            onChange={(e) => void pickItem(e.target.value)}
-            aria-label="Предмет из справочника"
-          >
-            <option value="">Выберите предмет…</option>
-            {items.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-                {item.rarity ? ` (${item.rarity})` : ''}
-                {item.isArchboss ? ' — Архибосс' : ''}
-              </option>
-            ))}
-          </Select>
+            onChange={(id) => void pickItem(id)}
+            ariaLabel="Предмет из справочника"
+          />
         </Field>
         {!creatingItem ? (
           <Button

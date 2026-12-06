@@ -5,6 +5,7 @@ export { ProfileDetails, ProfileHistory, ProfileLoot } from './profile';
 export { Stack } from './layout';
 export { WeaponPicker } from './weapon-picker';
 export { ItemTooltip, clearItemTooltipCache } from './item-tooltip';
+export { ItemPicker } from './item-picker';
 
 export * from './modal';
 export * from './dashboard';

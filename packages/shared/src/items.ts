@@ -152,6 +152,34 @@ export interface ItemOption {
   rarity: string | null;
   /** Отметка «Архибосс» (issue #208): желаемое архибосс-оружие выбирается по ней. */
   isArchboss: boolean;
+  /** Иконка из импорта каталога TL (public/tl-icons); null — создан вручную. */
+  iconPath: string | null;
+}
+
+/**
+ * Ранг редкости для сортировки по убыванию качества: индекс в словаре
+ * ITEM_RARITIES (они перечислены от «Обычного» к «Легендарному»);
+ * неизвестная или пустая редкость — (-1), оказывается в конце списка.
+ */
+export function rarityRank(rarity: string | null): number {
+  if (!rarity) return -1;
+  const index = (ITEM_RARITIES as readonly string[]).indexOf(rarity);
+  return index;
+}
+
+/**
+ * Сортировка предметов по убыванию редкости, внутри группы — по названию.
+ * Для пикеров аукциона (решение владельца от 2026-12-06): высокое качество
+ * сверху. Неизвестные редкости — в конец, по алфавиту.
+ */
+export function sortItemsByRarityDesc<T extends { rarity: string | null; name: string }>(
+  items: readonly T[],
+): T[] {
+  return [...items].sort((a, b) => {
+    const diff = rarityRank(b.rarity) - rarityRank(a.rarity);
+    if (diff !== 0) return diff;
+    return a.name.localeCompare(b.name, 'ru');
+  });
 }
 
 /** Строка справочника в API и UI. */
