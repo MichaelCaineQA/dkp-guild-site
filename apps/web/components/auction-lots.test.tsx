@@ -116,10 +116,48 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.clearAllMocks();
 });
 
 describe('AuctionLots: список (issue #98)', () => {
+  it('обновляет отсчёт каждую секунду, учитывает продление и показывает итог из среза', async () => {
+    vi.mocked(api).mockResolvedValue(page([row()]));
+    const snapshot = state();
+    const connection = { status: 'live' } as const;
+    const rejoin = vi.fn();
+    vi.mocked(useAuctionLot).mockReturnValue({ state: snapshot, connection, rejoin });
+    const view = <AuctionLots viewerMemberId="m-1" viewerRole="DPS" />;
+    const { rerender } = render(view);
+    const open = await screen.findByRole('button', { name: 'Открыть' });
+    vi.useFakeTimers({ toFake: ['performance', 'setInterval', 'clearInterval'] });
+    fireEvent.click(open);
+
+    expect(screen.getByText('До конца торгов: 01:00')).toBeDefined();
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByText('До конца торгов: 00:59')).toBeDefined();
+
+    const extended = { ...snapshot.lot, endsAt: '2026-11-10T18:02:00.000Z' };
+    vi.mocked(useAuctionLot).mockReturnValue({
+      state: { ...snapshot, lot: extended },
+      connection,
+      rejoin,
+    });
+    rerender(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" />);
+    expect(screen.getByText('До конца торгов: 01:29')).toBeDefined();
+    act(() => vi.advanceTimersByTime(90_000));
+    expect(screen.getByText('До конца торгов: 00:00')).toBeDefined();
+
+    vi.mocked(useAuctionLot).mockReturnValue({
+      state: { ...snapshot, lot: { ...extended, status: 'PENDING_HANDOFF' }, winner: AWARDED },
+      connection,
+      rejoin,
+    });
+    rerender(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" />);
+    expect(screen.getByText(/Торги окончены: победитель/)).toBeDefined();
+    expect(screen.queryByText(/До конца торгов/)).toBeNull();
+  });
+
   it('открытые лоты с ведущей ставкой и автором; пустой список — пояснение', async () => {
     vi.mocked(api).mockImplementation(async (path: string) =>
       path === '/auctions?status=OPEN&limit=20&offset=0' ? page([row()]) : page([]),

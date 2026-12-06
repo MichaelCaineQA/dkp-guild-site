@@ -87,15 +87,19 @@ function handoffTargetOf(lot: {
 
 /** Остаток времени лота: единое серверное время + локальный тик. */
 function useCountdown(endsAt: string | null, serverTime: string | null): string | null {
-  const [now, setNow] = useState(() => Date.now());
+  const [serverNow, setServerNow] = useState<number | null>(null);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    if (!serverTime) return;
+    const snapshotTime = Date.parse(serverTime);
+    const receivedAt = performance.now();
+    setServerNow(snapshotTime);
+    const timer = setInterval(() => {
+      setServerNow(snapshotTime + (performance.now() - receivedAt));
+    }, 1000);
     return () => clearInterval(timer);
-  }, []);
-  if (!endsAt || !serverTime) return null;
-  // смещение часов браузера относительно сервера — из среза/события
-  const offset = Date.parse(serverTime) - now;
-  const remaining = Date.parse(endsAt) - (now + offset);
+  }, [serverTime]);
+  if (!endsAt || !serverTime || serverNow === null) return null;
+  const remaining = Date.parse(endsAt) - serverNow;
   if (remaining <= 0) return '00:00';
   const totalSec = Math.ceil(remaining / 1000);
   const h = Math.floor(totalSec / 3600);
@@ -260,12 +264,11 @@ function LotCard({
 }) {
   // Завершённый лот приглушён фоном, но остаётся читаемым (#388); ожидающий
   // выдачи — обычная карточка: действие по нему ещё не сделано.
-  const frame = row.status === 'CLOSED' ? 'border-line bg-surface-muted' : 'border-(--border)';
   return (
     <div
       role="group"
       aria-label={`Лот ${row.itemName}`}
-      className={`flex flex-wrap items-center justify-between gap-3 rounded border p-3 ${frame}`}
+      className={`flex flex-wrap items-center justify-between gap-3 rounded border border-line p-3 ${row.status === 'CLOSED' ? 'bg-surface-muted' : ''}`}
     >
       <div className="flex flex-col gap-1">
         <span className="font-medium">
@@ -353,8 +356,11 @@ function LotModal({
   // Итог действия заменяет выдачу среза целиком: у действия без победителя
   // (отмена, перезапуск) она пустая, пока не придёт свежий срез.
   const winner = applied ? applied.winner : (state?.winner ?? null);
-  const countdown = useCountdown(lot?.endsAt ?? null, state?.serverTime ?? null);
   const status = lot?.status ?? row.status;
+  const countdown = useCountdown(
+    lot?.endsAt ?? null,
+    status === 'OPEN' ? (state?.serverTime ?? null) : null,
+  );
 
   const {
     openManage,
@@ -433,7 +439,7 @@ function LotModal({
             остальным роли интерфейс их не показывает, API ответит 403. На узком
             экране подпись занимает строку целиком, кнопки переносятся ниже. */}
         {canDecideLot && status === 'OPEN' && (
-          <div className="flex flex-wrap items-center gap-2 rounded border border-(--border) p-3">
+          <div className="flex flex-wrap items-center gap-2 rounded border border-line p-3">
             <div className="basis-full sm:basis-auto">
               <Muted>Действия с лотом</Muted>
             </div>
@@ -721,7 +727,7 @@ function BidForm({
   };
 
   return (
-    <div className="flex flex-col gap-2 rounded border border-(--border) p-3">
+    <div className="flex flex-col gap-2 rounded border border-line p-3">
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1">
           <span>
