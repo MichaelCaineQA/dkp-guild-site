@@ -56,7 +56,6 @@ const inputs: Record<string, unknown> = {
   RulesVersionsQuery: shared.rulesVersionsQuerySchema,
   ParticipationInput: shared.participationInputSchema,
   SubmitCheckIn: shared.submitCheckInSchema,
-  SetAttendance: shared.setAttendanceSchema,
   ManualCheckIn: shared.manualCheckInSchema,
   ManualDkp: shared.manualDkpSchema,
   ApplyEventSummary: shared.applyEventSummarySchema,
@@ -603,6 +602,7 @@ export const schemas: Record<string, SchemaObject> = {
   ChecklistRow: object({
     automaticStatus: enumeration(shared.ATTENDANCE_STATUSES),
     statusIsManual: { type: 'boolean' },
+    hasExcusedAbsence: { type: 'boolean' },
     memberId: str,
     memberName: str,
     attendanceStatus: nullable(str),

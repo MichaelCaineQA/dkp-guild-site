@@ -105,7 +105,6 @@ export class ActivityStatisticsService {
               checkinStart: participant.checkinStart,
               checkinEnd: participant.checkinEnd,
               excused,
-              manualStatus: participant.attendanceStatus,
             });
             return {
               eventId: event.id,

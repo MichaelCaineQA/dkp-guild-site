@@ -38,6 +38,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   ITEM_DELETE: 'Удаление предмета',
   EVENT_SUMMARY_APPLY: 'Применение итогов ивента',
   MANUAL_ATTENDANCE: 'Ручная отметка посещения',
+  CHECKIN_REVOKED: 'Снятие отметки чек-ина',
   MANUAL_CHECKIN: 'Ручной чек-ин',
   MANUAL_DKP: 'Ручное изменение ДКП',
   CHECKIN_CODE_GENERATE: 'Генерация чек-ин кода',

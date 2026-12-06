@@ -123,6 +123,7 @@ enum CheckInStatus {
   FAILED // ошибся — дальше только ручная отметка РЛ
   EXPIRED // не успел в окно
   MANUAL // отмечен РЛ вручную
+  REVOKED // отметка снята при подведении итогов
 }
 
 enum DkpEntryType {
@@ -642,6 +643,7 @@ model DkpEntry {
   member Member @relation(fields: [memberId], references: [id])
   type DkpEntryType
   amount Int // >0 начисление, <0 трата/корректировка
+  checkinPhase CheckInPhase? // Доля чек-ина или её компенсирующая запись
   eventId String?
   event Event? @relation(fields: [eventId], references: [id])
   auctionId String?

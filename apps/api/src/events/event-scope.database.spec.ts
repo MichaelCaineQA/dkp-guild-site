@@ -174,14 +174,6 @@ suite('Состав ивента: перевод после создания в 
       ),
     ).rejects.toThrow(ForbiddenException);
     await expect(
-      conduct.setAttendance(
-        id,
-        { memberId: outgoing, status: 'PRESENT', comment: 'Проверка' },
-        admin,
-        null,
-      ),
-    ).rejects.toThrow(ForbiddenException);
-    await expect(
       conduct.manualDkp(
         id,
         { memberId: outgoing, type: 'MANUAL_EARN', amount: 1, comment: 'Проверка' },

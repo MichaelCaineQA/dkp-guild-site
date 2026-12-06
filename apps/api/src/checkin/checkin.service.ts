@@ -109,6 +109,7 @@ export interface CheckInDb {
         amount: number;
         eventId: string;
         comment: string;
+        checkinPhase?: 'START' | 'END';
       };
     }): Promise<{ id: string }>;
   };
@@ -332,6 +333,7 @@ export class CheckInService {
             type: 'CHECKIN_EARN',
             amount,
             eventId,
+            checkinPhase: phase,
             comment: `Чек-ин ${phase === 'START' ? 'старт' : 'финал'}: код верный`,
           },
         });
