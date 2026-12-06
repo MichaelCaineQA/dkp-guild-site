@@ -11,6 +11,7 @@ vi.mock('../lib/use-auction-lot', () => ({ useAuctionLot: vi.fn() }));
 const row = (overrides: Partial<AuctionListRow> = {}): AuctionListRow => ({
   id: 'a-1',
   status: 'OPEN',
+  itemId: 'i-1',
   itemName: 'Клинок рассвета',
   rarity: 'Легендарный',
   targetRoles: ['DPS'],

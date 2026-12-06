@@ -512,6 +512,7 @@ export class AuctionsService {
     return {
       id: lot.id,
       status: lot.status as AuctionListRow['status'],
+      itemId: lot.lootDrop.itemId,
       itemName: lot.lootDrop.item.name,
       rarity: lot.lootDrop.item.rarity,
       targetRoles: lot.targetRoles ?? lot.lootDrop.item.targetRoles,

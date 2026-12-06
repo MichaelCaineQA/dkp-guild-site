@@ -1,0 +1,119 @@
+import { tlItemStatsSchema, type TlItemStats } from './items';
+
+/**
+ * Импорт игрового каталога Throne and Liberty (docs/PLAN.md 2.4, решение
+ * владельца от 2026-12-06): справочник наполняется выгрузкой дата-майна
+ * клиента игры (tl-build.ru, prisma/data/tl-items.json, заливает
+ * apps/api/prisma/seed-items.ts). Здесь — чистая логика маппинга выгрузки
+ * на словари справочника; хранение и БД — в сиде.
+ */
+
+/** Строка выгрузки tl-items.json (см. scripts/build_tl_items_data.py). */
+export interface TlSeedItem {
+  /** id предмета в выгрузке (для происхождения, в БД не пишется). */
+  gameId: string;
+  name: string;
+  rarity: string | null;
+  slot: string | null;
+  tier: string | null;
+  iconPath: string | null;
+  isArchboss: boolean;
+  requiredLevel: number | null;
+  baseStats: Record<string, number>;
+  traits: string[];
+  specialPerk: { name: string; iconPath: string | null; description: string } | null;
+  setName: string | null;
+  setBonuses: {
+    pieces: number;
+    stats: { type: string; value: number }[];
+    passives: { name: string; description: string }[];
+  }[];
+}
+
+/** Маппинг грейдов выгрузки на словарь редкостей справочника (issue #208). */
+export const TL_GRADE_TO_RARITY: Record<string, string> = {
+  Common: 'Обычный',
+  Uncommon: 'Необычный',
+  Rare: 'Редкий',
+  // У «Редкого» уровней качества в словаре нет — редкие Rare2 сводим к «Редкий».
+  Rare2: 'Редкий',
+  Epic: 'Эпический 1',
+  Epic2: 'Эпический 2',
+  Epic3: 'Эпический 3',
+  Legendary: 'Легендарный',
+};
+
+/** Слоты выгрузки на словарь слотов справочника. */
+export const TL_SLOT_TO_RU: Record<string, string> = {
+  Weapon: 'Оружие',
+  Head: 'Голова',
+  Chest: 'Нагрудник',
+  Legs: 'Поножи',
+  Belt: 'Пояс',
+  Hands: 'Перчатки',
+  Feet: 'Сапоги',
+  Necklace: 'Ожерелье',
+  Ring: 'Кольцо',
+  Bracelet: 'Браслет',
+  Cape: 'Плащ',
+  Earring: 'Серьги',
+};
+
+/** Архибоссы TL, по именам которых в выгрузке определяется архибосс-оружие. */
+export const TL_ARCHBOSS_NAMES = [
+  'белландир',
+  'тевент',
+  'ковазан',
+  'калант',
+  'морока',
+  'морукай',
+  'адентус',
+  'джанарот',
+] as const;
+
+/** Оружие Архибоссов (решение 21/#208): оружие и имя содержит имя босса. */
+export function isTlArchboss(slot: string | null, name: string): boolean {
+  if (slot !== 'Оружие') return false;
+  const lower = name.toLowerCase();
+  return TL_ARCHBOSS_NAMES.some((boss) => lower.includes(boss));
+}
+
+const TIER_ORDER: Record<string, number> = { T1: 1, T2: 2, T3: 3 };
+
+/**
+ * Дедуп выгрузки по названию (в справочнике имя уникально): из повторов
+ * остаётся версия с высшим тиром (T3 > T2 > T1), при равных — первая.
+ */
+export function dedupeTlItems<T extends { name: string; tier: string | null }>(
+  items: readonly T[],
+): T[] {
+  const byName = new Map<string, T>();
+  for (const item of items) {
+    const prev = byName.get(item.name);
+    const rank = TIER_ORDER[item.tier ?? ''] ?? 0;
+    const prevRank = prev ? (TIER_ORDER[prev.tier ?? ''] ?? 0) : -1;
+    if (!prev || rank > prevRank) byName.set(item.name, item);
+  }
+  return [...byName.values()];
+}
+
+/** tlStats предмета по выгрузке; выбрасывает ошибку, если структура битая. */
+export function tlItemStatsFromSeed(item: TlSeedItem): TlItemStats {
+  return tlItemStatsSchema.parse({
+    requiredLevel: item.requiredLevel ?? null,
+    baseStats: item.baseStats ?? {},
+    specialPerk: item.specialPerk
+      ? {
+          name: item.specialPerk.name,
+          iconPath: item.specialPerk.iconPath ?? null,
+          description: item.specialPerk.description,
+        }
+      : null,
+    setName: item.setName ?? null,
+    setBonuses: (item.setBonuses ?? []).map((bonus) => ({
+      pieces: bonus.pieces,
+      stats: bonus.stats ?? [],
+      passives: bonus.passives ?? [],
+    })),
+  });
+}

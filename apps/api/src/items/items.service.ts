@@ -9,6 +9,8 @@ import {
   itemRemoveInputSchema,
   itemsQuerySchema,
   itemUpdateInputSchema,
+  tlItemStatsSchema,
+  type ItemDetail,
   type ItemInput,
   type ItemOption,
   type ItemPage,
@@ -29,6 +31,10 @@ interface StoredItem {
   isArchboss: boolean;
   targetRoles: ItemTargetRole[];
   defaultStartPrice: number | null;
+  /** Игровые поля из импорта каталога TL (seed-items.ts); у ручных — null. */
+  iconPath?: string | null;
+  tier?: string | null;
+  tlStats?: unknown;
   _count?: { lootDrops: number };
 }
 
@@ -127,6 +133,20 @@ export class ItemsService {
       rarity: item.rarity,
       isArchboss: item.isArchboss,
     }));
+  }
+
+  /**
+   * Полная карточка предмета для тултипа: игровые характеристики из
+   * импорта каталога TL (tlStats), иконка и тир. Битый tlStats (не бывает
+   * у заливки сидом, но возможен в тестах) отдаётся как null.
+   */
+  async detail(id: string): Promise<ItemDetail> {
+    const item = await this.mustExist(this.db, id);
+    const parsed = tlItemStatsSchema.safeParse(item.tlStats ?? null);
+    return {
+      ...this.toRow(item),
+      tlStats: parsed.success ? parsed.data : null,
+    };
   }
 
   async create(rawInput: unknown, actor: ItemsActor): Promise<ItemRow> {
@@ -239,6 +259,8 @@ export class ItemsService {
       targetRoles: item.targetRoles,
       defaultStartPrice: item.defaultStartPrice,
       lotsCount: item._count?.lootDrops ?? 0,
+      iconPath: item.iconPath ?? null,
+      tier: item.tier ?? null,
     };
   }
 

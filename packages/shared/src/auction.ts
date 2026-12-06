@@ -924,6 +924,8 @@ export interface AuctionMyBid {
 export interface AuctionListRow {
   id: string;
   status: LotStatus;
+  /** Предмет лота (id в справочнике) — ключ тултипа предмета при наведении. */
+  itemId: string;
   itemName: string;
   rarity: string | null;
   targetRoles: ItemTargetRole[];

@@ -27,6 +27,7 @@ import {
   ErrorText,
   Field,
   Input,
+  ItemTooltip,
   LoadError,
   Modal,
   Muted,
@@ -309,7 +310,20 @@ export default function AuctionPage() {
                     <tbody>
                       {visible.map((item) => (
                         <tr key={item.id}>
-                          <Table.Td className="font-medium">{item.name}</Table.Td>
+                          <Table.Td className="font-medium">
+                            <ItemTooltip itemId={item.id}>
+                              {item.iconPath && (
+                                <img
+                                  src={item.iconPath}
+                                  alt=""
+                                  width={20}
+                                  height={20}
+                                  className="mr-1.5 inline size-5 object-contain align-text-bottom"
+                                />
+                              )}
+                              {item.name}
+                            </ItemTooltip>
+                          </Table.Td>
                           {canManage && (
                             <Table.Td>
                               <Button onClick={() => openEdit(item)}>Изменить</Button>{' '}

@@ -24,6 +24,7 @@ import {
   Button,
   Card,
   ErrorText,
+  ItemTooltip,
   Modal,
   Muted,
   Notice,
@@ -248,7 +249,7 @@ export function LootPanel({
               {page.rows.map((drop) => (
                 <tr key={drop.id}>
                   <Table.Td className="font-medium">
-                    {drop.itemName}
+                    <ItemTooltip itemId={drop.itemId}>{drop.itemName}</ItemTooltip>
                     {drop.rarity && <Muted> · {drop.rarity}</Muted>}
                   </Table.Td>
                   <Table.Td>

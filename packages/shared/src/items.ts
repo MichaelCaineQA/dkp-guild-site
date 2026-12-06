@@ -29,8 +29,14 @@ export const ITEM_TARGET_ROLE_LABELS: Record<ItemTargetRole, string> = {
  * Эпический 3 / Легендарный. Оружие Архибоссов не образует отдельного
  * качества — бывает «Эпический 1» или «Эпический 2» и отмечается флагом
  * `isArchboss`.
+ *
+ * С импортом игрового каталога (prisma/seed-items.ts) добавились низкие
+ * качества «Обычный» и «Необычный» — в аукционах гильдии они не участвуют,
+ * но встречаются в справочнике после заливки.
  */
 export const ITEM_RARITIES = [
+  'Обычный',
+  'Необычный',
   'Редкий',
   'Эпический 1',
   'Эпический 2',
@@ -38,7 +44,11 @@ export const ITEM_RARITIES = [
   'Легендарный',
 ] as const;
 
-/** Слоты предмета — подсказки для формы; в БД хранится строка. */
+/**
+ * Слоты предмета — подсказки для формы; в БД хранится строка. «Плащ» и
+ * «Серьги» добавлены под импорт игрового каталога (seed-items.ts); у
+ * созданных вручную предметов они не встречались.
+ */
 export const ITEM_SLOTS = [
   'Оружие',
   'Голова',
@@ -50,6 +60,8 @@ export const ITEM_SLOTS = [
   'Ожерелье',
   'Кольцо',
   'Браслет',
+  'Плащ',
+  'Серьги',
   'Прочее',
 ] as const;
 
@@ -155,7 +167,91 @@ export interface ItemRow {
   defaultStartPrice: number | null;
   /** Сколько раз предмет выставлялся лотами; занятый предмет не удаляется. */
   lotsCount: number;
+  /** Иконка из импорта каталога TL (public/tl-icons); null — создан вручную. */
+  iconPath: string | null;
+  /** Тир из импорта (T1/T2/T3); null — создан вручную. */
+  tier: string | null;
 }
 
-/** Страница справочника с общим числом предметов под поиском. */
+/** Страница справочника с общим числом предметов под поиск. */
 export type ItemPage = Page<ItemRow>;
+
+/* ------------------------------------------------------------------ */
+/* Импорт игрового каталога TL (prisma/seed-items.ts): характеристики  */
+/* предмета для тултипа. Источник — выгрузка tl-build.ru (дата-майн    */
+/* клиента игры). Вручную не заполняется.                              */
+/* ------------------------------------------------------------------ */
+
+/** Ключи базовых характеристик предмета из выгрузки → подписи в тултипе. */
+export const TL_STAT_LABELS: Record<string, string> = {
+  attack_power_main_hand: 'Сила атаки',
+  bonus_attack_power_main_hand: 'Бонусная сила атаки',
+  attack_range_main_hand: 'Дальность атаки',
+  attack_speed_main_hand: 'Скорость атаки',
+  attack_power_off_hand: 'Сила атаки (вторая рука)',
+  bonus_attack_power_off_hand: 'Бонусная сила атаки (вторая рука)',
+  off_hand_attack_chance: 'Шанс атаки второй рукой',
+  melee_armor: 'Защита в ближнем бою',
+  range_armor: 'Защита в дальнем бою',
+  magic_armor: 'Магическая защита',
+  damage_reduction: 'Снижение урона',
+  shield_block_chance: 'Шанс блока щитом',
+  shield_block_efficiency: 'Эффективность блока',
+};
+
+/** Бонус по стату: тип — ключ из TL_STAT_LABELS, значение — величина. */
+const tlStatBonusSchema = z.object({
+  type: z.string(),
+  value: z.number(),
+});
+
+/** Пассивка сет-бонуса: имя и описание из игры. */
+const tlSetPassiveSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+});
+
+/** Специальный перк уникального предмета. */
+const tlSpecialPerkSchema = z.object({
+  name: z.string(),
+  /** Путь к иконке перка (public/tl-icons); может отсутствовать. */
+  iconPath: z.string().nullable().default(null),
+  description: z.string(),
+});
+
+/**
+ * Характеристики предмета из импорта (Item.tlStats): базовые статы,
+ * спец.перк, сет. Порядок статов в тултипе — по TL_STAT_LABELS.
+ */
+export const tlItemStatsSchema = z.object({
+  requiredLevel: z.number().int().nullable().default(null),
+  baseStats: z.record(z.string(), z.number()).default({}),
+  specialPerk: tlSpecialPerkSchema.nullable().default(null),
+  setName: z.string().nullable().default(null),
+  setBonuses: z
+    .array(
+      z.object({
+        /** Со скольких кусков сета даётся бонус. */
+        pieces: z.number().int(),
+        stats: z.array(tlStatBonusSchema).default([]),
+        passives: z.array(tlSetPassiveSchema).default([]),
+      }),
+    )
+    .default([]),
+});
+export type TlItemStats = z.infer<typeof tlItemStatsSchema>;
+
+/**
+ * Человекочитаемый ключ трейта из выгрузки: «kAllCriticalAttack» →
+ * «All Critical Attack». Словарь переводов трейтов в проекте не ведётся —
+ * в тултипе показываем как есть.
+ */
+export function formatTraitKey(key: string): string {
+  return key.replace(/^k/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
+}
+
+/** Полная карточка предмета для тултипа (GET /items/:id). */
+export interface ItemDetail extends ItemRow {
+  /** Характеристики из импорта; null — у созданных вручную предметов. */
+  tlStats: TlItemStats | null;
+}
