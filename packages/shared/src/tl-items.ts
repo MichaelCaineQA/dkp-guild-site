@@ -20,6 +20,8 @@ export interface TlSeedItem {
   isArchboss: boolean;
   requiredLevel: number | null;
   baseStats: Record<string, number>;
+  /** Дополнительные свойства: атрибуты (сила/ловкость/…), меткость, крит и т.д. */
+  extraStats: Record<string, number>;
   traits: string[];
   specialPerk: { name: string; iconPath: string | null; description: string } | null;
   setName: string | null;
@@ -136,6 +138,7 @@ export function tlItemStatsFromSeed(item: TlSeedItem): TlItemStats {
   return tlItemStatsSchema.parse({
     requiredLevel: item.requiredLevel ?? null,
     baseStats: item.baseStats ?? {},
+    extraStats: item.extraStats ?? {},
     specialPerk: item.specialPerk
       ? {
           name: item.specialPerk.name,

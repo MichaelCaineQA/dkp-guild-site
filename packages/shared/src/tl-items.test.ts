@@ -47,6 +47,7 @@ describe('tl-items: импорт игрового каталога (seed-items)'
       isArchboss: false,
       requiredLevel: null,
       baseStats: {},
+      extraStats: {},
       traits: [],
       specialPerk: null,
       setName: null,
@@ -85,6 +86,7 @@ describe('tl-items: импорт игрового каталога (seed-items)'
         ...({} as TlSeedItem),
         requiredLevel: 50,
         baseStats: { melee_armor: 100, unknown_stat: 5 },
+        extraStats: { dex: 3, all_critical_attack: 200 },
         specialPerk: {
           name: 'Зов могилы',
           iconPath: '/tl-icons/Skill/x.webp',
@@ -98,6 +100,7 @@ describe('tl-items: импорт игрового каталога (seed-items)'
       });
       expect(stats.requiredLevel).toBe(50);
       expect(stats.baseStats).toEqual({ melee_armor: 100, unknown_stat: 5 });
+      expect(stats.extraStats).toEqual({ dex: 3, all_critical_attack: 200 });
       expect(stats.specialPerk?.name).toBe('Зов могилы');
       expect(stats.setName).toBe('Костяной сон');
       expect(stats.setBonuses).toHaveLength(2);
@@ -108,12 +111,14 @@ describe('tl-items: импорт игрового каталога (seed-items)'
         ...({} as TlSeedItem),
         requiredLevel: null,
         baseStats: {},
+        extraStats: {},
         traits: [],
         specialPerk: null,
         setName: null,
         setBonuses: [],
       });
       expect(stats.baseStats).toEqual({});
+      expect(stats.extraStats).toEqual({});
       expect(stats.specialPerk).toBeNull();
       expect(stats.setBonuses).toEqual([]);
     });

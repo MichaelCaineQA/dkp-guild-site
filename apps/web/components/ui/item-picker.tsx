@@ -75,6 +75,9 @@ export function ItemPicker({
         disabled={disabled}
         value={open ? query : (selected?.name ?? '')}
         onFocus={() => setOpen(true)}
+        // Повторный клик по уже сфокусированному полю после выбора — снова
+        // открываем список (onFocus при этом не срабатывает).
+        onClick={() => setOpen(true)}
         onChange={(event) => {
           setQuery(event.target.value);
           setOpen(true);

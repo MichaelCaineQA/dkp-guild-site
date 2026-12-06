@@ -19,6 +19,7 @@ const DETAIL = {
   tlStats: {
     requiredLevel: 50,
     baseStats: { attack_power_main_hand: 61, attack_range_main_hand: 1600 },
+    extraStats: { dex: 3, all_critical_attack: 200 },
     specialPerk: { name: 'Зов энтропии', iconPath: null, description: 'Навесная стрельба…' },
     setName: null,
     setBonuses: [],
@@ -45,6 +46,10 @@ describe('ItemTooltip: тултип предмета при наведении',
     expect(tooltip.textContent).toContain('Легендарный · T1 · Оружие · Архибосс');
     expect(screen.getByText('Зов энтропии')).toBeTruthy();
     expect(screen.getByText('Дальность атаки')).toBeTruthy();
+    // секция «Свойства»: атрибуты и крит. шанс из extraStats
+    expect(screen.getByText('Свойства')).toBeTruthy();
+    expect(screen.getByText('Ловкость')).toBeTruthy();
+    expect(screen.getByText('Крит. шанс')).toBeTruthy();
   });
 
   it('второе наведение берёт карточку из кэша — без нового запроса', async () => {

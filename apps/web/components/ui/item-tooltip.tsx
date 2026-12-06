@@ -147,6 +147,19 @@ export function ItemTooltip({
                   ))}
                 </span>
               )}
+              {detail.tlStats && Object.keys(detail.tlStats.extraStats).length > 0 && (
+                <span className="flex flex-col gap-0.5 border-t border-(--border) pt-1.5">
+                  <span className="font-medium">Свойства</span>
+                  {Object.entries(detail.tlStats.extraStats).map(([key, value]) => (
+                    <span key={key} className="flex justify-between gap-2">
+                      <span className="text-secondary">
+                        {TL_STAT_LABELS[key] ?? formatTraitKey(key)}
+                      </span>
+                      <span className="tabular-nums">{value.toLocaleString('ru-RU')}</span>
+                    </span>
+                  ))}
+                </span>
+              )}
               {detail.tlStats?.specialPerk && (
                 <span className="flex flex-col gap-0.5 border-t border-(--border) pt-1.5">
                   <span className="font-medium text-accent">{detail.tlStats.specialPerk.name}</span>
