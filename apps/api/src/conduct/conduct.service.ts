@@ -15,13 +15,14 @@ import {
   type ApplyEventSummaryResult,
   can,
   checkInShareAmount,
+  isAcceptedCheckIn,
+  summaryCheckInPhases,
   manualCheckInSchema,
   manualDkpSchema,
-  setAttendanceSchema,
   type EventSummaryRow,
   type ManualCheckInInput,
+  type SummaryAction,
   type ManualDkpInput,
-  type SetAttendanceInput,
 } from '@dkp/shared';
 import type { EventsActor } from '../events/events.service';
 import { awardRaidLeadBonus } from '../dkp/raid-lead-bonus';
@@ -128,9 +129,16 @@ export interface ConductDb {
     }): Promise<unknown>;
   };
   dkpEntry: {
-    findMany(args: {
-      where: { eventId: string };
-    }): Promise<Array<{ memberId: string; amount: number; type: string; eventId: string | null }>>;
+    findMany(args: { where: { eventId: string; memberId?: string } }): Promise<
+      Array<{
+        memberId: string;
+        amount: number;
+        type: string;
+        eventId: string | null;
+        checkinPhase?: string | null;
+        comment?: string | null;
+      }>
+    >;
     create(args: {
       data: {
         memberId: string;
@@ -139,6 +147,8 @@ export interface ConductDb {
         eventId: string;
         createdById: string | null;
         comment: string;
+        checkinPhase?: 'START' | 'END';
+        requestId?: string;
       };
     }): Promise<{ id: string }>;
   };
@@ -176,16 +186,6 @@ export class ConductService {
     private readonly settings: ConductSettings | ((db: ConductDb) => Promise<ConductSettings>),
   ) {}
 
-  async setAttendance(
-    eventId: string,
-    body: unknown,
-    actor: EventsActor,
-    actorRank: string | null,
-  ): Promise<{ ok: true }> {
-    return this.transact((service) =>
-      service.setAttendanceInTransaction(eventId, body, actor, actorRank),
-    );
-  }
   async manualCheckIn(
     eventId: string,
     body: unknown,
@@ -269,9 +269,18 @@ export class ConductService {
           : service.settings,
       );
       for (const action of input.actions) {
-        if (action.kind === 'CHECKIN')
-          await worker.manualCheckInInTransaction(eventId, action, actor, actorRank, event);
-        else if (action.kind === 'DKP')
+        if (action.kind === 'CHECKIN') {
+          for (const phase of summaryCheckInPhases(action.phase)) {
+            await worker.manualCheckInInTransaction(
+              eventId,
+              { ...action, phase },
+              actor,
+              actorRank,
+              event,
+              action.phase === 'BOTH',
+            );
+          }
+        } else if (action.kind === 'DKP')
           await worker.manualDkpInTransaction(
             eventId,
             { ...action, type: action.amount > 0 ? 'MANUAL_EARN' : 'ADJUSTMENT' },
@@ -279,8 +288,8 @@ export class ConductService {
             actorRank,
             event,
           );
-        else if (action.kind === 'ATTENDANCE')
-          await worker.setAttendanceInTransaction(eventId, action, actor, actorRank, event);
+        else if (action.kind === 'REVOKE_CHECKIN')
+          await worker.revokeCheckIn(event, action, actor, input.requestId);
         else {
           const absence = await service.db.absence.create({
             data: {
@@ -394,50 +403,6 @@ export class ConductService {
   }
 
   /**
-   * Ручная отметка посещения (план 2.2): был / опоздал / ушёл раньше /
-   * неявка. Отсутствие по уважительной отдельно не ставится — только
-   * автоматически при закрытии (issue #11).
-   */
-  private async setAttendanceInTransaction(
-    eventId: string,
-    body: unknown,
-    actor: EventsActor,
-    actorRank: string | null,
-    verifiedEvent?: ConductEvent,
-  ): Promise<{ ok: true }> {
-    const parsed = setAttendanceSchema.safeParse(body);
-    if (!parsed.success) throw new BadRequestException('Проверьте поля и обязательный комментарий');
-    const input: SetAttendanceInput = parsed.data;
-    if (!verifiedEvent) {
-      const event = await this.assertCanConduct(eventId, actor, actorRank);
-      await this.assertInvited(event, input.memberId);
-    }
-
-    await this.db.attendance.upsert({
-      where: { eventId_memberId: { eventId, memberId: input.memberId } },
-      create: {
-        eventId,
-        memberId: input.memberId,
-        status: input.status,
-        manualById: actor.memberId,
-        manualComment: input.comment,
-      },
-      update: {
-        status: input.status,
-        manualById: actor.memberId,
-        manualComment: input.comment,
-      },
-    });
-    await this.audit(
-      actor,
-      'MANUAL_ATTENDANCE',
-      `${eventId}:${input.memberId}`,
-      `Отметка «${input.status}». ${input.comment}`,
-    );
-    return { ok: true };
-  }
-
-  /**
    * Ручная выдача чек-ин статуса (MANUAL, план 2.2): тем, кто не отметился
    * сам. Начисляет ту же долю фазы (50/50), что и верный код, но без
    * перезаписи PASSED/FAILED и без повторного начисления.
@@ -448,6 +413,7 @@ export class ConductService {
     actor: EventsActor,
     actorRank: string | null,
     verifiedEvent?: ConductEvent,
+    skipAccepted = false,
   ): Promise<{ ok: true }> {
     const parsed = manualCheckInSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException('Проверьте поля и обязательный комментарий');
@@ -464,6 +430,7 @@ export class ConductService {
         : existing.checkinEnd
       : 'PENDING';
     if (priorStatus === 'PASSED' || priorStatus === 'MANUAL') {
+      if (skipAccepted) return { ok: true };
       throw new ConflictException('Участник уже отмечен по этой фазе');
     }
 
@@ -497,6 +464,7 @@ export class ConductService {
           type: 'CHECKIN_EARN',
           amount,
           eventId,
+          checkinPhase: input.phase,
           createdById: actor.memberId,
           comment: `Ручной чек-ин (${input.phase === 'START' ? 'старт' : 'финал'}). ${input.comment}`,
         },
@@ -519,6 +487,67 @@ export class ConductService {
       }. ${input.comment}`,
     );
     return { ok: true };
+  }
+
+  private async revokeCheckIn(
+    event: ConductEvent,
+    action: Extract<SummaryAction, { kind: 'REVOKE_CHECKIN' }>,
+    actor: EventsActor,
+    requestId: string,
+  ) {
+    const { memberId, phase, comment } = action;
+    const where = { eventId_memberId: { eventId: event.id, memberId } };
+    const current = await this.db.attendance.findUnique({ where });
+    const field = phase === 'START' ? 'checkinStart' : 'checkinEnd';
+    if (!current || !isAcceptedCheckIn(current[field])) return;
+
+    await this.db.attendance.upsert({
+      where,
+      create: { eventId: event.id, memberId, [field]: 'REVOKED' },
+      update: { [field]: 'REVOKED' },
+    });
+    const label = phase === 'START' ? 'старт' : 'финал';
+    const entries = await this.db.dkpEntry.findMany({ where: { eventId: event.id, memberId } });
+    const amount = entries.reduce((sum, entry) => {
+      if (entry.memberId !== memberId) return sum;
+      if (entry.checkinPhase === phase && ['CHECKIN_EARN', 'ADJUSTMENT'].includes(entry.type))
+        return sum + entry.amount;
+      // Начисления до появления checkinPhase содержат фазу в системном комментарии.
+      if (
+        entry.type === 'CHECKIN_EARN' &&
+        !entry.checkinPhase &&
+        (entry.comment?.startsWith(`Чек-ин ${label}:`) ||
+          entry.comment?.startsWith(`Ручной чек-ин (${label}).`))
+      )
+        return sum + entry.amount;
+      return sum;
+    }, 0);
+    if (amount > 0) {
+      await this.db.dkpEntry.create({
+        data: {
+          memberId,
+          eventId: event.id,
+          type: 'ADJUSTMENT',
+          amount: -amount,
+          checkinPhase: phase,
+          requestId: `checkin-reversal:${requestId}:${memberId}:${phase}`,
+          createdById: actor.memberId,
+          comment: `Снятие отметки (${label}). ${comment}`,
+        },
+      });
+    }
+    if (event.raidLeadBonusEnabled && event.raidLeadId === memberId) {
+      await awardRaidLeadBonus(this.db.dkpEntry, event.id, memberId, event.raidLeadBonusPercent, {
+        actorMemberId: actor.memberId,
+        comment,
+      });
+    }
+    await this.audit(
+      actor,
+      'CHECKIN_REVOKED',
+      `${event.id}:${memberId}`,
+      `Снята отметка (${label}). ${comment}`,
+    );
   }
 
   /** Ручное начисление/корректировка ДКП (журнал append-only). */

@@ -507,7 +507,7 @@ suite('Чек-ин: настоящие транзакции PostgreSQL и append
     expect(await eventStatus()).toEqual({ status: 'RUNNING' });
     expect(await code()).toMatch(/^\d{3}$/);
   });
-  it('сбой аудита откатывает ручные ДКП и отметку посещения', async () => {
+  it('сбой аудита откатывает ручные ДКП и ручной чек-ин', async () => {
     const broken = new ConductService(failDelegate('auditLog') as unknown as ConductDb, shares);
     await expect(
       broken.manualDkp(
@@ -518,15 +518,6 @@ suite('Чек-ин: настоящие транзакции PostgreSQL и append
       ),
     ).rejects.toThrow('injected failure');
     expect(await ledger()).toHaveLength(0);
-    await expect(
-      broken.setAttendance(
-        eventId,
-        { memberId, status: 'PRESENT', comment: 'Был в рейде' },
-        rl(),
-        'MEMBER',
-      ),
-    ).rejects.toThrow('injected failure');
-    expect(await db.attendance.count({ where: { eventId, memberId } })).toBe(0);
     await expect(
       broken.manualCheckIn(
         eventId,

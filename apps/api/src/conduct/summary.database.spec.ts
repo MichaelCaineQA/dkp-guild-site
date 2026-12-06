@@ -80,8 +80,7 @@ suite('Итоги ивента: PostgreSQL, атомарный пакет и п�
     await apply({
       requestId: randomUUID(),
       actions: [
-        { kind: 'CHECKIN', memberId, phase: 'START', comment: 'Был в начале' },
-        { kind: 'CHECKIN', memberId, phase: 'END', comment: 'Был до конца' },
+        { kind: 'CHECKIN', memberId, phase: 'BOTH', comment: 'Был от начала до конца' },
         { kind: 'EXCUSE', memberId: otherId, reason: 'Работа' },
         bonus(),
       ],
@@ -99,6 +98,90 @@ suite('Итоги ивента: PostgreSQL, атомарный пакет и п�
     expect(await db.absence.count({ where: { eventId, memberId: otherId } })).toBe(1);
     expect(
       await db.auditLog.count({ where: { entityId: eventId, action: 'EVENT_SUMMARY_APPLY' } }),
+    ).toBe(1);
+  });
+  it('оба кода добавляют только недостающую фазу; повтор пакета не начисляет её снова', async () => {
+    await service.manualCheckIn(
+      eventId,
+      { memberId, phase: 'START', comment: 'Был в начале' },
+      actor(),
+      'MEMBER',
+    );
+    const body = {
+      requestId: randomUUID(),
+      actions: [{ kind: 'CHECKIN', memberId, phase: 'BOTH', comment: 'Был весь рейд' }],
+    };
+    await apply(body);
+    expect((await apply(body)).repeated).toBe(true);
+    expect(
+      await db.dkpEntry.findMany({
+        where: { eventId, memberId },
+        select: { checkinPhase: true, amount: true },
+        orderBy: { checkinPhase: 'asc' },
+      }),
+    ).toEqual([
+      { checkinPhase: 'START', amount: 5 },
+      { checkinPhase: 'END', amount: 5 },
+    ]);
+  });
+  it('снимает старый чек-ин и уменьшает бонус РЛ один раз без перезаписи начислений', async () => {
+    await db.event.update({
+      where: { id: eventId },
+      data: { raidLeadBonusEnabled: true, raidLeadBonusPercent: 20 },
+    });
+    await db.attendance.create({
+      data: {
+        eventId,
+        memberId: rlId,
+        checkinStart: 'PASSED',
+        checkinEnd: 'MANUAL',
+        status: 'NO_SHOW',
+      },
+    });
+    const original = await db.dkpEntry.create({
+      data: {
+        eventId,
+        memberId: rlId,
+        type: 'CHECKIN_EARN',
+        amount: 3,
+        comment: 'Чек-ин старт: код верный',
+      },
+    });
+    await db.dkpEntry.createMany({
+      data: [
+        { eventId, memberId: rlId, type: 'CHECKIN_EARN', amount: 5, checkinPhase: 'END' },
+        { eventId, memberId: rlId, type: 'RAID_LEAD_BONUS', amount: 2 },
+      ],
+    });
+    const body = {
+      requestId: randomUUID(),
+      actions: [
+        { kind: 'REVOKE_CHECKIN', memberId: rlId, phase: 'START', comment: 'Не был в начале' },
+      ],
+    };
+    await apply(body);
+    expect((await apply(body)).repeated).toBe(true);
+    await apply({ ...body, requestId: randomUUID() });
+    expect(await db.dkpEntry.findUnique({ where: { id: original.id } })).toEqual(original);
+    expect(
+      await db.dkpEntry.findMany({
+        where: { eventId, memberId: rlId, amount: { lt: 0 } },
+        select: { type: true, amount: true },
+        orderBy: { amount: 'asc' },
+      }),
+    ).toEqual([
+      { type: 'ADJUSTMENT', amount: -3 },
+      { type: 'RAID_LEAD_BONUS', amount: -1 },
+    ]);
+    expect((await service.checklist(eventId)).find((r) => r.memberId === rlId)).toMatchObject({
+      checkinStart: 'REVOKED',
+      attendanceStatus: 'LATE',
+      dkpEarned: 6,
+    });
+    expect(
+      await db.auditLog.count({
+        where: { action: 'CHECKIN_REVOKED', entityId: `${eventId}:${rlId}` },
+      }),
     ).toBe(1);
   });
   it('поздний конфликт откатывает весь пакет, исходный ledger остаётся неизменным', async () => {

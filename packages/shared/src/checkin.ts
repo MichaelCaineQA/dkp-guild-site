@@ -28,6 +28,7 @@ export const CHECKIN_STATUSES = [
   'FAILED',
   'EXPIRED',
   'MANUAL',
+  'REVOKED',
 ] as const;
 export type CheckInStatus = (typeof CHECKIN_STATUSES)[number];
 

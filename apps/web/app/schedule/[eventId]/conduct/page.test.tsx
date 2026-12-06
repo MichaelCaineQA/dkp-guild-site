@@ -391,6 +391,39 @@ describe('Итоги ивента', () => {
       '07070707-0707-4707-8707-070707070707',
     );
   });
+  it('готовит обе фазы одним действием и показывает статус «Участвовал»', async () => {
+    render(<ConductPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Добавить код: Второй' }));
+    fireEvent.change(screen.getByLabelText('Код'), { target: { value: 'BOTH' } });
+    fireEvent.change(screen.getByLabelText('Обоснование'), { target: { value: 'Был весь рейд' } });
+    fireEvent.click(screen.getByRole('button', { name: 'В черновик' }));
+    expect(screen.getByText('После применения: Участвовал')).toBeDefined();
+    expect(screen.getByText('Подготовленные корректировки (1)')).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Подвести итоги' }));
+    await screen.findByText(/Итоги сохранены/);
+    const call = vi.mocked(api).mock.calls.find(([p]) => p.endsWith('/conduct/summary'))!;
+    expect(JSON.parse(call[1]!.body as string).actions).toEqual([
+      { kind: 'CHECKIN', memberId: 'm-2', phase: 'BOTH', comment: 'Был весь рейд' },
+    ]);
+  });
+  it('показывает новый статус перед снятием стартовой отметки с обоснованием', async () => {
+    render(<ConductPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Снять отметку чек-ина: Первый' }));
+    fireEvent.change(screen.getByLabelText('Обоснование'), {
+      target: { value: 'Код ввели ошибочно' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'В черновик' }));
+    expect(screen.getByText('После применения: Опоздал')).toBeDefined();
+    expect(vi.mocked(api).mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Подвести итоги' }));
+    await screen.findByText(/Итоги сохранены/);
+    const call = vi.mocked(api).mock.calls.find(([p]) => p.endsWith('/conduct/summary'))!;
+    expect(JSON.parse(call[1]!.body as string).actions).toEqual([
+      { kind: 'REVOKE_CHECKIN', memberId: 'm-1', phase: 'START', comment: 'Код ввели ошибочно' },
+    ]);
+  });
   it('отклонённый первый пакет сохраняет черновик и разрешает исправление', async () => {
     failSummary = true;
     failStatus = 409;

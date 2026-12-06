@@ -105,7 +105,6 @@ export class AttendanceStatisticsService {
               checkinStart: participant.checkinStart,
               checkinEnd: participant.checkinEnd,
               excused,
-              manualStatus: participant.attendanceStatus,
             });
             details.push({
               eventId: event.id,

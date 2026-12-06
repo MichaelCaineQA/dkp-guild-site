@@ -216,8 +216,8 @@ export default function ConductPage() {
             {rows.reduce((sum, row) => sum + row.dkpEarned, 0)} ДКП
           </p>
           <p className="mb-3 text-xs text-secondary">
-            Автостатус рассчитан по текущим кодам и отсутствиям; пока окна не закрыты, он может
-            измениться. Ранее сохранённая ручная отметка имеет приоритет.
+            Статус рассчитан по текущим кодам и отсутствиям. Пока окна не закрыты, он может
+            измениться.
           </p>
           <Button disabled={busy} onClick={() => void load()}>
             Обновить список

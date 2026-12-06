@@ -103,6 +103,10 @@ export function CheckInPanel({ eventId }: { eventId: string }) {
 
   const phaseLabel = view.phase === 'START' ? 'старт' : 'финал';
 
+  if (view.status === 'REVOKED') {
+    return <p className="text-sm text-danger">Отметка снята ({phaseLabel})</p>;
+  }
+
   if (result?.phase === view.phase && result.status === 'PASSED') {
     return <p className="text-sm text-success">✅ Отмечены ({phaseLabel}) — ДКП начислены</p>;
   }

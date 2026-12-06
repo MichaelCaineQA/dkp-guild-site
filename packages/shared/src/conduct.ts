@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ATTENDANCE_STATUSES, type AttendanceStatus } from './domain';
+import type { AttendanceStatus } from './domain';
 
 /**
  * Проведение ивента (issue #10, план 2.2 п.6): ручные отметки РЛ,
@@ -7,14 +7,6 @@ import { ATTENDANCE_STATUSES, type AttendanceStatus } from './domain';
  * Каждое ручное действие идёт в аудит (правило 4 AGENTS.md) —
  * комментарий обязателен.
  */
-
-/** Ручная отметка РЛ: был / опоздал / ушёл раньше / неявка (план 2.2). */
-export const setAttendanceSchema = z.object({
-  memberId: z.string().min(1),
-  status: z.enum(ATTENDANCE_STATUSES).exclude(['EXCUSED_ABSENCE']),
-  comment: z.string().min(3).max(500),
-});
-export type SetAttendanceInput = z.infer<typeof setAttendanceSchema>;
 
 /**
  * Ручная выдача чек-ин статуса (MANUAL): РЛ вручную отмечает старт и/или
@@ -51,6 +43,7 @@ export interface EventSummaryRow {
   attendanceStatus: string | null;
   automaticStatus: AttendanceStatus;
   statusIsManual: boolean;
+  hasExcusedAbsence?: boolean;
   checkinStart: string;
   checkinEnd: string;
   /** Сумма ДКП, начисленных по ивенту (чек-ины + ручные). */
@@ -82,18 +75,19 @@ export function buildEventSummary(
 
   return members.map((member) => {
     const record = attendanceByMember.get(member.id);
+    const hasExcusedAbsence = excusedMemberIds.includes(member.id);
     const automaticStatus = resolveAttendanceStatus(
       record?.checkinStart ?? 'PENDING',
       record?.checkinEnd ?? 'PENDING',
-      excusedMemberIds.includes(member.id) || record?.status === 'EXCUSED_ABSENCE',
+      hasExcusedAbsence,
     );
-    const statusIsManual = !!record?.status && record.status !== 'EXCUSED_ABSENCE';
     return {
       automaticStatus,
-      statusIsManual,
+      statusIsManual: false,
+      hasExcusedAbsence,
       memberId: member.id,
       memberName: member.nickname,
-      attendanceStatus: statusIsManual ? record!.status : automaticStatus,
+      attendanceStatus: automaticStatus,
       checkinStart: record?.checkinStart ?? 'PENDING',
       checkinEnd: record?.checkinEnd ?? 'PENDING',
       dkpEarned: entriesByMember.get(member.id) ?? 0,
@@ -119,7 +113,20 @@ const memberId = z.string().min(1);
 const comment = z.string().trim().min(3).max(500);
 export const summaryActionSchema = z.discriminatedUnion('kind', [
   z
-    .object({ kind: z.literal('CHECKIN'), memberId, phase: z.enum(['START', 'END']), comment })
+    .object({
+      kind: z.literal('CHECKIN'),
+      memberId,
+      phase: z.enum(['START', 'END', 'BOTH']),
+      comment,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('REVOKE_CHECKIN'),
+      memberId,
+      phase: z.enum(['START', 'END']),
+      comment,
+    })
     .strict(),
   z.object({ kind: z.literal('EXCUSE'), memberId, reason: comment }).strict(),
   z
@@ -135,16 +142,11 @@ export const summaryActionSchema = z.discriminatedUnion('kind', [
       comment,
     })
     .strict(),
-  z
-    .object({
-      kind: z.literal('ATTENDANCE'),
-      memberId,
-      status: z.enum(ATTENDANCE_STATUSES).exclude(['EXCUSED_ABSENCE']),
-      comment,
-    })
-    .strict(),
 ]);
 export type SummaryAction = z.infer<typeof summaryActionSchema>;
+export function summaryCheckInPhases(phase: 'START' | 'END' | 'BOTH'): ('START' | 'END')[] {
+  return phase === 'BOTH' ? ['START', 'END'] : [phase];
+}
 /**
  * «Подвести итоги» (план 2.2, решение 29): пакет подготовленных корректировок.
  * Пустой список — подтверждение итогов без правок; оно завершает ивент
@@ -158,14 +160,17 @@ export const applyEventSummarySchema = z
     const used = new Set<string>();
     value.actions.forEach((action, index) => {
       if (action.kind === 'DKP') return;
-      const key = `${action.memberId}:${action.kind}:${action.kind === 'CHECKIN' ? action.phase : ''}`;
-      if (used.has(key))
+      const keys =
+        action.kind === 'CHECKIN' || action.kind === 'REVOKE_CHECKIN'
+          ? summaryCheckInPhases(action.phase).map((phase) => `${action.memberId}:CHECKIN:${phase}`)
+          : [`${action.memberId}:${action.kind}`];
+      if (keys.some((key) => used.has(key)))
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['actions', index],
           message: 'Корректировка уже подготовлена',
         });
-      used.add(key);
+      keys.forEach((key) => used.add(key));
     });
   });
 export type ApplyEventSummaryInput = z.infer<typeof applyEventSummarySchema>;
@@ -181,12 +186,16 @@ export function previewSummaryStatus(
   actions: SummaryAction[],
 ): string | null {
   const own = actions.filter((a) => a.memberId === row.memberId);
-  const override = own.find((a) => a.kind === 'ATTENDANCE');
-  if (override?.kind === 'ATTENDANCE') return override.status;
-  if (row.statusIsManual) return row.attendanceStatus;
+  const phaseStatus = (phase: 'START' | 'END', current: string) => {
+    if (own.some((a) => a.kind === 'REVOKE_CHECKIN' && a.phase === phase)) return 'REVOKED';
+    if (own.some((a) => a.kind === 'CHECKIN' && summaryCheckInPhases(a.phase).includes(phase)))
+      return 'MANUAL';
+    return current;
+  };
   return resolveAttendanceStatus(
-    own.some((a) => a.kind === 'CHECKIN' && a.phase === 'START') ? 'MANUAL' : row.checkinStart,
-    own.some((a) => a.kind === 'CHECKIN' && a.phase === 'END') ? 'MANUAL' : row.checkinEnd,
-    row.automaticStatus === 'EXCUSED_ABSENCE' || own.some((a) => a.kind === 'EXCUSE'),
+    phaseStatus('START', row.checkinStart),
+    phaseStatus('END', row.checkinEnd),
+    (row.hasExcusedAbsence ?? row.automaticStatus === 'EXCUSED_ABSENCE') ||
+      own.some((a) => a.kind === 'EXCUSE'),
   );
 }
