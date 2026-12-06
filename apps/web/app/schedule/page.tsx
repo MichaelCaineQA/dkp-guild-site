@@ -175,19 +175,18 @@ export default function SchedulePage() {
   const weekEventsByDay = groupEventsByLocalDay(weekPage.rows);
   const lastDay = new Date(week.end);
   lastDay.setDate(lastDay.getDate() - 1);
-  const detail =
-    selected && !pending ? (
-      <EventCard
-        key={selected.id}
-        event={selected}
-        gameTime={gameTime}
-        presentation={showSidePanel ? 'panel' : 'dialog'}
-        canManage={canManageEvent(user, selected)}
-        canConduct={can(user, 'events.conduct', selected)}
-        onClose={() => setSelectedId(null)}
-        onChanged={load}
-      />
-    ) : null;
+  const detail = selected ? (
+    <EventCard
+      key={selected.id}
+      event={selected}
+      gameTime={gameTime}
+      presentation={showSidePanel ? 'panel' : 'dialog'}
+      canManage={canManageEvent(user, selected)}
+      canConduct={can(user, 'events.conduct', selected)}
+      onClose={() => setSelectedId(null)}
+      onChanged={load}
+    />
+  ) : null;
   return (
     <Page width="wide">
       <PageHeader title="Расписание ивентов" />
@@ -301,7 +300,7 @@ export default function SchedulePage() {
       </Card>
       {error && <ErrorText>{error}</ErrorText>}
       {pending && <p role="status">Загрузка расписания…</p>}
-      {!pending &&
+      {(!pending || (showSidePanel && !!selected)) &&
         !error &&
         (view === 'week' ? (
           <ScheduleColumns
