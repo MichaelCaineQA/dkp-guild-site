@@ -31,6 +31,8 @@ function usePageOffset(limit: number, resetKey: string) {
 
 export interface ClientPageOptions {
   limit?: number;
+  /** Смещения начала страниц для списка с неделимыми группами. */
+  pageStarts?: readonly number[];
   /** Строка текущих фильтров и сортировки: смена открывает первую страницу. */
   resetKey?: string;
 }
@@ -40,6 +42,7 @@ export interface PageControl {
   offset: number;
   limit: number;
   total: number;
+  pageStarts?: readonly number[];
   onChange: (offset: number) => void;
 }
 
@@ -51,17 +54,22 @@ export interface PageControl {
  */
 export function useClientPage<T>(
   rows: readonly T[],
-  { limit = DEFAULT_PAGE_SIZE, resetKey = '' }: ClientPageOptions = {},
+  { limit = DEFAULT_PAGE_SIZE, resetKey = '', pageStarts }: ClientPageOptions = {},
 ) {
   const { requested, setOffset } = usePageOffset(limit, resetKey);
-  const offset = clampPageOffset(requested, rows.length, limit);
+  const groupedPage =
+    pageStarts?.findIndex(
+      (start, index) => start <= requested && requested < (pageStarts[index + 1] ?? Infinity),
+    ) ?? -1;
+  const offset = pageStarts?.[groupedPage] ?? clampPageOffset(requested, rows.length, limit);
+  const end = pageStarts ? (pageStarts[groupedPage + 1] ?? rows.length) : offset + limit;
   // Без мемо по ссылке на массив: список могли дополнить на месте, а срез
   // копейки стоит — он всегда строится из текущего содержимого.
-  const pageRows = slicePage(rows, offset, limit);
+  const pageRows = slicePage(rows, offset, end - offset);
   const total = rows.length;
   const pagination = useMemo<PageControl>(
-    () => ({ offset, limit, total, onChange: setOffset }),
-    [offset, limit, total, setOffset],
+    () => ({ offset, limit, total, pageStarts, onChange: setOffset }),
+    [offset, limit, total, pageStarts, setOffset],
   );
   return { rows: pageRows, offset, limit, total, setOffset, pagination };
 }

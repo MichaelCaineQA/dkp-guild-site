@@ -1,6 +1,6 @@
 'use client';
 import { GearScoreStale } from './ui/gear-score-stale';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   COMBAT_ROLE_LABELS,
   RANK_LABELS,
@@ -10,7 +10,7 @@ import {
   type Weapon,
 } from '@dkp/shared';
 import { api } from '../lib/api';
-import { useClientPage } from '../lib/pagination';
+import { DEFAULT_PAGE_SIZE, useClientPage } from '../lib/pagination';
 import { Avatar } from './avatar';
 import { Pagination } from './ui';
 
@@ -52,15 +52,23 @@ const byAttending = (a: Member, b: Member) =>
   a.nickname.localeCompare(b.nickname, 'ru') ||
   a.id.localeCompare(b.id);
 
-/** Состав в порядке показа: КП → пак → участники. */
-function inDisplayOrder(members: readonly Member[]): Member[] {
-  const ordered: Member[] = [];
+/** Размещаем паки по порядку, без пака участники занимают отдельные места. */
+function rosterPages(members: readonly Member[]) {
+  const rows: Member[] = [];
+  const pageStarts = [0];
+  const append = (group: Member[]) => {
+    const size = rows.length - pageStarts[pageStarts.length - 1];
+    if (size > 0 && size + group.length > DEFAULT_PAGE_SIZE) pageStarts.push(rows.length);
+    rows.push(...group);
+  };
   for (const [, kpMembers] of groupBy(members, kpKey)) {
     for (const [, packMembers] of groupBy(kpMembers, packKey)) {
-      ordered.push(...[...packMembers].sort(byAttending));
+      packMembers.sort(byAttending);
+      if (packMembers[0]?.packId) append(packMembers);
+      else for (const member of packMembers) append([member]);
     }
   }
-  return ordered;
+  return { rows, pageStarts };
 }
 
 export function EventRoster({ eventId }: { eventId: string }) {
@@ -81,11 +89,8 @@ export function EventRoster({ eventId }: { eventId: string }) {
       active = false;
     };
   }, [eventId]);
-  // Состав листается в порядке показа (#389): страница режет участников, а
-  // не группы — большая группа продолжается на следующей странице, счётчики
-  // в заголовках остаются по всей группе.
-  const ordered = inDisplayOrder(members ?? []);
-  const page = useClientPage(ordered, { resetKey: eventId });
+  const { rows: ordered, pageStarts } = useMemo(() => rosterPages(members ?? []), [members]);
+  const page = useClientPage(ordered, { resetKey: eventId, pageStarts });
   const wholeKp = groupBy(ordered, kpKey);
   const wholePack = groupBy(ordered, packKey);
   const count = (rows: Member[]) => `${rows.filter((m) => m.attending).length}/${rows.length}`;
