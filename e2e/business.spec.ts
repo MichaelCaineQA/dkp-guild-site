@@ -426,9 +426,9 @@ test(
       // Завершённый ивент список недели скрывает; соседняя строка загружена —
       // значит, список уже отрисован.
       await officerPage.goto('/schedule');
-      await expect(
-        officerPage.getByRole('button', { name: new RegExp(sentinelName) }),
-      ).toBeVisible({ timeout: 30_000 });
+      await expect(officerPage.getByRole('button', { name: new RegExp(sentinelName) })).toBeVisible(
+        { timeout: 30_000 },
+      );
       await expect(row()).toHaveCount(0);
     } finally {
       if (sentinelId)
