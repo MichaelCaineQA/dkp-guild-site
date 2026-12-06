@@ -97,6 +97,40 @@ export function dedupeTlItems<T extends { name: string; tier: string | null }>(
   return [...byName.values()];
 }
 
+/**
+ * Нормализация названия для сопоставления выгрузки с базой: регистр и «ё»
+ * не важны, пробелы схлопываются. Прода/дев-записи заводились руками —
+ * «Панцирные сапоги Ордена крови» и «…ордена крови» это один предмет.
+ */
+export function normalizeTlName(name: string): string {
+  return name.trim().toLowerCase().replace(/ё/g, 'е').split(/\s+/).filter(Boolean).join(' ');
+}
+
+/**
+ * Сопоставление строк выгрузки с существующими записями справочника
+ * по нормализованному названию. Совпавшая запись обновляется по её id —
+ * id и написание названия сохраняются, на них завязаны лоты аукциона.
+ * При повторах в базе побеждает первая запись.
+ */
+export function matchTlSeedItems<T extends { name: string }>(
+  items: readonly T[],
+  existing: readonly { id: string; name: string }[],
+): { matched: { seed: T; existingId: string }[]; unmatched: T[] } {
+  const byName = new Map<string, string>();
+  for (const row of existing) {
+    const key = normalizeTlName(row.name);
+    if (key && !byName.has(key)) byName.set(key, row.id);
+  }
+  const matched: { seed: T; existingId: string }[] = [];
+  const unmatched: T[] = [];
+  for (const seed of items) {
+    const existingId = byName.get(normalizeTlName(seed.name));
+    if (existingId) matched.push({ seed, existingId });
+    else unmatched.push(seed);
+  }
+  return { matched, unmatched };
+}
+
 /** tlStats предмета по выгрузке; выбрасывает ошибку, если структура битая. */
 export function tlItemStatsFromSeed(item: TlSeedItem): TlItemStats {
   return tlItemStatsSchema.parse({

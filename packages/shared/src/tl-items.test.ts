@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   dedupeTlItems,
   isTlArchboss,
+  matchTlSeedItems,
+  normalizeTlName,
   tlItemStatsFromSeed,
   TL_GRADE_TO_RARITY,
   TL_SLOT_TO_RU,
@@ -121,6 +123,47 @@ describe('tl-items: импорт игрового каталога (seed-items)'
     it('покрывает все слоты выгрузки без пересечений', () => {
       expect(Object.keys(TL_SLOT_TO_RU)).toHaveLength(12);
       expect(new Set(Object.values(TL_SLOT_TO_RU)).size).toBe(12);
+    });
+  });
+
+  describe('matchTlSeedItems: сопоставление с прод-справочником', () => {
+    const row = (name: string): TlSeedItem => ({
+      gameId: 'x',
+      name,
+      rarity: 'Редкий',
+      slot: 'Оружие',
+      tier: 'T1',
+      iconPath: null,
+      isArchboss: false,
+      requiredLevel: null,
+      baseStats: {},
+      traits: [],
+      specialPerk: null,
+      setName: null,
+      setBonuses: [],
+    });
+
+    it('сопоставляет без учёта регистра, «ё» и лишних пробелов', () => {
+      const { matched, unmatched } = matchTlSeedItems(
+        [row('Панцирные сапоги ордена крови')],
+        [{ id: 'prod-1', name: 'Панцирные сапоги Ордена крови' }],
+      );
+      expect(unmatched).toEqual([]);
+      expect(matched).toHaveLength(1);
+      expect(matched[0].existingId).toBe('prod-1');
+    });
+
+    it('нормализация: «Ё»→«е», схлопывание пробелов, обрезка краёв', () => {
+      expect(normalizeTlName('  Ёлка   ёжа ')).toBe('елка ежа');
+    });
+
+    it('несовпавшие строки возвращаются на создание, дубли базы не плодятся', () => {
+      const { matched, unmatched } = matchTlSeedItems(
+        [row('Серьги сдвоенных лун'), row('Совсем новый предмет')],
+        [{ id: 'prod-1', name: 'Серьги сдвоенных ЛУН' }],
+      );
+      expect(matched.map((m) => m.existingId)).toEqual(['prod-1']);
+      expect(unmatched.map((u) => u.name)).toEqual(['Совсем новый предмет']);
     });
   });
 });

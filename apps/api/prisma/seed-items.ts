@@ -1,22 +1,25 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PrismaClient, Prisma } from '@prisma/client';
-import { dedupeTlItems, tlItemStatsFromSeed, type TlSeedItem } from '@dkp/shared';
+import { dedupeTlItems, matchTlSeedItems, tlItemStatsFromSeed, type TlSeedItem } from '@dkp/shared';
 
 /**
  * Импорт игрового каталога Throne and Liberty в справочник предметов
  * (дата-майн клиента игры через tl-build.ru, v=t3-beta от 2026-12-05;
- * решение владельца от 2026-12-06 — см. docs/agent-memory/decisions.md).
+ * решение владельца от 2026-12-06 — см. PLAN.md, раздел 12).
  *
  * Источник данных: prisma/data/tl-items.json (подготовка выгрузки —
  * scripts/build_tl_items_data.py вне репозитория).
  *
- * Идемпотентен, как seed-dev: upsert по уникальному имени предмета.
- * Существующим предметам обновляет только игровые поля (rarity, slot,
- * tier, iconPath, isArchboss, tlStats); рекомендованная цена и «кому
- * нужна» офицеров не трогаются. У новых предметов targetRoles=['ALL'],
- * defaultStartPrice=null — цену задаёт офицер при выставлении лота.
+ * Безопасен для прода, где предметы заведены офицерами и на них завязаны
+ * лоты аукциона: совпадение по нормализованному названию (регистр и «ё»
+ * не важны) обновляет существующую запись по её id — id и написание
+ * названия сохраняются. Рекомендованная цена, «кому нужна» и редкость
+ * офицеров не перезаписываются (прокачанное качество «Эпический 3»
+ * важнее игрового базового); слот актуализируется по игре. Новым
+ * предметам — targetRoles=['ALL'], defaultStartPrice=null.
  *
+ * Идемпотентен: повторный запуск не создаёт и не меняет лишнего.
  * В docker-подъём и e2e не входит — запускается вручную: pnpm db:seed:items.
  */
 
@@ -42,32 +45,60 @@ async function main(): Promise<void> {
   // не должна откатывать весь импорт на середине.
   const stats = new Map(items.map((item) => [item.name, tlItemStatsFromSeed(item)]));
 
+  const existing = await prisma.item.findMany({
+    select: { id: true, name: true, rarity: true, slot: true },
+  });
+  const { matched, unmatched } = matchTlSeedItems(items, existing);
+  const existingById = new Map(existing.map((row) => [row.id, row]));
+
   const before = await prisma.item.count();
 
   await prisma.$transaction(
     async (tx) => {
-      for (const item of items) {
-        // Json-колонка Prisma не принимает JS-null: tlStats есть у всех
-        // строк выгрузки, поэтому всегда пишем объект; JSON.stringify
-        // выравнивает тип под InputJsonValue (внутри допустимы json-null).
-        const rawStats = stats.get(item.name);
-        const tlStats = JSON.parse(JSON.stringify(rawStats)) as Prisma.InputJsonValue;
-        const gameFields = {
-          rarity: item.rarity,
-          slot: item.slot,
-          tier: item.tier,
-          iconPath: item.iconPath,
-          isArchboss: item.isArchboss,
-          tlStats,
-        };
+      // Json-колонка Prisma не принимает JS-null: tlStats есть у всех строк
+      // выгрузки, поэтому всегда пишем объект; JSON.stringify выравнивает
+      // тип под InputJsonValue (внутри допустимы json-null).
+      const tlStatsOf = (name: string) =>
+        JSON.parse(JSON.stringify(stats.get(name))) as Prisma.InputJsonValue;
+
+      for (const { seed, existingId } of matched) {
+        const current = existingById.get(existingId)!;
+        await tx.item.update({
+          where: { id: existingId },
+          data: {
+            // Редкость офицера не перезаписывается (прокачанное качество),
+            // пустая — заполняется из игры.
+            rarity: current.rarity ?? seed.rarity,
+            slot: seed.slot,
+            tier: seed.tier,
+            iconPath: seed.iconPath,
+            isArchboss: seed.isArchboss,
+            tlStats: tlStatsOf(seed.name),
+          },
+        });
+      }
+
+      for (const seed of unmatched) {
         await tx.item.upsert({
-          where: { name: item.name },
-          update: gameFields,
+          where: { name: seed.name },
           create: {
-            name: item.name,
-            ...gameFields,
+            name: seed.name,
+            rarity: seed.rarity,
+            slot: seed.slot,
+            tier: seed.tier,
+            iconPath: seed.iconPath,
+            isArchboss: seed.isArchboss,
+            tlStats: tlStatsOf(seed.name),
             targetRoles: ['ALL'],
             defaultStartPrice: null,
+          },
+          // Здесь быть не должно (строка не совпала ни с одной записью),
+          // но при гонках обновляем только игровые поля.
+          update: {
+            tier: seed.tier,
+            iconPath: seed.iconPath,
+            isArchboss: seed.isArchboss,
+            tlStats: tlStatsOf(seed.name),
           },
         });
       }
@@ -78,7 +109,8 @@ async function main(): Promise<void> {
   const after = await prisma.item.count();
   console.log(
     `seed-items: готово. Выгрузка=${all.length}, после дедупа=${items.length}, ` +
-      `повторов пропущено=${skippedDuplicates}, создано=${after - before}, всего в справочнике=${after}`,
+      `повторов пропущено=${skippedDuplicates}, совпало с существующими=${matched.length} (обновлены по id), ` +
+      `создано=${after - before}, всего в справочнике=${after}`,
   );
 }
 
