@@ -65,10 +65,11 @@ beforeEach(() => {
       statusBodies.push(body);
       status = body.status;
       // Сервер открывает окно кода той же транзакцией, что меняет статус.
+      const ended = body.status === 'FINALIZING' || body.status === 'FINISHED';
       code = {
-        phase: body.status === 'FINISHED' ? 'END' : 'START',
+        phase: ended ? 'END' : 'START',
         windowState: 'ACTIVE',
-        code: body.status === 'FINISHED' ? '777' : '482',
+        code: ended ? '777' : '482',
         windowOpensAt: '2030-01-01T16:45:00Z',
         windowClosesAt: '2030-01-01T16:48:00Z',
       };
@@ -92,7 +93,13 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-function renderCard(overrides: { status?: string; canManage?: boolean } = {}) {
+function renderCard(
+  overrides: {
+    status?: string;
+    canManage?: boolean;
+    participation?: 'MANDATORY' | 'VOLUNTARY';
+  } = {},
+) {
   const onClose = vi.fn();
   const onChanged = vi.fn();
   render(
@@ -132,6 +139,7 @@ describe('Плата ДКП в карточке ивента', () => {
   it.each([
     ['PLANNED', false],
     ['RUNNING', true],
+    ['FINALIZING', true],
     ['FINISHED', true],
     ['CANCELLED', true],
   ])('кнопка редактирования скрыта при статусе %s и праве %s', (status, canManage) => {
@@ -228,7 +236,7 @@ describe('EventCard: «Начать ивент» и «Завершить иве�
     expect(codeRequests).toBe(before + 1);
   });
 
-  it('«Завершить ивент» требует подтверждения; после завершения карточка открыта и показывает финальный код', async () => {
+  it('«Завершить ивент» требует подтверждения; рейд окончен — карточка открыта, показывает финальный код и ждёт итогов', async () => {
     code = { ...NOT_LAUNCHED, windowState: 'CLOSED', code: '482' };
     const { onClose } = renderCard({ status: 'RUNNING' });
     await screen.findByRole('button', { name: 'Завершить ивент' });
@@ -236,15 +244,43 @@ describe('EventCard: «Начать ивент» и «Завершить иве�
     fireEvent.click(screen.getByRole('button', { name: 'Завершить ивент' }));
     expect(statusPosts()).toHaveLength(0);
     expect(screen.getByRole('dialog', { name: 'Завершить ивент?' })).toBeTruthy();
+    expect(screen.getByText(/Ивент перейдёт в «Подведение итогов»/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Завершить' }));
 
-    await screen.findByText('Ивент завершён — окно финального кода открыто');
-    expect(statusBodies).toEqual([{ status: 'FINISHED' }]);
+    await screen.findByText('Окно финального кода открыто. Проверьте отметки и подведите итоги.');
+    // Обязательный ивент не завершается кнопкой: он ждёт подведения итогов (#399).
+    expect(statusBodies).toEqual([{ status: 'FINALIZING' }]);
     expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByText('Завершён')).toBeTruthy();
+    expect(screen.getByText('Подведение итогов')).toBeTruthy();
+    expect(screen.queryByText('Завершён')).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(await screen.findByText('777')).toBeTruthy();
     expect(screen.getByText('Код чек-ина (финал) — назовите в голосовом чате')).toBeTruthy();
+    // Дальше итоги подводят на странице проведения; отменить оконченный рейд нельзя.
+    expect(screen.getByRole('link', { name: 'Подвести итоги' }).getAttribute('href')).toBe(
+      '/schedule/e/conduct',
+    );
+    expect(screen.queryByRole('button', { name: 'Завершить ивент' })).toBeNull();
+  });
+
+  it('добровольный ивент «Завершить ивент» завершает сразу — без подведения итогов', async () => {
+    code = { ...NOT_LAUNCHED, windowState: 'CLOSED', code: '482' };
+    renderCard({ status: 'RUNNING', participation: 'VOLUNTARY' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Завершить ивент' }));
+    expect(screen.getByText(/Ивент перейдёт в «завершён»/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Завершить' }));
+
+    await screen.findByText('Ивент завершён');
+    expect(statusBodies).toEqual([{ status: 'FINISHED' }]);
+    expect(screen.getByText('Завершён')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Подвести итоги' })).toBeNull();
+  });
+
+  it('ждущий итогов ивент открывает карточку со статусом «Подведение итогов» и переходом к итогам', async () => {
+    renderCard({ status: 'FINALIZING' });
+    expect(await screen.findByText('Подведение итогов')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Подвести итоги' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Завершить ивент' })).toBeNull();
   });
 
   it('действие уже выполнено другим управляющим (409) — карточка остаётся открытой с пояснением', async () => {
@@ -275,20 +311,25 @@ describe('EventCard: «Начать ивент» и «Завершить иве�
 });
 
 describe('EventCard: чек-ин по статусу ивента', () => {
-  it('завершённый ивент: игроку доступна отметка финальным кодом, управляющему — сам код', async () => {
-    code = {
-      phase: 'END',
-      windowState: 'ACTIVE',
-      code: '777',
-      windowOpensAt: null,
-      windowClosesAt: null,
-    };
-    renderCard({ status: 'FINISHED' });
+  it.each(['FINALIZING', 'FINISHED'])(
+    'ивент в статусе %s: игроку доступна отметка финальным кодом, управляющему — сам код',
+    async (status) => {
+      code = {
+        phase: 'END',
+        windowState: 'ACTIVE',
+        code: '777',
+        windowOpensAt: null,
+        windowClosesAt: null,
+      };
+      renderCard({ status });
 
-    expect(await screen.findByText('777')).toBeTruthy();
-    expect(vi.mocked(api).mock.calls.some(([path]) => path === '/events/e/checkin/me')).toBe(true);
-    expect(screen.queryByRole('button', { name: 'Завершить ивент' })).toBeNull();
-  });
+      expect(await screen.findByText('777')).toBeTruthy();
+      expect(vi.mocked(api).mock.calls.some(([path]) => path === '/events/e/checkin/me')).toBe(
+        true,
+      );
+      expect(screen.queryByRole('button', { name: 'Завершить ивент' })).toBeNull();
+    },
+  );
 
   it('отменённый ивент — только просмотр, без чек-ина и кода', async () => {
     renderCard({ status: 'CANCELLED' });

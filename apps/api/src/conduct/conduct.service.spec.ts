@@ -19,7 +19,11 @@ const LEADER = { memberId: 'm-off', isAdmin: false };
 const RL = { memberId: 'm-rl', isAdmin: false };
 const MEMBER = { memberId: 'm-3', isAdmin: false };
 
-function makeDb(eventOverrides: { participation?: 'MANDATORY' | 'VOLUNTARY' } = {}) {
+function makeDb(
+  eventOverrides: { participation?: 'MANDATORY' | 'VOLUNTARY'; status?: string } = {},
+) {
+  // Состояние ивента живое: «Подвести итоги» меняет его статус в транзакции.
+  const event = { ...EVENT, ...eventOverrides };
   const members = [
     { id: 'm-1', nickname: 'Первый' },
     { id: 'm-2', nickname: 'Второй' },
@@ -67,6 +71,7 @@ function makeDb(eventOverrides: { participation?: 'MANDATORY' | 'VOLUNTARY' } = 
     },
     setting: { findMany: async () => [] },
     $transaction: async (work) => {
+      const previousEvent = { ...event };
       const oldReceipts = structuredClone([...receipts]);
       const oldAbsences = structuredClone(absences);
       const previousAttendance = structuredClone([...attendance]);
@@ -75,6 +80,7 @@ function makeDb(eventOverrides: { participation?: 'MANDATORY' | 'VOLUNTARY' } = 
       try {
         return await work(db);
       } catch (error) {
+        Object.assign(event, previousEvent);
         receipts.clear();
         oldReceipts.forEach(([key, value]) => receipts.set(key, value));
         absences.splice(0, absences.length, ...oldAbsences);
@@ -86,8 +92,10 @@ function makeDb(eventOverrides: { participation?: 'MANDATORY' | 'VOLUNTARY' } = 
       }
     },
     event: {
-      findUnique: async ({ where }) =>
-        where.id === 'e-1' ? { ...EVENT, ...eventOverrides } : null,
+      findUnique: async ({ where }) => (where.id === 'e-1' ? { ...event } : null),
+      update: async ({ where, data }) => {
+        if (where.id === 'e-1') Object.assign(event, data);
+      },
     },
     member: {
       findMany: async () => [...members],
@@ -126,7 +134,7 @@ function makeDb(eventOverrides: { participation?: 'MANDATORY' | 'VOLUNTARY' } = 
       },
     },
   };
-  return { db, attendance, dkp, audit, receipts, absences };
+  return { db, event, attendance, dkp, audit, receipts, absences };
 }
 
 describe('ConductService.setAttendance', () => {
@@ -387,6 +395,7 @@ describe('Пакет итогов', () => {
       ok: true,
       applied: 4,
       repeated: false,
+      finished: false,
     });
     expect(dkp.map((row) => row.amount)).toEqual([5, 5, -2]);
     expect(absences).toHaveLength(1);
@@ -475,6 +484,168 @@ describe('Пакет итогов', () => {
         'MEMBER',
       ),
     ).rejects.toThrow('Участник не входит');
+  });
+
+  describe('«Подвести итоги» завершает ивент в «Подведении итогов» (#399, решение 29)', () => {
+    const otherRequestId = '00000000-0000-4000-8000-000000000002';
+    it('без корректировок — подтверждает итоги как есть: статус, аудит и квитанция', async () => {
+      const { db, event, dkp, audit, receipts } = makeDb({ status: 'FINALIZING' });
+      const service = new ConductService(db, SETTINGS);
+
+      expect(await service.applySummary('e-1', { requestId, actions: [] }, RL, 'MEMBER')).toEqual({
+        ok: true,
+        applied: 0,
+        repeated: false,
+        finished: true,
+      });
+      expect(event.status).toBe('FINISHED');
+      expect(dkp).toHaveLength(0);
+      expect(receipts.get(requestId)).toMatchObject({ eventId: 'e-1', actionCount: 0 });
+      expect(audit).toEqual([
+        expect.objectContaining({
+          action: 'EVENT_STATUS_CHANGE',
+          actorMemberId: 'm-rl',
+          comment: 'Статус FINALIZING → FINISHED',
+        }),
+        expect.objectContaining({
+          action: 'EVENT_SUMMARY_APPLY',
+          comment: 'Итоги подведены без корректировок',
+        }),
+      ]);
+      // Повтор того же запроса — квитанция без новых записей, статус не меняется.
+      expect(await service.applySummary('e-1', { requestId, actions: [] }, RL, 'MEMBER')).toEqual({
+        ok: true,
+        applied: 0,
+        repeated: true,
+        finished: false,
+      });
+      expect(audit).toHaveLength(2);
+      // Второй управляющий тем же способом уже не завершит: итоги подведены.
+      await expect(
+        service.applySummary(
+          'e-1',
+          { requestId: otherRequestId, actions: [] },
+          LEADER,
+          'GUILD_LEADER',
+        ),
+      ).rejects.toThrow('Итоги уже подведены');
+    });
+
+    it('с корректировками применяет их и завершает ивент одним запросом', async () => {
+      const { db, event, dkp, audit } = makeDb({ status: 'FINALIZING' });
+      const result = await new ConductService(db, SETTINGS).applySummary(
+        'e-1',
+        {
+          requestId,
+          actions: [{ kind: 'CHECKIN', memberId: 'm-1', phase: 'END', comment: 'Ушёл раньше' }],
+        },
+        RL,
+        'MEMBER',
+      );
+      expect(result).toEqual({ ok: true, applied: 1, repeated: false, finished: true });
+      expect(event.status).toBe('FINISHED');
+      expect(dkp.map((row) => row.amount)).toEqual([5]);
+      expect(audit.map((row) => row.action)).toEqual([
+        'MANUAL_CHECKIN',
+        'EVENT_STATUS_CHANGE',
+        'EVENT_SUMMARY_APPLY',
+      ]);
+    });
+
+    it('ошибка сохранения оставляет ивент в «Подведении итогов»: корректировки, статус и квитанция откатываются вместе', async () => {
+      const { db, event, attendance, dkp, receipts, audit } = makeDb({ status: 'FINALIZING' });
+      attendance.set('m-1', {
+        memberId: 'm-1',
+        status: null,
+        checkinStart: 'PASSED',
+        checkinEnd: 'PENDING',
+      });
+      await expect(
+        new ConductService(db, SETTINGS).applySummary(
+          'e-1',
+          {
+            requestId,
+            actions: [
+              { kind: 'DKP', memberId: 'm-2', amount: 10, comment: 'Помог рейду' },
+              { kind: 'CHECKIN', memberId: 'm-1', phase: 'START', comment: 'Повтор старта' },
+            ],
+          },
+          RL,
+          'MEMBER',
+        ),
+      ).rejects.toThrow(ConflictException);
+      expect(event.status).toBe('FINALIZING');
+      expect(dkp).toHaveLength(0);
+      expect(receipts.size).toBe(0);
+      expect(audit).toHaveLength(0);
+    });
+
+    it('сбой записи статуса откатывает уже применённые корректировки', async () => {
+      const { db, event, dkp, receipts, audit } = makeDb({ status: 'FINALIZING' });
+      db.event.update = async () => {
+        throw new Error('status write failure');
+      };
+      await expect(
+        new ConductService(db, SETTINGS).applySummary(
+          'e-1',
+          {
+            requestId,
+            actions: [{ kind: 'DKP', memberId: 'm-2', amount: 10, comment: 'Помог рейду' }],
+          },
+          RL,
+          'MEMBER',
+        ),
+      ).rejects.toThrow('status write failure');
+      expect(event.status).toBe('FINALIZING');
+      expect(dkp).toHaveLength(0);
+      expect(receipts.size).toBe(0);
+      expect(audit).toHaveLength(0);
+    });
+
+    it('пустой пакет меняет только «Подведение итогов»: иным статусам — 409 без записей', async () => {
+      for (const status of ['PLANNED', 'RUNNING']) {
+        const { db, event, audit, receipts } = makeDb({ status });
+        await expect(
+          new ConductService(db, SETTINGS).applySummary(
+            'e-1',
+            { requestId, actions: [] },
+            RL,
+            'MEMBER',
+          ),
+        ).rejects.toThrow('Без корректировок итоги подводят');
+        expect(event.status).toBe(status);
+        expect(audit).toHaveLength(0);
+        expect(receipts.size).toBe(0);
+      }
+    });
+
+    it('завершённый ивент принимает поздние корректировки и не пишет смену статуса', async () => {
+      const { db, event, absences, audit } = makeDb({ status: 'FINISHED' });
+      const result = await new ConductService(db, SETTINGS).applySummary(
+        'e-1',
+        { requestId, actions: [{ kind: 'EXCUSE', memberId: 'm-2', reason: 'Работа' }] },
+        RL,
+        'MEMBER',
+      );
+      expect(result).toMatchObject({ applied: 1, repeated: false, finished: false });
+      expect(event.status).toBe('FINISHED');
+      expect(absences).toHaveLength(1);
+      expect(audit.map((row) => row.action)).not.toContain('EVENT_STATUS_CHANGE');
+    });
+
+    it('рядовой без назначения РЛ не завершает ивент', async () => {
+      const { db, event, audit } = makeDb({ status: 'FINALIZING' });
+      await expect(
+        new ConductService(db, SETTINGS).applySummary(
+          'e-1',
+          { requestId, actions: [] },
+          MEMBER,
+          'MEMBER',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      expect(event.status).toBe('FINALIZING');
+      expect(audit).toHaveLength(0);
+    });
   });
 });
 

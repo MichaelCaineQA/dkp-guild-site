@@ -128,7 +128,7 @@ suite('Состав ивента: перевод после создания в 
       deadlineBeforeStartSec: 180,
     });
     expect((await absences.forEventId(id, admin)).map((a) => a.memberId)).toEqual([incoming]);
-    expect(await absences.markExcusedForFinishedEvent(id, start)).toBe(1);
+    expect(await absences.markExcusedAfterRaid(id, start)).toBe(1);
     expect(
       await db.attendance.findUnique({
         where: { eventId_memberId: { eventId: id, memberId: outgoing } },

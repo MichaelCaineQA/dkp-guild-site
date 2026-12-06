@@ -102,10 +102,11 @@ beforeEach(() => {
       statusBodies.push(body);
       status = body.status;
       // Сервер открывает окно кода той же транзакцией, что меняет статус.
+      const ended = body.status === 'FINALIZING' || body.status === 'FINISHED';
       codeView = {
-        phase: body.status === 'FINISHED' ? 'END' : 'START',
+        phase: ended ? 'END' : 'START',
         windowState: 'ACTIVE',
-        code: body.status === 'FINISHED' ? '777' : '482',
+        code: ended ? '777' : '482',
         windowOpensAt: '2026-03-03T16:45:00Z',
         windowClosesAt: '2026-03-03T16:48:00Z',
       };
@@ -115,14 +116,21 @@ beforeEach(() => {
     if (path.startsWith('/absences/for-event')) return [];
     if (path.endsWith('/checkin/code')) return { ...codeView };
     if (path.endsWith('/conduct/summary')) {
+      const body = JSON.parse(options!.body as string) as { actions: unknown[] };
+      // «Подвести итоги» завершает ивент в «Подведении итогов» (#399).
+      const finishing = status === 'FINALIZING';
       if (failSummary) {
+        // Потерянный ответ: запрос выполнен сервером, ответ не дошёл.
+        if (finishing && !failStatus) status = 'FINISHED';
         if (failStatus) throw { status: failStatus };
         throw new Error('response lost');
       }
+      if (finishing) status = 'FINISHED';
       return {
         ok: true,
-        applied: JSON.parse(options!.body as string).actions.length,
+        applied: body.actions.length,
         repeated: summaryRepeated,
+        finished: finishing,
       };
     }
     throw new Error('unexpected path ' + path);
@@ -180,19 +188,24 @@ describe('«Начать ивент» и «Завершить ивент» (ре
     expect(screen.getByRole('button', { name: 'Завершить ивент' })).toBeDefined();
   });
 
-  it('«Завершить ивент» просит подтверждение; после завершения финальный код виден на странице', async () => {
+  it('«Завершить ивент» просит подтверждение; рейд окончен — финальный код виден, ивент ждёт итогов', async () => {
     render(<ConductPage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Завершить ивент' }));
     expect(statusPosts()).toHaveLength(0);
     expect(screen.getByRole('dialog', { name: 'Завершить ивент?' })).toBeDefined();
     confirm('Завершить ивент?', 'Завершить');
 
-    expect(statusBodies).toEqual([{ status: 'FINISHED' }]);
-    expect(await screen.findByText('Ивент завершён — окно финального кода открыто')).toBeDefined();
-    // Финальное окно действует ещё windowSec после завершения — код остаётся на странице.
+    // Обязательный ивент не завершается кнопкой: он переходит в «Подведение итогов» (#399).
+    expect(statusBodies).toEqual([{ status: 'FINALIZING' }]);
+    expect(
+      await screen.findByText('Окно финального кода открыто. Проверьте отметки и подведите итоги.'),
+    ).toBeDefined();
+    // Финальное окно действует ещё windowSec после окончания рейда — код остаётся на странице.
     expect(await screen.findByText('777')).toBeDefined();
     expect(screen.getByText('Код чек-ина (финал) — назовите в голосовом чате')).toBeDefined();
+    expect(screen.getByText(/· Подведение итогов$/)).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Завершить ивент' })).toBeNull();
+    expect(screen.getByText(/Ивент станет «Завершён» только после этого/)).toBeDefined();
   });
 
   it('действие уже выполнено другим управляющим (409) — пояснение и статус сервера', async () => {
@@ -267,11 +280,90 @@ describe('Итоги ивента', () => {
     render(<ConductPage />);
     await screen.findByRole('button', { name: 'ДКП: Второй' });
     expect(screen.queryByRole('button', { name: 'Завершить ивент' })).toBeNull();
+    // Без корректировок завершённому ивенту нечего применять.
+    expect(
+      (screen.getByRole('button', { name: 'Подвести итоги' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
     cleanup();
     status = 'CANCELLED';
     render(<ConductPage />);
     await screen.findByText('Ивент отменён — только просмотр.');
     expect(screen.queryByRole('button', { name: 'ДКП: Второй' })).toBeNull();
+  });
+
+  describe('«Подведение итогов» (#399): итоги подтверждаются кнопкой «Подвести итоги»', () => {
+    const applyButton = () =>
+      screen.getByRole('button', { name: 'Подвести итоги' }) as HTMLButtonElement;
+
+    it('без корректировок кнопка доступна и завершает ивент пустым пакетом', async () => {
+      status = 'FINALIZING';
+      render(<ConductPage />);
+      await screen.findByText('Чек-лист участников');
+      expect(screen.getByText(/· Подведение итогов$/)).toBeDefined();
+      expect(screen.queryByRole('button', { name: 'Завершить ивент' })).toBeNull();
+      expect(applyButton().disabled).toBe(false);
+      expect(
+        screen.getByText(/Корректировок нет — итоги будут подтверждены как есть/),
+      ).toBeDefined();
+
+      fireEvent.click(applyButton());
+
+      await screen.findByText('Итоги подведены — ивент завершён. Корректировок: 0.');
+      const call = vi.mocked(api).mock.calls.find(([path]) => path.endsWith('/conduct/summary'))!;
+      expect(JSON.parse(call[1]!.body as string)).toEqual({
+        requestId: '00000000-0000-4000-8000-000000000001',
+        actions: [],
+      });
+      expect(await screen.findByText(/· Завершён$/)).toBeDefined();
+      // Итоги подведены: без новых корректировок применять больше нечего.
+      await waitFor(() => expect(applyButton().disabled).toBe(true));
+    });
+
+    it('с корректировками применяет их и завершает ивент тем же запросом', async () => {
+      status = 'FINALIZING';
+      render(<ConductPage />);
+      await prepareDkp();
+      fireEvent.click(applyButton());
+      await screen.findByText('Итоги подведены — ивент завершён. Корректировок: 1.');
+      expect(await screen.findByText(/· Завершён$/)).toBeDefined();
+    });
+
+    it('при ошибке сохранения ивент остаётся в «Подведении итогов», кнопка доступна', async () => {
+      status = 'FINALIZING';
+      failSummary = true;
+      failStatus = 409;
+      render(<ConductPage />);
+      await screen.findByText('Чек-лист участников');
+      fireEvent.click(applyButton());
+      await screen.findByText(/Запрос отклонён/);
+      expect(await screen.findByText(/· Подведение итогов$/)).toBeDefined();
+      await waitFor(() => expect(applyButton().disabled).toBe(false));
+    });
+
+    it('после потери ответа повторяет пустой пакет тем же requestId и завершает ивент', async () => {
+      status = 'FINALIZING';
+      failSummary = true;
+      render(<ConductPage />);
+      await screen.findByText('Чек-лист участников');
+      fireEvent.click(applyButton());
+      await screen.findByText(/Результат не подтверждён/);
+      failSummary = false;
+      summaryRepeated = true;
+      fireEvent.click(screen.getByRole('button', { name: 'Повторить применение' }));
+      await screen.findByText(/повтор запроса без новых начислений/);
+      expect(await screen.findByText(/· Завершён$/)).toBeDefined();
+      const requests = vi.mocked(api).mock.calls.filter(([p]) => p.endsWith('/conduct/summary'));
+      expect(requests).toHaveLength(2);
+      expect(requests[0]![1]!.body).toBe(requests[1]![1]!.body);
+    });
+
+    it('рядовой без назначения РЛ не видит кнопки подведения итогов', async () => {
+      status = 'FINALIZING';
+      session('other', 'MEMBER');
+      render(<ConductPage />);
+      await screen.findByText('Чек-лист участников');
+      expect(screen.queryByRole('button', { name: 'Подвести итоги' })).toBeNull();
+    });
   });
   it('резервный админ без Member загружает список и может подготовить пакет', async () => {
     session('', null, true);

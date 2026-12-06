@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { EVENT_PARTICIPATIONS, EVENT_STATUSES } from './domain';
 import {
   EVENT_TRANSITIONS,
+  canChangeEventStatus,
   createEventApiSchema,
   createEventSeriesSchema,
+  eventStatusTarget,
   eventsQuerySchema,
   updateEventSchema,
   generateSeriesEvents,
@@ -261,13 +264,70 @@ describe('лимит набора (issue #353)', () => {
 });
 
 describe('EVENT_TRANSITIONS', () => {
-  it('план 2.1: planned→running→finished; отменить можно из planned и running', () => {
-    expect(EVENT_TRANSITIONS['PLANNED']).toContain('RUNNING');
-    expect(EVENT_TRANSITIONS['RUNNING']).toContain('FINISHED');
-    expect(EVENT_TRANSITIONS['PLANNED']).toContain('CANCELLED');
-    expect(EVENT_TRANSITIONS['RUNNING']).toContain('CANCELLED');
-    expect(EVENT_TRANSITIONS['FINISHED']).toEqual([]);
-    expect(EVENT_TRANSITIONS['CANCELLED']).toEqual([]);
+  it('обязательный ивент (план 2.1, решение 29): planned→running→подведение итогов; отменить можно из planned и running', () => {
+    const mandatory = EVENT_TRANSITIONS.MANDATORY;
+    expect(mandatory.PLANNED).toEqual(['RUNNING', 'CANCELLED']);
+    expect(mandatory.RUNNING).toEqual(['FINALIZING', 'CANCELLED']);
+    // «Завершён» даёт только «Подвести итоги»; отменить окончившийся рейд нельзя.
+    expect(mandatory.FINALIZING).toEqual([]);
+    expect(mandatory.FINISHED).toEqual([]);
+    expect(mandatory.CANCELLED).toEqual([]);
+  });
+
+  it('добровольный ивент без кодов и итогов: running→finished сразу, без подведения итогов', () => {
+    const voluntary = EVENT_TRANSITIONS.VOLUNTARY;
+    expect(voluntary.PLANNED).toEqual(['RUNNING', 'CANCELLED']);
+    expect(voluntary.RUNNING).toEqual(['FINISHED', 'CANCELLED']);
+    expect(voluntary.FINALIZING).toEqual([]);
+    expect(voluntary.FINISHED).toEqual([]);
+    expect(voluntary.CANCELLED).toEqual([]);
+  });
+
+  it('все статусы описаны для обоих режимов участия', () => {
+    for (const participation of EVENT_PARTICIPATIONS) {
+      expect(Object.keys(EVENT_TRANSITIONS[participation]).sort()).toEqual(
+        [...EVENT_STATUSES].sort(),
+      );
+    }
+  });
+});
+
+describe('eventStatusTarget / canChangeEventStatus', () => {
+  it('«Завершить ивент» обязательного ивента — FINALIZING, каким бы ни был запрос: FINALIZING или FINISHED', () => {
+    expect(eventStatusTarget('FINALIZING', 'MANDATORY')).toBe('FINALIZING');
+    // вкладка, открытая с версии до промежуточного статуса, шлёт FINISHED
+    expect(eventStatusTarget('FINISHED', 'MANDATORY')).toBe('FINALIZING');
+    expect(eventStatusTarget('RUNNING', 'MANDATORY')).toBe('RUNNING');
+    expect(eventStatusTarget('CANCELLED', 'MANDATORY')).toBe('CANCELLED');
+  });
+
+  it('у добровольного ивента запрос не переиначивается', () => {
+    expect(eventStatusTarget('FINISHED', 'VOLUNTARY')).toBe('FINISHED');
+    expect(eventStatusTarget('FINALIZING', 'VOLUNTARY')).toBe('FINALIZING');
+    expect(eventStatusTarget('RUNNING', 'VOLUNTARY')).toBe('RUNNING');
+  });
+
+  it('обязательный ивент нельзя завершить кнопкой: только подведение итогов, оттуда — ни отмена, ни возврат', () => {
+    expect(canChangeEventStatus('RUNNING', 'FINALIZING', 'MANDATORY')).toBe(true);
+    expect(canChangeEventStatus('RUNNING', 'FINISHED', 'MANDATORY')).toBe(true);
+    expect(canChangeEventStatus('PLANNED', 'RUNNING', 'MANDATORY')).toBe(true);
+    expect(canChangeEventStatus('RUNNING', 'CANCELLED', 'MANDATORY')).toBe(true);
+    expect(canChangeEventStatus('FINALIZING', 'CANCELLED', 'MANDATORY')).toBe(false);
+    expect(canChangeEventStatus('FINALIZING', 'FINISHED', 'MANDATORY')).toBe(false);
+    expect(canChangeEventStatus('FINALIZING', 'RUNNING', 'MANDATORY')).toBe(false);
+    expect(canChangeEventStatus('PLANNED', 'FINALIZING', 'MANDATORY')).toBe(false);
+    expect(canChangeEventStatus('FINISHED', 'CANCELLED', 'MANDATORY')).toBe(false);
+  });
+
+  it('добровольный ивент: running→finished, а подведение итогов ему недоступно', () => {
+    expect(canChangeEventStatus('RUNNING', 'FINISHED', 'VOLUNTARY')).toBe(true);
+    expect(canChangeEventStatus('RUNNING', 'FINALIZING', 'VOLUNTARY')).toBe(false);
+    expect(canChangeEventStatus('PLANNED', 'FINISHED', 'VOLUNTARY')).toBe(false);
+    expect(canChangeEventStatus('PLANNED', 'CANCELLED', 'VOLUNTARY')).toBe(true);
+  });
+
+  it('неизвестный статус ивента не допускает переходов', () => {
+    expect(canChangeEventStatus('WHATEVER', 'RUNNING', 'MANDATORY')).toBe(false);
   });
 });
 

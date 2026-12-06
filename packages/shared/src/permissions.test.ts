@@ -149,9 +149,13 @@ describe('права существующего ивента и финальны
     expect(can(actor({}), 'events.manage')).toBe(false);
     expect(canManageEvent(actor({ rank: null }), { raidLeadId: 'm-self' })).toBe(false);
   });
-  it.each(['FINISHED', 'CANCELLED'])('%s не допускает обычное редактирование', (status) => {
-    expect(isEventEditable(status)).toBe(false);
-  });
+  it.each(['FINALIZING', 'FINISHED', 'CANCELLED'])(
+    '%s не допускает обычное редактирование',
+    (status) => {
+      // «Подведение итогов» (#399): рейд окончен, параметры и РЛ не меняются.
+      expect(isEventEditable(status)).toBe(false);
+    },
+  );
   it.each(['PLANNED', 'RUNNING'])('%s допускает редактирование', (status) => {
     expect(isEventEditable(status)).toBe(true);
   });

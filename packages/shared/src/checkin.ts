@@ -124,8 +124,9 @@ export interface CheckInPhaseView {
 
 /**
  * Какую фазу показывать в текущий момент. Приоритет у финального кода —
- * он закрывает ивент. Кодов нет: у завершённого ивента окно финала закрыто,
- * у остальных стартовый код ещё не запускали («Начать ивент» откроет его).
+ * им оканчивается рейд. Кодов нет: у ивента после рейда («Подведение итогов»,
+ * «Завершён») окно финала закрыто, у остальных стартовый код ещё не запускали
+ * («Начать ивент» откроет его).
  */
 export function checkInPhaseView(now: Date, status: string, codes: CheckInCodes): CheckInPhaseView {
   const view = (phase: CheckInPhase, window: CheckInWindowBounds): CheckInPhaseView => ({
@@ -135,7 +136,7 @@ export function checkInPhaseView(now: Date, status: string, codes: CheckInCodes)
   });
   if (codes.END) return view('END', codes.END);
   if (codes.START) return view('START', codes.START);
-  return status === 'FINISHED'
+  return status === 'FINISHED' || status === 'FINALIZING'
     ? { phase: 'END', windowState: 'CLOSED', window: null }
     : { phase: 'START', windowState: 'NOT_OPEN_YET', window: null };
 }

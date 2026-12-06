@@ -324,9 +324,9 @@ describe('CheckInService.raidLeadView', () => {
     );
   });
 
-  it('финальный код виден сразу после «Завершить ивент», когда ивент уже завершён', async () => {
+  it('финальный код виден сразу после «Завершить ивент», пока итоги ещё не подведены', async () => {
     const state = makeDb();
-    state.event.status = 'FINISHED';
+    state.event.status = 'FINALIZING';
     await press(state, 'END', at('2026-03-03T19:40:00Z'));
     const service = new CheckInService(
       state.db,
@@ -490,6 +490,41 @@ describe('CheckInService.submit', () => {
       checkinEnd: 'PASSED',
     });
     expect(state.dkp.map((entry) => entry.amount)).toEqual([5]);
+  });
+
+  it('«Подведение итогов» (#399): финальный код принимается, пока окно открыто; после закрытия — 409', async () => {
+    const state = makeDb();
+    state.event.status = 'FINALIZING';
+    state.attendance.set('e-1:m-player', { checkinStart: 'PASSED', checkinEnd: 'PENDING' });
+    await press(state, 'START', at('2026-03-03T16:45:00Z'));
+    await press(state, 'END', at('2026-03-03T19:40:00Z'));
+    const open = new CheckInService(state.db, SETTINGS, () => at('2026-03-03T19:41:00Z'), ENC_KEY);
+
+    const view = await open.playerView('e-1', 'm-player');
+    expect(view).toMatchObject({ phase: 'END', windowState: 'ACTIVE' });
+    expect(view.choices).toHaveLength(4);
+    const rlView = await open.raidLeadView('e-1', ACTOR, 'GUILD_LEADER');
+    expect(await open.submit('e-1', 'm-player', { code: rlView.code })).toEqual({
+      result: 'PASSED',
+    });
+    expect(state.dkp.map((entry) => entry.amount)).toEqual([5]);
+
+    // Окно закрылось — самостоятельная отметка недоступна до подведения итогов.
+    const closed = new CheckInService(
+      state.db,
+      SETTINGS,
+      () => at('2026-03-03T19:44:00Z'),
+      ENC_KEY,
+    );
+    expect(await closed.playerView('e-1', 'm-other')).toMatchObject({
+      phase: 'END',
+      windowState: 'CLOSED',
+      choices: [],
+    });
+    await expect(closed.submit('e-1', 'm-other', { code: '123' })).rejects.toThrow(
+      ConflictException,
+    );
+    expect(state.attendance.has('e-1:m-other')).toBe(false);
   });
 
   it('окно не запускали — 409, отметки и ДКП нет', async () => {

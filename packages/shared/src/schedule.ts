@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { EVENT_MODES, EVENT_PARTICIPATIONS, EVENT_STATUSES } from './domain';
+import {
+  EVENT_MODES,
+  EVENT_PARTICIPATIONS,
+  EVENT_STATUSES,
+  type EventParticipation,
+} from './domain';
 import { getGamePhase, type GamePhase, type GamePhaseConfig } from './game-time';
 
 /**
@@ -142,13 +147,50 @@ export const updateEventSchema = z.object({
 });
 export type UpdateEventInput = z.infer<typeof updateEventSchema>;
 
-/** Смена статуса: planned → running → finished / cancelled (план 2.1). */
-export const EVENT_TRANSITIONS: Record<string, readonly string[]> = {
-  PLANNED: ['RUNNING', 'CANCELLED'],
-  RUNNING: ['FINISHED', 'CANCELLED'],
-  FINISHED: [],
-  CANCELLED: [],
+/**
+ * Переходы статусов кнопками управляющего (план 2.1, 2.2, решение 29) — по
+ * режиму участия. «Подведение итогов» проходит только обязательный ивент:
+ * «Завершить ивент» открывает финальный код и переводит его в FINALIZING,
+ * а «Завершён» даёт уже «Подвести итоги» — применением итогов, не кнопкой
+ * статуса. Добровольный ивент без кодов и итогов завершается сразу. Отменить
+ * можно только запланированный или идущий ивент.
+ */
+export const EVENT_TRANSITIONS: Record<EventParticipation, Record<string, readonly string[]>> = {
+  MANDATORY: {
+    PLANNED: ['RUNNING', 'CANCELLED'],
+    RUNNING: ['FINALIZING', 'CANCELLED'],
+    FINALIZING: [],
+    FINISHED: [],
+    CANCELLED: [],
+  },
+  VOLUNTARY: {
+    PLANNED: ['RUNNING', 'CANCELLED'],
+    RUNNING: ['FINISHED', 'CANCELLED'],
+    FINALIZING: [],
+    FINISHED: [],
+    CANCELLED: [],
+  },
 };
+
+/**
+ * Статус, который установит запрос смены статуса. Для обязательного ивента
+ * FINISHED означает окончание рейда: итоги ещё не подведены, поэтому ивент
+ * переходит в «Подведение итогов», а не в «Завершён». Так же работает запрос
+ * вкладки, оставшейся открытой с версии до появления промежуточного статуса.
+ */
+export function eventStatusTarget(requested: string, participation: EventParticipation): string {
+  return requested === 'FINISHED' && participation === 'MANDATORY' ? 'FINALIZING' : requested;
+}
+
+/** Допустим ли переход кнопкой — по статусу и режиму участия ивента. */
+export function canChangeEventStatus(
+  from: string,
+  requested: string,
+  participation: EventParticipation,
+): boolean {
+  const target = eventStatusTarget(requested, participation);
+  return (EVENT_TRANSITIONS[participation][from] ?? []).includes(target);
+}
 
 export const changeEventStatusSchema = z.object({
   status: z.enum(EVENT_STATUSES),

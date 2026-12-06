@@ -430,7 +430,7 @@ describe('AbsencesService.markSeen', () => {
   });
 });
 
-describe('AbsencesService.forEvent / markExcusedForFinishedEvent', () => {
+describe('AbsencesService.forEvent / markExcusedAfterRaid', () => {
   it('использует сохранённый интервал события при запросе по его ID', async () => {
     const { db } = makeDb([
       {
@@ -550,17 +550,14 @@ describe('AbsencesService.forEvent / markExcusedForFinishedEvent', () => {
     expect(await service.forEvent(new Date('2026-03-28T17:00:00Z'), 'e-1')).toHaveLength(1);
   });
 
-  it('при завершении ивента отсутствующим ставится EXCUSED_ABSENCE', async () => {
+  it('при окончании рейда отсутствующим ставится EXCUSED_ABSENCE', async () => {
     const { db, attendance } = makeDb([
       { id: 'a-1', memberId: 'm-1' },
       { id: 'a-2', memberId: 'm-2' },
     ]);
     const service = new AbsencesService(db, SETTINGS, clock);
 
-    const marked = await service.markExcusedForFinishedEvent(
-      'e-1',
-      new Date('2026-03-20T17:00:00Z'),
-    );
+    const marked = await service.markExcusedAfterRaid('e-1', new Date('2026-03-20T17:00:00Z'));
     expect(marked).toBe(2);
     // порядок отметок не важен: заявки одного периода идут новые сверху (id в конце сортировки)
     expect(attendance.map((row) => row.memberId).sort()).toEqual(['m-1', 'm-2']);
@@ -569,14 +566,11 @@ describe('AbsencesService.forEvent / markExcusedForFinishedEvent', () => {
 
   it('ревизия: не перезаписывает существующие отметки (чек-ин PASSED остаётся)', async () => {
     const { db, attendance } = makeDb([{ id: 'a-1', memberId: 'm-1' }]);
-    // m-1 пришёл и отметился кодом до закрытия ивента
+    // m-1 пришёл и отметился кодом до окончания рейда
     attendance.push({ eventId: 'e-1', memberId: 'm-1', status: 'PRESENT' });
     const service = new AbsencesService(db, SETTINGS, clock);
 
-    const marked = await service.markExcusedForFinishedEvent(
-      'e-1',
-      new Date('2026-03-20T17:00:00Z'),
-    );
+    const marked = await service.markExcusedAfterRaid('e-1', new Date('2026-03-20T17:00:00Z'));
     expect(marked).toBe(0); // никого нового не отметили
     expect(attendance).toEqual([{ eventId: 'e-1', memberId: 'm-1', status: 'PRESENT' }]);
   });

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 
 /** Детерминированный по игроку UUID начисления: повторный прогон на той же базе не удваивает ДКП. */
@@ -225,6 +225,8 @@ test(
         ).status(),
       ).toBe(409);
       // «Завершить ивент» задолго до планового окончания открывает окно финального кода.
+      // Запрос FINISHED — как у вкладки, открытой до статуса «Подведение итогов»
+      // (#399): обязательный ивент ждёт итогов, а не завершён.
       expect(
         (
           await officer.request.post(`/api/events/${eventId}/status`, {
@@ -232,6 +234,10 @@ test(
           })
         ).ok(),
       ).toBe(true);
+      const eventStatus = async (): Promise<string> =>
+        ((await (await officer.request.get(`/api/events/${eventId}`)).json()) as { status: string })
+          .status;
+      expect(await eventStatus()).toBe('FINALIZING');
       const finalCode = await (
         await officer.request.get(`/api/events/${eventId}/checkin/code`)
       ).json();
@@ -247,10 +253,179 @@ test(
       const final = await (await member.request.get('/api/dashboard/wallet')).json();
       expect(final.balance - after.balance).toBe(5);
     } finally {
-      if (eventId)
+      if (eventId) {
+        // Оконченный рейд не отменить (#399): ивент завершаем пустым пакетом итогов.
+        await officer.request.post(`/api/events/${eventId}/conduct/summary`, {
+          data: { requestId: randomUUID(), actions: [] },
+        });
         await officer.request.post(`/api/events/${eventId}/status`, {
           data: { status: 'CANCELLED' },
         });
+      }
+      await officer.close();
+    }
+  },
+);
+
+test(
+  '«Завершить ивент» переводит ивент в «Подведение итогов»; итоги подтверждает «Подвести итоги» (#399)',
+  { tag: '@mobile' },
+  async ({ browser, context: member, page }) => {
+    // Два браузерных контекста и переходы между экранами: dev-сервер компилирует
+    // страницы при первом открытии.
+    test.setTimeout(180_000);
+    const officer = await browser.newContext({
+      baseURL: 'http://localhost:3090',
+      viewport: page.viewportSize() ?? undefined,
+    });
+    const officerPage = await officer.newPage();
+    // Имена уникальны для запуска: оконченный ивент с историей чек-ина нельзя
+    // удалить. Имя не должно содержать названий статусов — иначе проверка бейджа
+    // в карточке сработает по имени события.
+    const name = `Осада крепости ${Date.now()}`;
+    const sentinelName = `Контракты ${Date.now()}`;
+    let eventId: string | undefined;
+    let sentinelId: string | undefined;
+    const eventStatus = async (): Promise<string> =>
+      ((await (await officer.request.get(`/api/events/${eventId}`)).json()) as { status: string })
+        .status;
+    try {
+      await officer.request.post('/api/auth/test-login', { data: { username: 'test-officer' } });
+      const { user: me } = await (await officer.request.get('/api/auth/me')).json();
+      const types = await (await officer.request.get('/api/event-types')).json();
+      // Рейд шёл в первый день текущей недели и окончен позже планового времени.
+      // Список недели отсортирован по времени начала, поэтому строка остаётся
+      // на первой странице при любом числе чужих событий.
+      const startsAt = new Date();
+      startsAt.setHours(0, 5, 0, 0);
+      startsAt.setDate(startsAt.getDate() - ((startsAt.getDay() + 6) % 7));
+      const createEvent = async (eventName: string, offsetMinutes: number): Promise<string> => {
+        const start = new Date(startsAt.getTime() + offsetMinutes * 60_000);
+        const created = await officer.request.post('/api/events', {
+          data: {
+            name: eventName,
+            eventTypeId: types[0].id,
+            mode: 'PVE',
+            startsAt: start.toISOString(),
+            endsAt: new Date(start.getTime() + 7_200_000).toISOString(),
+            raidLeadId: me.memberId,
+            dkpReward: 10,
+          },
+        });
+        expect(created.ok(), eventName).toBe(true);
+        return (await created.json()).id as string;
+      };
+      eventId = await createEvent(name, 0);
+      sentinelId = await createEvent(sentinelName, 125);
+      expect(
+        (
+          await officer.request.post(`/api/events/${eventId}/status`, {
+            data: { status: 'RUNNING' },
+          })
+        ).ok(),
+      ).toBe(true);
+      await member.request.post('/api/auth/test-login', { data: { username: 'test-member' } });
+      await member.request.get('/api/auth/me');
+
+      const row = (): Locator =>
+        officerPage.getByRole('button', { name: new RegExp(name) }).first();
+      const card = (): Locator => officerPage.getByRole('heading', { name: new RegExp(name) });
+      const cardStatus = (label: string): Locator => card().getByText(label, { exact: true });
+      // Управляющий оканчивает рейд кнопкой в карточке. Первый заход на страницу
+      // на холодном dev-сервере долго компилируется.
+      await officerPage.goto('/schedule');
+      await expect(row()).toBeVisible({ timeout: 60_000 });
+      await row().click();
+      await expect(cardStatus('Идёт')).toBeVisible();
+      await officerPage.getByRole('button', { name: 'Завершить ивент' }).click();
+      await officerPage
+        .getByRole('dialog', { name: 'Завершить ивент?' })
+        .getByRole('button', { name: 'Завершить', exact: true })
+        .click();
+      // Сообщение карточки здесь не ждём: страница перечитывает список и на это
+      // время размонтирует карточку (#400). Статус — по бейджу заголовка.
+      await expect(cardStatus('Подведение итогов')).toBeVisible({ timeout: 30_000 });
+      // Статус и окно сверяем на сервере.
+      const finalCode = await (
+        await officer.request.get(`/api/events/${eventId}/checkin/code`)
+      ).json();
+      expect(finalCode.phase).toBe('END');
+      expect(finalCode.windowState).toBe('ACTIVE');
+      expect(await eventStatus()).toBe('FINALIZING');
+      // Участники отмечаются финальным кодом, пока открыто окно.
+      expect(
+        (
+          await member.request.post(`/api/events/${eventId}/checkin/me`, {
+            data: { code: finalCode.code },
+          })
+        ).ok(),
+      ).toBe(true);
+
+      // Список событий показывает статус и не затемняет строку; отменить ивент нельзя.
+      await officerPage.goto('/schedule');
+      await expect(row()).toContainText('Подведение итогов');
+      await expect(row()).toHaveCSS('opacity', '1');
+      expect(
+        (
+          await officer.request.post(`/api/events/${eventId}/status`, {
+            data: { status: 'CANCELLED' },
+          })
+        ).status(),
+      ).toBe(409);
+      await row().click();
+      // Карточка открыта и ждёт итогов — только тогда проверяем отсутствие кнопок.
+      await expect(officerPage.getByRole('link', { name: 'Подвести итоги' })).toBeVisible();
+      await expect(officerPage.getByRole('button', { name: 'Завершить ивент' })).toHaveCount(0);
+      await expect(officerPage.getByRole('button', { name: 'Отменить', exact: true })).toHaveCount(
+        0,
+      );
+
+      // Итоги без правок: кнопка в карточке ведёт на страницу проведения.
+      await officerPage.getByRole('link', { name: 'Подвести итоги' }).click();
+      await expect(officerPage).toHaveURL(new RegExp(`/schedule/${eventId}/conduct$`), {
+        timeout: 60_000,
+      });
+      await expect(officerPage.getByRole('heading', { name: `Проведение: ${name}` })).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(officerPage.getByText('Подведение итогов').first()).toBeVisible();
+      await expect(
+        officerPage.getByText(
+          'Корректировок нет — итоги будут подтверждены как есть, ивент станет «Завершён».',
+        ),
+      ).toBeVisible();
+      const apply = officerPage.getByRole('button', { name: 'Подвести итоги' });
+      await expect(apply).toBeEnabled();
+      await apply.click();
+      await expect(
+        officerPage.getByText('Итоги подведены — ивент завершён. Корректировок: 0.'),
+      ).toBeVisible();
+      // Страница перечитана: статус «Подведение итогов» и подсказка ожидания ушли.
+      await expect(officerPage.getByText('Подведение итогов')).toHaveCount(0, {
+        timeout: 30_000,
+      });
+      expect(await eventStatus()).toBe('FINISHED');
+
+      // Завершённый ивент список недели скрывает; соседняя строка загружена —
+      // значит, список уже отрисован.
+      await officerPage.goto('/schedule');
+      await expect(
+        officerPage.getByRole('button', { name: new RegExp(sentinelName) }),
+      ).toBeVisible();
+      await expect(row()).toHaveCount(0);
+    } finally {
+      if (sentinelId)
+        expect((await officer.request.delete(`/api/events/${sentinelId}`)).ok()).toBe(true);
+      if (eventId) {
+        // Если проверка оборвалась до «Подвести итоги»: ждущий ивент завершаем
+        // пустым пакетом итогов, идущий — отменяем.
+        await officer.request.post(`/api/events/${eventId}/conduct/summary`, {
+          data: { requestId: randomUUID(), actions: [] },
+        });
+        await officer.request.post(`/api/events/${eventId}/status`, {
+          data: { status: 'CANCELLED' },
+        });
+      }
       await officer.close();
     }
   },

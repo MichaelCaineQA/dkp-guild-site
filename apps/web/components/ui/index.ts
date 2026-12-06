@@ -1,5 +1,5 @@
 export { Page, PageHeader, Card, SectionTitle, Notice, ErrorText, Muted } from './layout';
-export { Button, Input, Select, Field, TextLink, RosterTabs } from './controls';
+export { Button, ButtonLink, Input, Select, Field, TextLink, RosterTabs } from './controls';
 export { Badge, Table } from './data';
 export { ProfileDetails, ProfileHistory, ProfileLoot } from './profile';
 export { Stack } from './layout';

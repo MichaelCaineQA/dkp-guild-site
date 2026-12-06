@@ -106,6 +106,21 @@ it('событие через полночь показывает дату ок�
   expect(past.className).toContain('opacity-50');
 });
 
+it('ждущий подведения итогов не приглушается, хотя время окончания прошло (#399)', async () => {
+  vi.mocked(api).mockResolvedValue([
+    makeEvent({
+      id: 'pending',
+      name: 'Босс без итогов',
+      status: 'FINALIZING',
+      startsAt: new Date(2026, 10, 18, 9, 0).toISOString(),
+      endsAt: new Date(2026, 10, 18, 10, 0).toISOString(),
+    }),
+  ]);
+  render(<DashboardWeekSchedule now={NOW} onSelect={() => {}} reloadSignal={0} />);
+  const pending = await screen.findByRole('button', { name: /Босс без итогов/ });
+  expect(pending.className).not.toContain('opacity-50');
+});
+
 it('стрелки листают недели в прошлое и будущее, «Текущая неделя» возвращает', async () => {
   render(<DashboardWeekSchedule now={NOW} onSelect={() => {}} reloadSignal={0} />);
   await screen.findByText('На этой неделе событий нет');

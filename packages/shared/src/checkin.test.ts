@@ -136,27 +136,31 @@ describe('checkInPhaseView', () => {
     });
   });
 
-  it('после завершения показывается финальный код, пока ивент уже завершён', () => {
-    expect(
-      checkInPhaseView(new Date('2026-03-03T19:41:00Z'), 'FINISHED', {
-        START: started,
-        END: finished,
-      }),
-    ).toEqual({ phase: 'END', windowState: 'ACTIVE', window: finished });
-    expect(
-      checkInPhaseView(new Date('2026-03-03T20:00:00Z'), 'FINISHED', {
-        START: started,
-        END: finished,
-      }),
-    ).toMatchObject({ phase: 'END', windowState: 'CLOSED' });
+  it('после окончания рейда показывается финальный код, пока итоги ещё не подведены (#399)', () => {
+    for (const status of ['FINALIZING', 'FINISHED']) {
+      expect(
+        checkInPhaseView(new Date('2026-03-03T19:41:00Z'), status, {
+          START: started,
+          END: finished,
+        }),
+      ).toEqual({ phase: 'END', windowState: 'ACTIVE', window: finished });
+      expect(
+        checkInPhaseView(new Date('2026-03-03T20:00:00Z'), status, {
+          START: started,
+          END: finished,
+        }),
+      ).toMatchObject({ phase: 'END', windowState: 'CLOSED' });
+    }
   });
 
-  it('завершённый ивент без кодов — финальная фаза закрыта, вводить нечего', () => {
-    expect(checkInPhaseView(new Date('2026-03-03T20:00:00Z'), 'FINISHED', {})).toEqual({
-      phase: 'END',
-      windowState: 'CLOSED',
-      window: null,
-    });
+  it('ивент после рейда без кодов — финальная фаза закрыта, вводить нечего', () => {
+    for (const status of ['FINALIZING', 'FINISHED']) {
+      expect(checkInPhaseView(new Date('2026-03-03T20:00:00Z'), status, {})).toEqual({
+        phase: 'END',
+        windowState: 'CLOSED',
+        window: null,
+      });
+    }
   });
 });
 

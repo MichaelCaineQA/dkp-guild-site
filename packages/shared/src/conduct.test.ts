@@ -201,4 +201,10 @@ describe('Автостатусы и пакет итогов', () => {
     ])
       expect(applyEventSummarySchema.safeParse({ requestId, actions }).success).toBe(false);
   });
+  it('пустой пакет — подтверждение итогов без правок (#399): схема принимает', () => {
+    // Допустимость пустого пакета решает сервис по статусу ивента: только
+    // «Подведение итогов» завершается им, у прочих это 409.
+    const requestId = '00000000-0000-4000-8000-000000000000';
+    expect(applyEventSummarySchema.safeParse({ requestId, actions: [] }).success).toBe(true);
+  });
 });

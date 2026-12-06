@@ -15,26 +15,45 @@ import { TABS_CONTAINER_CLASS, TABS_ITEM_CLASS, tabsItemStateClass } from './tab
 const TOUCH_TARGET = 'min-h-11 md:min-h-0';
 const FIELD_TEXT = 'text-base md:text-sm';
 
+const BUTTON_BASE = 'rounded-xl px-5 py-2.5 text-sm font-semibold transition-all';
+const BUTTON_VARIANTS = {
+  // Основное действие — золотой градиент с тёмным текстом и тёплым свечением
+  primary:
+    'bg-[linear-gradient(135deg,var(--btn-gold-from),var(--btn-gold-to))] text-btn-gold-text shadow-sm hover:shadow-glow-gold hover:brightness-105 active:translate-y-px',
+  // Обычное — тёмная плашка с рамкой, подсветка рамки акцентом при наведении
+  secondary:
+    'border border-line bg-surface-elevated text-primary hover:border-line-accent hover:bg-surface-hover',
+  // Разрушительное — мягкая красная подложка
+  danger:
+    'border border-danger/30 bg-danger-soft text-danger hover:border-danger/60 hover:bg-danger/20',
+};
+
 /** Кнопка. variant: primary — основное действие, secondary — обычное, danger — разрушительное. */
 export function Button({
   variant = 'secondary',
   className = '',
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'danger' }) {
-  const variants = {
-    // Основное действие — золотой градиент с тёмным текстом и тёплым свечением
-    primary:
-      'bg-[linear-gradient(135deg,var(--btn-gold-from),var(--btn-gold-to))] text-btn-gold-text shadow-sm hover:shadow-glow-gold hover:brightness-105 active:translate-y-px',
-    // Обычное — тёмная плашка с рамкой, подсветка рамки акцентом при наведении
-    secondary:
-      'border border-line bg-surface-elevated text-primary hover:border-line-accent hover:bg-surface-hover',
-    // Разрушительное — мягкая красная подложка
-    danger:
-      'border border-danger/30 bg-danger-soft text-danger hover:border-danger/60 hover:bg-danger/20',
-  };
   return (
     <button
-      className={`${TOUCH_TARGET} rounded-xl px-5 py-2.5 text-sm font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-50 ${variants[variant]} ${className}`}
+      className={`${TOUCH_TARGET} ${BUTTON_BASE} disabled:cursor-not-allowed disabled:opacity-50 ${BUTTON_VARIANTS[variant]} ${className}`}
+      {...props}
+    />
+  );
+}
+
+/**
+ * Ссылка-кнопка: переход на другой экран с видом Button — для действий, которые
+ * продолжаются на отдельной странице (например, «Подвести итоги»).
+ */
+export function ButtonLink({
+  variant = 'secondary',
+  className = '',
+  ...props
+}: AnchorHTMLAttributes<HTMLAnchorElement> & { variant?: 'primary' | 'secondary' }) {
+  return (
+    <a
+      className={`${TOUCH_TARGET} ${BUTTON_BASE} text-center ${BUTTON_VARIANTS[variant]} ${className}`}
       {...props}
     />
   );

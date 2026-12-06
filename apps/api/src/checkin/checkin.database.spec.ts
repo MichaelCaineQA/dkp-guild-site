@@ -4,6 +4,7 @@ import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { CheckInService, type CheckInDb, type CheckInSettings } from './checkin.service';
 import { attachCheckInLaunch } from './checkin.module';
 import { ConductService, type ConductDb } from '../conduct/conduct.service';
+import { AbsencesService, type AbsencesDb } from '../absences/absences.service';
 import { EventsService, type EventsActor, type EventsDb } from '../events/events.service';
 const url = process.env.ONBOARDING_TEST_DATABASE_URL;
 const suite = url ? describe : describe.skip;
@@ -150,6 +151,75 @@ suite('Чек-ин: настоящие транзакции PostgreSQL и append
     expect(await auditCount('EVENT_STATUS_CHANGE')).toBe(1);
     expect(await code()).toMatch(/^\d{3}$/);
   });
+  it('одновременные «Завершить ивент» дают один финальный код и один переход в «Подведение итогов»', async () => {
+    await start();
+    const results = await Promise.allSettled([finish(), finish()]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(
+      results.filter((r) => r.status === 'rejected' && r.reason instanceof ConflictException),
+    ).toHaveLength(1);
+    expect(await db.checkInCode.count({ where: { eventId } })).toBe(2);
+    expect(await auditCount('CHECKIN_CODE_GENERATE')).toBe(2);
+    expect(await auditCount('EVENT_STATUS_CHANGE')).toBe(2);
+    expect(await eventStatus()).toEqual({ status: 'FINALIZING' });
+  });
+  it('сбой записи финального кода откатывает и статус, и бонус РЛ; повторное нажатие открывает окно', async () => {
+    await start();
+    // РЛ отметился стартовым кодом — к окончанию рейда у него есть ДКП для бонуса.
+    await checkin.submit(eventId, rlId, { code: await code() });
+    const broken = new EventsService(
+      failDelegate('checkInCode', 'upsert') as unknown as EventsDb,
+      () => now,
+    );
+    attachCheckInLaunch(broken, key);
+
+    await expect(finish(broken)).rejects.toThrow('injected failure');
+
+    expect(await eventStatus()).toEqual({ status: 'RUNNING' });
+    expect(
+      await db.event.findUniqueOrThrow({
+        where: { id: eventId },
+        select: { raidLeadBonusEnabled: true },
+      }),
+    ).toEqual({ raidLeadBonusEnabled: false });
+    expect(await bonuses()).toEqual([]);
+    expect(await auditCount('EVENT_STATUS_CHANGE')).toBe(1); // только «Начать ивент»
+
+    await finish();
+
+    expect(await eventStatus()).toEqual({ status: 'FINALIZING' });
+    expect(await bonuses()).toEqual([{ memberId: rlId, amount: 1 }]);
+  });
+  it('окончание рейда ставит авто-отметку уважительным отсутствующим — как до промежуточного статуса', async () => {
+    const absentId = (
+      await db.member.create({ data: { nickname: 'atomic-absent-' + randomUUID().slice(0, 8) } })
+    ).id;
+    await db.absence.create({
+      data: {
+        memberId: absentId,
+        eventId,
+        dateFrom: new Date('2027-03-03T17:00:00Z'),
+        dateTo: new Date('2027-03-03T19:00:00Z'),
+        reason: 'Работа',
+      },
+    });
+    const absences = new AbsencesService(db as unknown as AbsencesDb, {
+      deadlineBeforeStartSec: 180,
+    });
+    events.onRaidEnded = (id, from, to) => absences.markExcusedAfterRaid(id, from, to);
+    await start();
+    expect(await db.attendance.count({ where: { eventId } })).toBe(0);
+
+    await finish();
+
+    expect(
+      await db.attendance.findMany({
+        where: { eventId },
+        select: { memberId: true, status: true },
+      }),
+    ).toEqual([{ memberId: absentId, status: 'EXCUSED_ABSENCE' }]);
+    expect(await auditCount('ABSENCE_AUTO_MARK')).toBe(1);
+  });
   it('оба чек-ина начисляют по половине платы, которую РЛ сохранил после планового начала', async () => {
     now = new Date('2027-03-03T17:10:00Z');
     await events.update(eventId, { dkpReward: 4 }, rl(), 'MEMBER');
@@ -200,7 +270,7 @@ suite('Чек-ин: настоящие транзакции PostgreSQL и append
     expect(await events.getOne(eventId)).toMatchObject({ status: 'RUNNING', dkpReward: 10 });
     expect(await auditCount('EVENT_UPDATE')).toBe(0);
   });
-  it('«Завершить ивент» позже планового окончания открывает финальное окно; код принимается в завершённом ивенте', async () => {
+  it('«Завершить ивент» позже планового окончания открывает финальное окно; ивент ждёт итогов, код принимается в окне', async () => {
     await start();
     await checkin.submit(eventId, memberId, { code: await code() });
     // Плановое окончание 19:00 прошло, рейд идёт — финальный код откроется нажатием.
@@ -209,7 +279,8 @@ suite('Чек-ин: настоящие транзакции PostgreSQL и append
 
     await finish();
 
-    expect(await eventStatus()).toEqual({ status: 'FINISHED' });
+    // Рейд окончен, но итоги ещё не подведены (#399): статус «Подведение итогов».
+    expect(await eventStatus()).toEqual({ status: 'FINALIZING' });
     const view = await checkin.raidLeadView(eventId, rl(), 'MEMBER');
     expect(view).toMatchObject({ phase: 'END', windowState: 'ACTIVE' });
     expect(view.windowOpensAt).toEqual(now);
@@ -217,6 +288,42 @@ suite('Чек-ин: настоящие транзакции PostgreSQL и append
       result: 'PASSED',
     });
     expect((await ledger()).map((e) => e.amount)).toEqual([5, 5]);
+
+    // Окно закрылось: самостоятельная отметка недоступна, статус сохраняется
+    // до подведения итогов управляющим.
+    now = new Date('2027-03-03T19:44:00Z');
+    expect(await checkin.playerView(eventId, rlId)).toMatchObject({
+      phase: 'END',
+      windowState: 'CLOSED',
+      choices: [],
+    });
+    await expect(checkin.submit(eventId, rlId, { code: '123' })).rejects.toThrow(ConflictException);
+    expect(await eventStatus()).toEqual({ status: 'FINALIZING' });
+  });
+  it('«Подвести итоги» завершает ожидающий ивент; до того кнопкой его не завершить и не отменить', async () => {
+    await start();
+    await finish();
+    await expect(events.changeStatus(eventId, { status: 'FINISHED' }, rl())).rejects.toThrow(
+      '«Подвести итоги»',
+    );
+    await expect(events.changeStatus(eventId, { status: 'CANCELLED' }, rl())).rejects.toThrow(
+      ConflictException,
+    );
+    expect(await eventStatus()).toEqual({ status: 'FINALIZING' });
+
+    const summary = await conduct.applySummary(
+      eventId,
+      { requestId: randomUUID(), actions: [] },
+      rl(),
+      'MEMBER',
+    );
+    expect(summary).toMatchObject({ applied: 0, finished: true });
+    expect(await eventStatus()).toEqual({ status: 'FINISHED' });
+    // Финальное окно всё ещё открыто: отметиться кодом можно и после итогов.
+    expect(await checkin.submit(eventId, memberId, { code: await code() })).toEqual({
+      result: 'PASSED',
+    });
+    expect((await ledger()).map((e) => e.amount)).toEqual([5]);
   });
   it('«Завершить ивент» раньше планового окончания открывает то же финальное окно', async () => {
     await start();

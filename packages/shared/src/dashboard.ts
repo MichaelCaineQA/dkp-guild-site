@@ -11,6 +11,20 @@ export function getMoscowDayBounds(now: Date) {
   );
   return { start, end: new Date(start.getTime() + 24 * 60 * 60_000) };
 }
+/**
+ * Событие уже прошло: по времени окончания либо завершено или отменено.
+ * Ивент «Подведение итогов» (#399, решение 29) прошедшим не считается, пока
+ * управляющий не подведёт итоги, — в списках он остаётся заметным.
+ */
+export function isPastEvent<T extends { endsAt: Date | string; status?: string }>(
+  event: T,
+  now: Date,
+): boolean {
+  if (event.status === 'FINALIZING') return false;
+  return (
+    +new Date(event.endsAt) <= +now || event.status === 'FINISHED' || event.status === 'CANCELLED'
+  );
+}
 /** Текущие и ближайшие будущие, остаток мест — последние прошедшие; старые уходят. */
 export function selectDashboardEvents<
   T extends { startsAt: Date | string; endsAt: Date | string; status?: string },
@@ -19,8 +33,7 @@ export function selectDashboardEvents<
   const today = events
     .filter((e) => +new Date(e.startsAt) >= +start && +new Date(e.startsAt) < +end)
     .sort((a, b) => +new Date(a.startsAt) - +new Date(b.startsAt));
-  const ended = (e: T) =>
-    +new Date(e.endsAt) <= +now || e.status === 'FINISHED' || e.status === 'CANCELLED';
+  const ended = (e: T) => isPastEvent(e, now);
   const upcoming = today.filter((e) => !ended(e)).slice(0, 5);
   const slots = 5 - upcoming.length;
   const recent = slots > 0 ? today.filter(ended).slice(-slots) : [];

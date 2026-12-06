@@ -90,6 +90,8 @@ export interface ConductDb {
       kpId?: string | null;
       participation?: 'MANDATORY' | 'VOLUNTARY';
     } | null>;
+    /** «Подвести итоги» завершает ивент (#399) — той же транзакцией, что корректировки. */
+    update(args: { where: { id: string }; data: { status: string } }): Promise<unknown>;
   };
   member: {
     findMany(args?: unknown): Promise<
@@ -204,6 +206,15 @@ export class ConductService {
       service.manualDkpInTransaction(eventId, body, actor, actorRank),
     );
   }
+  /**
+   * «Подвести итоги» (план 2.2, решение 29): подготовленные корректировки
+   * применяются одной serializable-транзакцией. Ивент в «Подведении итогов»
+   * тем же запросом становится «Завершён» — с корректировками или без них
+   * (пустой пакет — подтверждение итогов как есть). Сбой любой проверки или
+   * записи откатывает всё: статус остаётся «Подведение итогов». У прочих
+   * статусов пустой пакет ничего не делает и отклоняется; завершённый ивент
+   * по-прежнему принимает поздние корректировки.
+   */
   async applySummary(
     eventId: string,
     body: unknown,
@@ -230,12 +241,27 @@ export class ConductService {
           throw new ConflictException(
             'Идентификатор запроса уже использован для других корректировок',
           );
-        return { ok: true, applied: existing.actionCount, repeated: true };
+        return { ok: true, applied: existing.actionCount, repeated: true, finished: false };
       }
       if (event.status === 'CANCELLED') throw new ConflictException('Ивент отменён');
-      const roster = new Set((await service.checklist(eventId)).map((row) => row.memberId));
-      if (input.actions.some((action) => !roster.has(action.memberId)))
-        throw new BadRequestException('Участник не входит в приглашённый состав ивента');
+      // Подтверждение без корректировок имеет смысл только там, где оно
+      // завершает ивент; статус перечитан в транзакции, поэтому второй из двух
+      // управляющих, сведших итоги одновременно, после повтора увидит уже
+      // завершённый ивент.
+      const finishing = event.status === 'FINALIZING';
+      if (input.actions.length === 0 && !finishing) {
+        throw new ConflictException(
+          event.status === 'FINISHED'
+            ? 'Итоги уже подведены'
+            : 'Без корректировок итоги подводят у ивента в подведении итогов',
+        );
+      }
+      // Участники корректировок проверяются по текущему составу ивента.
+      if (input.actions.length > 0) {
+        const roster = new Set((await service.checklist(eventId)).map((row) => row.memberId));
+        if (input.actions.some((action) => !roster.has(action.memberId)))
+          throw new BadRequestException('Участник не входит в приглашённый состав ивента');
+      }
       const worker = new ConductService(
         service.db,
         typeof service.settings === 'function'
@@ -286,13 +312,21 @@ export class ConductService {
           actionCount: input.actions.length,
         },
       });
+      // Итоги подведены — ивент завершён (решение 29): вместе с корректировками
+      // и квитанцией, поэтому после сбоя ивент остаётся в «Подведении итогов».
+      if (finishing) {
+        await service.db.event.update({ where: { id: eventId }, data: { status: 'FINISHED' } });
+        await service.audit(actor, 'EVENT_STATUS_CHANGE', eventId, 'Статус FINALIZING → FINISHED');
+      }
       await service.audit(
         actor,
         'EVENT_SUMMARY_APPLY',
         eventId,
-        `Применён пакет итогов. Корректировок: ${input.actions.length}`,
+        input.actions.length > 0
+          ? `Применён пакет итогов. Корректировок: ${input.actions.length}`
+          : 'Итоги подведены без корректировок',
       );
-      return { ok: true, applied: input.actions.length, repeated: false };
+      return { ok: true, applied: input.actions.length, repeated: false, finished: finishing };
     }, 30_000);
   }
 

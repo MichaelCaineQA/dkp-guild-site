@@ -25,8 +25,28 @@ export const RANK_LABELS: Record<Rank, string> = {
 export const EVENT_MODES = ['PVE', 'PVP'] as const;
 export type EventMode = (typeof EVENT_MODES)[number];
 
-export const EVENT_STATUSES = ['PLANNED', 'RUNNING', 'FINISHED', 'CANCELLED'] as const;
+/**
+ * Статусы ивента (план 2.1, решение 29): «Подведение итогов» (FINALIZING) —
+ * промежуточный статус обязательного ивента после окончания рейда, пока
+ * управляющий не подведёт итоги; добровольный ивент проходит его минуя.
+ */
+export const EVENT_STATUSES = [
+  'PLANNED',
+  'RUNNING',
+  'FINALIZING',
+  'FINISHED',
+  'CANCELLED',
+] as const;
 export type EventStatus = (typeof EVENT_STATUSES)[number];
+
+/** Русские подписи статуса ивента — единый источник для UI. */
+export const EVENT_STATUS_LABELS: Record<EventStatus, string> = {
+  PLANNED: 'Запланирован',
+  RUNNING: 'Идёт',
+  FINALIZING: 'Подведение итогов',
+  FINISHED: 'Завершён',
+  CANCELLED: 'Отменён',
+};
 
 export const EVENT_SCOPES = ['GUILD', 'KP', 'PACK'] as const;
 export type EventScope = (typeof EVENT_SCOPES)[number];

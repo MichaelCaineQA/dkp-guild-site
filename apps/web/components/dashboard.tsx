@@ -4,6 +4,7 @@ import {
   can,
   canManageEvent,
   getMoscowDayBounds,
+  isPastEvent,
   type DashboardData,
   type DashboardEvent,
   type MemberWallet,
@@ -189,7 +190,7 @@ export function DashboardScreen() {
                   <li key={event.id}>
                     <DashboardEventButton
                       event={event}
-                      past={event.status === 'FINISHED' || +new Date(event.endsAt) <= +now}
+                      past={isPastEvent(event, now)}
                       onClick={() => setSelected(event)}
                     />
                   </li>

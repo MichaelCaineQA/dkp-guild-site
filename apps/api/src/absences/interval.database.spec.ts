@@ -76,7 +76,7 @@ suite('Интервалы отсутствий в PostgreSQL', () => {
     expect((await participation.get(morningId, memberId)).attending).toBe(true);
     expect((await participation.get(eveningId, memberId)).attending).toBe(false);
     expect(
-      await service.markExcusedForFinishedEvent(
+      await service.markExcusedAfterRaid(
         morningId,
         new Date('2026-11-10T12:00:00Z'),
         new Date('2026-11-10T13:00:00Z'),

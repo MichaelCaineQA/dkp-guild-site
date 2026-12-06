@@ -200,4 +200,201 @@ suite('Итоги ивента: PostgreSQL, атомарный пакет и п�
     );
     expect(await db.dkpEntry.count({ where: { eventId } })).toBe(1);
   });
+
+  describe('«Подвести итоги» завершает ивент в «Подведении итогов» (#399, решение 29)', () => {
+    const shares = { startSharePct: 50, endSharePct: 50 };
+    /** Рейд окончен кнопкой «Завершить ивент», итоги ждут управляющего. */
+    const pending = () =>
+      db.event.update({ where: { id: eventId }, data: { status: 'FINALIZING' } });
+    const status = () =>
+      db.event.findUniqueOrThrow({ where: { id: eventId }, select: { status: true } });
+    const statusChanges = () =>
+      db.auditLog.count({ where: { entityId: eventId, action: 'EVENT_STATUS_CHANGE' } });
+
+    it('без корректировок — подтверждает итоги как есть; повтор — квитанция, второй пустой запрос — 409', async () => {
+      await pending();
+      const requestId = randomUUID();
+      expect(await apply({ requestId, actions: [] })).toEqual({
+        ok: true,
+        applied: 0,
+        repeated: false,
+        finished: true,
+      });
+      expect(await status()).toEqual({ status: 'FINISHED' });
+      expect(await db.dkpEntry.count({ where: { eventId } })).toBe(0);
+      const audit = await db.auditLog.findMany({
+        where: { entityId: eventId },
+        select: { action: true },
+      });
+      expect(audit.map((row) => row.action).sort()).toEqual([
+        'EVENT_STATUS_CHANGE',
+        'EVENT_SUMMARY_APPLY',
+      ]);
+      expect((await apply({ requestId, actions: [] })).repeated).toBe(true);
+      expect(await statusChanges()).toBe(1);
+      await expect(apply({ requestId: randomUUID(), actions: [] })).rejects.toThrow(
+        'Итоги уже подведены',
+      );
+    });
+
+    it('пакет с корректировками завершает ивент тем же запросом; поздние корректировки статус не трогают', async () => {
+      await pending();
+      expect(await apply({ requestId: randomUUID(), actions: [bonus()] })).toMatchObject({
+        applied: 1,
+        finished: true,
+      });
+      expect(await status()).toEqual({ status: 'FINISHED' });
+      expect(await apply({ requestId: randomUUID(), actions: [bonus()] })).toMatchObject({
+        applied: 1,
+        finished: false,
+      });
+      expect(await status()).toEqual({ status: 'FINISHED' });
+      expect(await db.dkpEntry.count({ where: { eventId } })).toBe(2);
+      expect(await statusChanges()).toBe(1);
+    });
+
+    it('сбой записи статуса откатывает корректировки и квитанцию: ивент остаётся в «Подведении итогов»', async () => {
+      await pending();
+      const broken = new Proxy(db, {
+        get(target, prop) {
+          if (prop !== '$transaction') return Reflect.get(target, prop);
+          return (
+            work: (tx: unknown) => Promise<unknown>,
+            options: { isolationLevel: Prisma.TransactionIsolationLevel },
+          ) =>
+            target.$transaction(
+              (tx) =>
+                work(
+                  new Proxy(tx, {
+                    get(t, key) {
+                      if (key === 'event')
+                        return new Proxy(t.event, {
+                          get: (model, name) =>
+                            name === 'update'
+                              ? async () => {
+                                  throw new Error('status write failure');
+                                }
+                              : Reflect.get(model, name),
+                        });
+                      return Reflect.get(t, key);
+                    },
+                  }),
+                ),
+              options,
+            );
+        },
+      });
+      const requestId = randomUUID();
+      await expect(
+        new ConductService(broken as unknown as ConductDb, shares).applySummary(
+          eventId,
+          { requestId, actions: [bonus()] },
+          actor(),
+          'MEMBER',
+        ),
+      ).rejects.toThrow('status write failure');
+      expect(await status()).toEqual({ status: 'FINALIZING' });
+      expect(await db.dkpEntry.count({ where: { eventId } })).toBe(0);
+      expect(await db.eventSummaryBatch.count({ where: { id: requestId } })).toBe(0);
+      expect(await db.auditLog.count({ where: { actorMemberId: rlId } })).toBe(0);
+    });
+
+    /**
+     * Гонка двух управляющих: первый прочитал ивент в своей транзакции и
+     * приостановился, второй за это время подвёл итоги. Возобновлённый первый
+     * пишет статус по устаревшему снимку — UPDATE завершается сбоем
+     * сериализации, и повтор перечитывает уже завершённый ивент.
+     */
+    function pausedRead(announce: () => void, resume: Promise<void>) {
+      let pauses = 0;
+      let attempts = 0;
+      const events = (model: object) =>
+        new Proxy(model, {
+          get(target, prop) {
+            const value = (target as Record<string, unknown>)[prop as string];
+            if (typeof value !== 'function') return value;
+            return async (...args: unknown[]) => {
+              const result = await (value as (...inner: unknown[]) => Promise<unknown>).apply(
+                target,
+                args,
+              );
+              if (prop === 'findUnique' && pauses === 0) {
+                pauses += 1;
+                announce();
+                await resume;
+              }
+              return result;
+            };
+          },
+        });
+      const bind = (source: object, name: string, tx?: object) => {
+        const value = (source as Record<string, unknown>)[name];
+        if (tx && name === 'event') return events(value as object);
+        return typeof value === 'function' ? value.bind(source) : value;
+      };
+      const racing = new Proxy(db, {
+        get: (target, name: string) => {
+          if (name !== '$transaction') return bind(target as unknown as object, name);
+          return (
+            work: (tx: unknown) => Promise<unknown>,
+            options: { isolationLevel: Prisma.TransactionIsolationLevel },
+          ) => {
+            attempts += 1;
+            return target.$transaction(
+              (tx) =>
+                work(
+                  new Proxy(tx, {
+                    get: (inner, key: string) => bind(inner, key, inner),
+                  }),
+                ),
+              options,
+            );
+          };
+        },
+      });
+      return { db: racing as unknown as ConductDb, attempts: () => attempts };
+    }
+
+    // Фикстуры (memberId) создаются в beforeEach — действия собираются внутри теста.
+    it.each([
+      { name: 'без корректировок получает 409', corrections: false, conflict: true },
+      { name: 'с корректировками применяет их как поздние', corrections: true, conflict: false },
+    ])(
+      'гонка: пока первый держит транзакцию, второй завершает ивент — повтор первого $name',
+      async ({ corrections, conflict }) => {
+        await pending();
+        // Пока первый читает ивент в своей транзакции, второй успевает подвести итоги;
+        // повтор первого перечитывает уже завершённый ивент.
+        const slowActions = corrections ? [bonus()] : [];
+        let announce!: () => void;
+        const read = new Promise<void>((resolve) => {
+          announce = resolve;
+        });
+        let release!: () => void;
+        const resume = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const racing = pausedRead(announce, resume);
+        const slow = new ConductService(racing.db, shares).applySummary(
+          eventId,
+          { requestId: randomUUID(), actions: slowActions },
+          actor(),
+          'MEMBER',
+        );
+        await Promise.race([read, slow]);
+
+        expect(await apply({ requestId: randomUUID(), actions: [] })).toMatchObject({
+          finished: true,
+        });
+        release();
+
+        if (conflict) await expect(slow).rejects.toThrow('Итоги уже подведены');
+        else expect(await slow).toMatchObject({ applied: 1, finished: false });
+        expect(racing.attempts()).toBe(2); // первая попытка — сбой сериализации, повтор — по новому статусу
+        expect(await status()).toEqual({ status: 'FINISHED' });
+        expect(await statusChanges()).toBe(1);
+        expect(await db.eventSummaryBatch.count({ where: { eventId } })).toBe(conflict ? 1 : 2);
+      },
+    );
+  });
 });
