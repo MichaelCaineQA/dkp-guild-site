@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { TL_STAT_LABELS, formatTraitKey, type ItemDetail } from '@dkp/shared';
+import { TL_STAT_LABELS, formatTraitKey, formatTlStatValue, type ItemDetail } from '@dkp/shared';
 import { api } from '../../lib/api';
 
 /**
@@ -142,7 +142,7 @@ export function ItemTooltip({
                       <span className="text-secondary">
                         {TL_STAT_LABELS[key] ?? formatTraitKey(key)}
                       </span>
-                      <span className="tabular-nums">{value.toLocaleString('ru-RU')}</span>
+                      <span className="tabular-nums">{formatTlStatValue(key, value)}</span>
                     </span>
                   ))}
                 </span>
@@ -155,7 +155,7 @@ export function ItemTooltip({
                       <span className="text-secondary">
                         {TL_STAT_LABELS[key] ?? formatTraitKey(key)}
                       </span>
-                      <span className="tabular-nums">{value.toLocaleString('ru-RU')}</span>
+                      <span className="tabular-nums">{formatTlStatValue(key, value)}</span>
                     </span>
                   ))}
                 </span>

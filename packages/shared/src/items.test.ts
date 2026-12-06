@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatTargetRoles,
+  formatTlStatValue,
   itemInputSchema,
   itemStartPrice,
   normalizeTargetRoles,
@@ -130,6 +131,22 @@ describe('items: справочник предметов (issue #92)', () => {
       ];
       sortItemsByRarityDesc(source);
       expect(source.map((item) => item.name)).toEqual(['А', 'Б']);
+    });
+  });
+
+  describe('formatTlStatValue (игровые единицы)', () => {
+    it('радиус атаки — в метрах', () => {
+      expect(formatTlStatValue('attack_range_main_hand', 350)).toBe('3,5 м');
+      expect(formatTlStatValue('attack_range_main_hand', 1600)).toBe('16 м');
+    });
+
+    it('скорость атаки — секунды на удар', () => {
+      expect(formatTlStatValue('attack_speed_main_hand', 743)).toBe('0,743 с');
+    });
+
+    it('остальные статы — как есть', () => {
+      expect(formatTlStatValue('attack_power_main_hand', 102)).toBe('102');
+      expect(formatTlStatValue('all_critical_attack', 200)).toBe('200');
     });
   });
 });

@@ -214,7 +214,7 @@ export type ItemPage = Page<ItemRow>;
 export const TL_STAT_LABELS: Record<string, string> = {
   attack_power_main_hand: 'Сила атаки',
   bonus_attack_power_main_hand: 'Бонусная сила атаки',
-  attack_range_main_hand: 'Дальность атаки',
+  attack_range_main_hand: 'Радиус атаки',
   attack_speed_main_hand: 'Скорость атаки',
   attack_power_off_hand: 'Сила атаки (вторая рука)',
   bonus_attack_power_off_hand: 'Бонусная сила атаки (вторая рука)',
@@ -228,8 +228,8 @@ export const TL_STAT_LABELS: Record<string, string> = {
   // Дополнительные свойства (extraStats импорта): атрибуты и боевые статы.
   str: 'Сила',
   dex: 'Ловкость',
-  int: 'Интеллект',
-  Int: 'Интеллект',
+  int: 'Мудрость',
+  Int: 'Мудрость',
   per: 'Восприятие',
   con: 'Выносливость',
   hp_max: 'Макс. здоровье',
@@ -280,7 +280,7 @@ export const TL_STAT_LABELS: Record<string, string> = {
   skill_cooldown_modifier: 'Откат умений',
   attack_speed_modifier: 'Скорость атаки',
   move_speed_modifier: 'Скорость передвижения',
-  attack_range_modifier: 'Дальность атаки',
+  attack_range_modifier: 'Дальность атаки (бонус)',
   shield_modifier: 'Бонус блока щитом',
   skill_power_amplification: 'Усиление умений',
   skill_power_resistance: 'Сопротивление умениям',
@@ -360,6 +360,21 @@ export const tlItemStatsSchema = z.object({
     .default([]),
 });
 export type TlItemStats = z.infer<typeof tlItemStatsSchema>;
+
+/**
+ * Значение стата с игровыми единицами (как в клиенте TL): радиус атаки —
+ * в метрах (350 → «3,5 м»), скорость атаки — в секундах на удар
+ * (743 → «0,743 с»), бонус дальности — в метрах, остальное — как есть.
+ */
+export function formatTlStatValue(key: string, value: number): string {
+  if (key === 'attack_range_main_hand' || key === 'attack_range_modifier') {
+    return `${(value / 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} м`;
+  }
+  if (key === 'attack_speed_main_hand') {
+    return `${(value / 1000).toLocaleString('ru-RU', { minimumFractionDigits: 3 })} с`;
+  }
+  return value.toLocaleString('ru-RU');
+}
 
 /**
  * Человекочитаемый ключ трейта из выгрузки: «kAllCriticalAttack» →

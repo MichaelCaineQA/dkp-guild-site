@@ -45,7 +45,9 @@ describe('ItemTooltip: тултип предмета при наведении',
     expect(vi.mocked(api)).toHaveBeenCalledWith('/items/i-1');
     expect(tooltip.textContent).toContain('Легендарный · T1 · Оружие · Архибосс');
     expect(screen.getByText('Зов энтропии')).toBeTruthy();
-    expect(screen.getByText('Дальность атаки')).toBeTruthy();
+    expect(screen.getByText('Радиус атаки')).toBeTruthy();
+    // игровая единица: 1600 → «16 м»
+    expect(screen.getByText('16 м')).toBeTruthy();
     // секция «Свойства»: атрибуты и крит. шанс из extraStats
     expect(screen.getByText('Свойства')).toBeTruthy();
     expect(screen.getByText('Ловкость')).toBeTruthy();
