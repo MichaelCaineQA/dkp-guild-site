@@ -87,7 +87,7 @@ describe('Состав события', () => {
     ).toEqual(['Профиль: Борис', 'Профиль: Яна', 'Профиль: Аня']);
   });
 
-  it('листается по страницам в порядке показа; счётчики групп — по всему составу (#389)', async () => {
+  it('переносит содержимое пака целиком, сохраняя порядок и фактические границы страниц', async () => {
     const base = {
       rank: 'MEMBER',
       weapons: ['STAFF'],
@@ -97,7 +97,7 @@ describe('Состав события', () => {
       gearScore: null,
       attending: false,
     };
-    const packA = Array.from({ length: 15 }, (_, index) => ({
+    const packA = Array.from({ length: 17 }, (_, index) => ({
       ...base,
       id: `a${index}`,
       nickname: `А${String(index).padStart(2, '0')}`,
@@ -105,35 +105,47 @@ describe('Состав события', () => {
       packName: 'Пак А',
       attending: index < 3,
     }));
-    const packB = Array.from({ length: 10 }, (_, index) => ({
+    const packB = Array.from({ length: 5 }, (_, index) => ({
       ...base,
       id: `b${index}`,
       nickname: `Б${String(index).padStart(2, '0')}`,
       packId: 'b',
       packName: 'Пак Б',
     }));
-    vi.mocked(api).mockResolvedValue([...packA, ...packB]);
+    const packC = Array.from({ length: 15 }, (_, index) => ({
+      ...base,
+      id: `c${index}`,
+      nickname: `В${String(index).padStart(2, '0')}`,
+      packId: 'c',
+      packName: 'Пак В',
+    }));
+    const packD = [{ ...base, id: 'd1', nickname: 'Г01', packId: 'd', packName: 'Пак Г' }];
+    vi.mocked(api).mockResolvedValue([...packA, ...packB, ...packC, ...packD]);
     render(<EventRoster eventId="e" />);
 
-    // первая страница: Пак А целиком и начало Пака Б; счётчики — по всей группе
     expect(await screen.findByText('А00')).toBeTruthy();
-    expect(screen.getByText('КП — Будут 3 из 25')).toBeTruthy();
-    expect(screen.getByText('Пак А — Будут 3 из 15')).toBeTruthy();
-    expect(screen.getByText('Пак Б — Будут 0 из 10')).toBeTruthy();
-    expect(screen.getByText('Б00')).toBeTruthy();
-    expect(screen.queryByText('Б05')).toBeNull();
+    expect(screen.getByText('КП — Будут 3 из 38')).toBeTruthy();
+    expect(screen.getByText('Пак А — Будут 3 из 17')).toBeTruthy();
+    expect(screen.queryByText('Пак Б — Будут 0 из 5')).toBeNull();
+    expect(screen.queryByText('Б00')).toBeNull();
     const nav = screen.getByRole('navigation', { name: 'Страницы: Участники ивента' });
-    expect(nav.textContent).toContain('1–20 из 25 · Страница 1 из 2');
+    expect(nav.textContent).toContain('1–17 из 38 · Страница 1 из 3');
 
     fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
 
-    // вторая страница продолжает Пак Б под тем же заголовком, без пропусков и дублей
-    expect(await screen.findByText('Б09')).toBeTruthy();
-    expect(screen.getByText('Б05')).toBeTruthy();
+    expect(await screen.findByText('Б00')).toBeTruthy();
+    expect(screen.getByText('Б04')).toBeTruthy();
+    expect(screen.getByText('В14')).toBeTruthy();
+    expect(screen.queryByText('Г01')).toBeNull();
     expect(screen.queryByText('А00')).toBeNull();
-    expect(screen.queryByText('Пак А — Будут 3 из 15')).toBeNull();
-    expect(screen.getByText('Пак Б — Будут 0 из 10')).toBeTruthy();
-    expect(nav.textContent).toContain('21–25 из 25 · Страница 2 из 2');
+    expect(nav.textContent).toContain('18–37 из 38 · Страница 2 из 3');
+
+    fireEvent.click(within(nav).getByRole('button', { name: 'Далее' }));
+    expect(await screen.findByText('Г01')).toBeTruthy();
+    expect(screen.queryByText('В14')).toBeNull();
+    expect(nav.textContent).toContain('38–38 из 38 · Страница 3 из 3');
     expect(within(nav).getByRole('button', { name: 'Далее' })).toHaveProperty('disabled', true);
+    fireEvent.click(within(nav).getByRole('button', { name: 'Назад' }));
+    expect(await screen.findByText('Б00')).toBeTruthy();
   });
 });

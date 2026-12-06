@@ -16,6 +16,7 @@ export interface PaginationProps {
   limit: number;
   /** Общее число строк под фильтрами. */
   total: number;
+  pageStarts?: readonly number[];
   onChange: (offset: number) => void;
   /** Название списка: навигация объявляется как «Страницы: <список>». */
   label: string;
@@ -34,15 +35,21 @@ export function Pagination({
   offset,
   limit,
   total,
+  pageStarts,
   onChange,
   label,
   hideOnSinglePage = false,
   anchorId,
   disabled = false,
 }: PaginationProps) {
-  const pages = pageCount(total, limit);
+  const pages = pageStarts?.length ?? pageCount(total, limit);
   if (hideOnSinglePage && pages <= 1) return null;
-  const { from, to } = pageRange(offset, limit, total);
+  const index = pageStarts?.indexOf(offset) ?? Math.floor(offset / limit);
+  const next = pageStarts ? pageStarts[index + 1] : offset + limit;
+  const previous = pageStarts?.[index - 1] ?? Math.max(0, offset - limit);
+  const { from, to } = pageStarts
+    ? { from: offset + 1, to: next ?? total }
+    : pageRange(offset, limit, total);
   const move = (next: number) => {
     // Список мог закончиться на границе: фокус уходит с кнопки, которая вот-вот станет недоступной.
     if (anchorId) document.getElementById(anchorId)?.focus();
@@ -56,16 +63,18 @@ export function Pagination({
       <span aria-live="polite" className="tabular-nums">
         {total === 0
           ? 'Записей нет'
-          : `${from}–${to} из ${total} · Страница ${Math.floor(offset / limit) + 1} из ${pages}`}
+          : `${from}–${to} из ${total} · Страница ${index + 1} из ${pages}`}
       </span>
       <div className="flex flex-wrap items-center gap-3">
-        <Button
-          disabled={disabled || offset === 0}
-          onClick={() => move(Math.max(0, offset - limit))}
-        >
+        <Button disabled={disabled || offset === 0} onClick={() => move(previous)}>
           <span aria-hidden="true">← </span>Назад
         </Button>
-        <Button disabled={disabled || offset + limit >= total} onClick={() => move(offset + limit)}>
+        <Button
+          disabled={disabled || next === undefined || next >= total}
+          onClick={() => {
+            if (next !== undefined) move(next);
+          }}
+        >
           Далее<span aria-hidden="true"> →</span>
         </Button>
       </div>
