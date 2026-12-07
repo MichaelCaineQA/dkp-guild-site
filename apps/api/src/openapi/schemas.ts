@@ -128,6 +128,7 @@ const roster = {
   avatarColor: nullable(enumeration(shared.AVATAR_COLORS)),
 };
 const event = {
+  seriesId: nullable(str),
   scope: enumeration(['GUILD', 'KP', 'PACK']),
   kpId: nullable(str),
   packId: nullable(str),
@@ -566,7 +567,6 @@ export const schemas: Record<string, SchemaObject> = {
   }),
   EventDetail: object({
     ...event,
-    seriesId: nullable(str),
     signupLimit: {
       ...nullable(num),
       description: 'Лимит мест набора добровольного ивента (#353); null — без ограничения.',

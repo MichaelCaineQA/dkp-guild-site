@@ -102,7 +102,7 @@ describe('создание ивента', () => {
       target: { value: '2026-11-23' },
     });
     fireEvent.click(screen.getByLabelText('Чт'));
-    expect(screen.getByText('Будет создано ивентов: 4')).toBeDefined();
+    expect(screen.getByText('Ближайшие повторения (4)')).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'Принять' }));
     await waitFor(() => expect(api).toHaveBeenCalledWith('/events/series', expect.anything()));
     const call = vi.mocked(api).mock.calls.find(([path]) => path === '/events/series')!;
@@ -144,13 +144,34 @@ it('единая форма создаёт ежедневную серию по 
   fireEvent.change(screen.getByLabelText('Дата окончания серии'), {
     target: { value: '2026-11-13' },
   });
-  expect(screen.getByText('Будет создано ивентов: 4')).toBeDefined();
+  expect(screen.getByText('Ближайшие повторения (4)')).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: 'Принять' }));
   await waitFor(() => expect(onCreated).toHaveBeenCalled());
   const request = vi.mocked(api).mock.calls.find(([path]) => path === '/events/series')!;
   const body = JSON.parse(request[1]!.body as string);
   expect(body.repeat).toBe('DAILY');
   expect(body.until).toBe(new Date('2026-11-13T23:59:59.999').toISOString());
+});
+
+it('создаёт серию без даты окончания с новым контрактом частоты', async () => {
+  const onCreated = vi.fn();
+  render(<CreateEventDialog onClose={vi.fn()} onCreated={onCreated} />);
+  await fillForm();
+  fireEvent.change(screen.getByLabelText('Повторять'), { target: { value: 'MONTHLY' } });
+  fireEvent.click(screen.getByLabelText('Без даты окончания'));
+  fireEvent.click(screen.getByRole('button', { name: 'Принять' }));
+  await waitFor(() => expect(api).toHaveBeenCalledWith('/events/series', expect.anything()));
+  const call = vi.mocked(api).mock.calls.find(([path]) => path === '/events/series')!;
+  const body = JSON.parse(call[1]!.body as string);
+  expect(body).toMatchObject({
+    repeat: 'MONTHLY',
+    interval: 1,
+    monthPattern: 'DATE',
+    weekdays: [new Date(body.startsAt).getDay()],
+  });
+  expect(body.until).toBeNull();
+  expect(body.offsetMinutes).toBe(-new Date('2026-11-10T20:00').getTimezoneOffset());
+  expect(onCreated).toHaveBeenCalledWith(expect.any(Date), 'Создана серия без даты окончания');
 });
 
 describe('режим участия (#354)', () => {

@@ -198,6 +198,11 @@ function makeDb(seed: Array<Partial<EventRecord> & { id: string }> = []) {
         Object.assign(event, data);
         return event;
       },
+      updateMany: async ({ where, data }) => {
+        const matching = events.filter((event) => where.id.in.includes(event.id));
+        for (const event of matching) Object.assign(event, data);
+        return { count: matching.length };
+      },
       deleteMany: async ({ where }) => {
         const doomed = events.filter(
           (e) => e.seriesId === where.seriesId && e.status === where.status,
@@ -1344,14 +1349,14 @@ describe('Атомарное создание', () => {
     ).rejects.toThrow('audit failed');
     expect(events).toEqual([]);
   });
-  it('слишком большая серия отвергается без записей и аудита', async () => {
+  it('серия с окончанием до первого ивента не создаёт записей и аудита', async () => {
     const { db, events, audit } = makeDb();
     await expect(
       new EventsService(db).createSeries(
-        { ...createBody(), repeat: 'DAILY', until: '9999-01-01' },
+        { ...createBody(), repeat: 'DAILY', until: '2000-01-01' },
         ACTOR,
       ),
-    ).rejects.toThrow('Разбейте серию');
+    ).rejects.toThrow('Проверьте название и параметры серии');
     expect(events).toEqual([]);
     expect(audit).toEqual([]);
   });

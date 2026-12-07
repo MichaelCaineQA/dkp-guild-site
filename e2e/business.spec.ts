@@ -145,6 +145,130 @@ test('офицер создаёт ивент, игрок видит пригла
   }
 });
 
+test('организатор создаёт, редактирует и отменяет бессрочную серию', async ({ context, page }) => {
+  test.setTimeout(60_000);
+  const login = await context.request.post('/api/auth/test-login', {
+    data: { username: 'test-officer' },
+  });
+  expect(login.ok()).toBe(true);
+  const { user } = await (await context.request.get('/api/auth/me')).json();
+  const [type] = await (await context.request.get('/api/event-types')).json();
+  const name = `Серия ${Date.now()}`;
+  const start = new Date();
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  start.setHours(21, 0, 0, 0);
+  const localStart = new Date(+start - start.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
+  let eventId: string | undefined;
+  let seriesId: string | undefined;
+  try {
+    await page.goto('/schedule');
+    await page.getByRole('button', { name: 'Создать ивент' }).click();
+    const form = page.getByRole('dialog', { name: 'Создать ивент' });
+    await form.getByLabel('Название').fill(name);
+    await form.getByLabel('Тип ивента').selectOption(type.id);
+    await form.getByLabel('Начало', { exact: true }).fill(localStart);
+    await form.getByLabel('Плата ДКП').fill('10');
+    await form.getByLabel('Рейд-лид').selectOption(user.memberId);
+    await form.getByLabel('Повторять').selectOption('DAILY');
+    await form.getByRole('checkbox', { name: 'Без даты окончания' }).check();
+    if (process.env.CAPTURE_SCREENSHOTS) {
+      await form.getByLabel('Повторять').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: 'docs/screenshots/event-recurrence-create-desktop.png' });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await form.getByRole('button', { name: 'Принять' }).scrollIntoViewIfNeeded();
+      await page.screenshot({ path: 'docs/screenshots/event-recurrence-create-mobile.png' });
+    }
+
+    const created = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/events/series') && response.request().method() === 'POST',
+    );
+    await form.getByRole('button', { name: 'Принять' }).click();
+    const response = await created;
+    expect(response.ok()).toBe(true);
+    seriesId = (await response.json()).seriesId;
+    const readSeries = async () => {
+      const rows = (await (await context.request.get('/api/events')).json()) as Array<{
+        id: string;
+        seriesId: string;
+        name: string;
+        status: string;
+      }>;
+      return rows.filter((event) => event.seriesId === seriesId);
+    };
+    const [first, second] = await readSeries();
+    eventId = first!.id;
+    const selectFirst = () =>
+      page
+        .getByRole('button', { name: new RegExp(name) })
+        .first()
+        .click();
+    await selectFirst();
+    await page.getByRole('button', { name: 'Изменить ивент' }).click();
+    const edit = page.getByRole('dialog', { name: 'Изменить ивент' });
+    await edit.getByLabel('Название').fill(`${name} (один)`);
+    await edit.getByRole('button', { name: 'Сохранить' }).click();
+    await expect(edit).toBeHidden();
+    expect((await readSeries()).slice(0, 2).map((event) => event.name)).toEqual([
+      `${name} (один)`,
+      name,
+    ]);
+
+    await page
+      .getByRole('button', { name: `${name} (один)` })
+      .first()
+      .click();
+    await page.getByRole('button', { name: 'Изменить ивент' }).click();
+    await edit.getByRole('combobox', { name: 'Изменить', exact: true }).selectOption('SERIES');
+    await edit.getByLabel('Название').fill(`${name} (все)`);
+    if (process.env.CAPTURE_SCREENSHOTS) {
+      await page.screenshot({ path: 'docs/screenshots/event-recurrence-edit-mobile.png' });
+    }
+    await edit.getByRole('button', { name: 'Сохранить' }).click();
+    await expect(edit).toBeHidden();
+    expect((await readSeries()).slice(0, 2).map((event) => event.name)).toEqual([
+      `${name} (все)`,
+      `${name} (все)`,
+    ]);
+
+    if (process.env.CAPTURE_SCREENSHOTS) await page.setViewportSize({ width: 1280, height: 900 });
+    await selectFirst();
+    await page.getByRole('button', { name: 'Отменить', exact: true }).click();
+    const cancel = page.getByRole('dialog', { name: 'Отменить повторяющийся ивент' });
+    if (process.env.CAPTURE_SCREENSHOTS) {
+      await page.screenshot({ path: 'docs/screenshots/event-recurrence-cancel-desktop.png' });
+    }
+    await cancel.getByRole('button', { name: 'Этот ивент' }).click();
+    await expect(cancel).toBeHidden();
+    expect((await readSeries()).slice(0, 2).map((event) => event.status)).toEqual([
+      'CANCELLED',
+      'PLANNED',
+    ]);
+
+    eventId = second!.id;
+    if (process.env.CAPTURE_SCREENSHOTS) await page.setViewportSize({ width: 390, height: 844 });
+    await selectFirst();
+    await page.getByRole('button', { name: 'Отменить', exact: true }).click();
+    if (process.env.CAPTURE_SCREENSHOTS) {
+      await page.screenshot({ path: 'docs/screenshots/event-recurrence-cancel-mobile.png' });
+    }
+    await cancel.getByRole('button', { name: 'Всю серию' }).click();
+    await expect(cancel).toBeHidden();
+    expect((await readSeries()).every((event) => event.status === 'CANCELLED')).toBe(true);
+  } finally {
+    if (seriesId) {
+      const deleted = await context.request.delete(`/api/events/series/${seriesId}`);
+      if (!deleted.ok() && eventId) {
+        await context.request.post(`/api/events/${eventId}/status`, {
+          data: { status: 'CANCELLED', cancelScope: 'SERIES' },
+        });
+      }
+    }
+  }
+});
+
 test(
   'чек-ин в браузере подтверждается один раз на фазу и начисляет ДКП',
   { tag: '@mobile' },
