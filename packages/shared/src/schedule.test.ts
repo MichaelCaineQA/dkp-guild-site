@@ -36,6 +36,65 @@ function seriesInput(partial: Partial<Parameters<typeof generateSeriesEvents>[0]
 }
 
 describe('generateSeriesEvents', () => {
+  it('сохраняет фазу двухнедельного расписания при запросе далёкого окна', () => {
+    const input = seriesInput({ interval: 2, until: null });
+    const events = generateSeriesEvents(input, {
+      from: new Date('2027-03-01T00:00:00Z'),
+      to: new Date('2027-03-14T23:59:59Z'),
+    });
+    expect(events.map((event) => event.startsAt.toISOString())).toEqual([
+      '2027-03-02T17:00:00.000Z',
+      '2027-03-04T17:00:00.000Z',
+    ]);
+  });
+
+  it('пропускает месяц без выбранного числа по местной дате', () => {
+    const events = generateSeriesEvents(
+      seriesInput({
+        repeat: 'MONTHLY',
+        offsetMinutes: 180,
+        startsAt: new Date('2026-01-30T22:00:00Z'),
+        endsAt: new Date('2026-01-30T23:00:00Z'),
+        until: new Date('2026-03-31T20:59:59Z'),
+      }),
+    );
+    expect(events.map((event) => event.startsAt.toISOString())).toEqual([
+      '2026-01-30T22:00:00.000Z',
+      '2026-03-30T22:00:00.000Z',
+    ]);
+  });
+
+  it('повторяет последний четверг выбранного месяца каждый год', () => {
+    const events = generateSeriesEvents(
+      seriesInput({
+        repeat: 'YEARLY',
+        monthPattern: 'LAST',
+        startsAt: new Date('2026-11-26T17:00:00Z'),
+        endsAt: new Date('2026-11-26T18:00:00Z'),
+        until: new Date('2027-11-25T17:00:00Z'),
+      }),
+    );
+    expect(events.map((event) => event.startsAt.toISOString())).toEqual([
+      '2026-11-26T17:00:00.000Z',
+      '2027-11-25T17:00:00.000Z',
+    ]);
+  });
+
+  it('у повторов по будням сохраняет первый ивент и пропускает выходные', () => {
+    const events = generateSeriesEvents(
+      seriesInput({
+        repeat: 'WEEKDAYS',
+        startsAt: new Date('2026-03-07T17:00:00Z'),
+        endsAt: new Date('2026-03-07T18:00:00Z'),
+        until: new Date('2026-03-10T17:00:00Z'),
+      }),
+    );
+    expect(events.map((event) => event.startsAt.toISOString())).toEqual([
+      '2026-03-07T17:00:00.000Z',
+      '2026-03-09T17:00:00.000Z',
+      '2026-03-10T17:00:00.000Z',
+    ]);
+  });
   it.each([
     { scope: 'GUILD', kpId: 'kp', packId: null },
     { scope: 'KP', kpId: null, packId: null },

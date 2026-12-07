@@ -26,6 +26,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   EVENT_DELETE: 'Удаление ивента',
   EVENT_SERIES_CREATE: 'Создание серии',
   EVENT_SERIES_DELETE: 'Удаление серии',
+  EVENT_SERIES_CANCEL: 'Отмена серии',
+  EVENT_SERIES_UPDATE: 'Редактирование серии',
   EVENT_STATUS_CHANGE: 'Смена статуса ивента',
   EVENT_SIGNUP_STATE: 'Изменение состояния набора',
   EVENT_SIGNUP_ADD: 'Ручное добавление в набор',

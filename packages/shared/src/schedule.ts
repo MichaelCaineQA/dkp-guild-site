@@ -127,24 +127,40 @@ export type CreateEventApiInput = z.infer<typeof createEventApiSchema>;
 /**
  * Редактирование ивента: API разрешает менять плату ДКП только до запуска.
  */
-export const updateEventSchema = z.object({
-  ...eventScopeSchema.partial().shape,
-  // PATCH не должен применять default GUILD при отсутствии scope (Zod 4).
-  scope: eventScopeSchema.shape.scope.removeDefault().optional(),
-  kpId: eventScopeSchema.shape.kpId.removeDefault().optional(),
-  packId: eventScopeSchema.shape.packId.removeDefault().optional(),
-  name: z.string().trim().min(1).max(120).optional(),
-  eventTypeId: z.string().min(1).optional(),
-  mode: z.enum(EVENT_MODES).optional(),
-  startsAt: z.coerce.date().optional(),
-  endsAt: z.coerce.date().optional(),
-  dkpReward: createEventBaseSchema.shape.dkpReward.optional(),
-  raidLeadId: z.string().min(1).optional(),
-  /** Лимит набора добровольного ивента (#353): null — снять ограничение. */
-  signupLimit: z.int32().positive().nullable().optional(),
-  place: z.string().max(200).nullable().optional(),
-  notes: z.string().max(2000).nullable().optional(),
-});
+export const updateEventSchema = z
+  .object({
+    ...eventScopeSchema.partial().shape,
+    // PATCH не должен применять default GUILD при отсутствии scope (Zod 4).
+    scope: eventScopeSchema.shape.scope.removeDefault().optional(),
+    kpId: eventScopeSchema.shape.kpId.removeDefault().optional(),
+    packId: eventScopeSchema.shape.packId.removeDefault().optional(),
+    name: z.string().trim().min(1).max(120).optional(),
+    eventTypeId: z.string().min(1).optional(),
+    mode: z.enum(EVENT_MODES).optional(),
+    startsAt: z.coerce.date().optional(),
+    endsAt: z.coerce.date().optional(),
+    dkpReward: createEventBaseSchema.shape.dkpReward.optional(),
+    raidLeadId: z.string().min(1).optional(),
+    /** Лимит набора добровольного ивента (#353): null — снять ограничение. */
+    signupLimit: z.int32().positive().nullable().optional(),
+    place: z.string().max(200).nullable().optional(),
+    notes: z.string().max(2000).nullable().optional(),
+    editScope: z.enum(['SERIES']).optional(),
+    seriesTimeShiftMinutes: z.number().int().min(-1439).max(1439).optional(),
+    seriesDurationMinutes: z.number().int().positive().max(525600).optional(),
+  })
+  .refine(
+    (input) =>
+      input.editScope === 'SERIES'
+        ? input.startsAt === undefined &&
+          input.endsAt === undefined &&
+          input.signupLimit === undefined
+        : input.seriesTimeShiftMinutes === undefined && input.seriesDurationMinutes === undefined,
+    {
+      path: ['editScope'],
+      message: 'Укажите время и длительность для выбранной области редактирования',
+    },
+  );
 export type UpdateEventInput = z.infer<typeof updateEventSchema>;
 
 /**
@@ -192,9 +208,15 @@ export function canChangeEventStatus(
   return (EVENT_TRANSITIONS[participation][from] ?? []).includes(target);
 }
 
-export const changeEventStatusSchema = z.object({
-  status: z.enum(EVENT_STATUSES),
-});
+export const changeEventStatusSchema = z
+  .object({
+    status: z.enum(EVENT_STATUSES),
+    cancelScope: z.enum(['SERIES']).optional(),
+  })
+  .refine((input) => !input.cancelScope || input.status === 'CANCELLED', {
+    path: ['cancelScope'],
+    message: 'Область серии применяется только при отмене',
+  });
 export type ChangeEventStatusInput = z.infer<typeof changeEventStatusSchema>;
 
 /** Фильтры списка/календаря: период, тип, режим. */
@@ -208,15 +230,17 @@ export type EventsQuery = z.infer<typeof eventsQuerySchema>;
 
 /**
  * Серия по шаблону (план 2.1): «каждый вт и чт в 20:00 × 4 недели».
- * Дни недели — 0=вс…6=сб (как Date#getDay), время — минуты от полуночи
- * в таймзоне гильдии не нужны: клиент шлёт готовые UTC-интервалы первого
- * ивента, серия сдвигает их на недели.
+ * Календарные дни определяются фиксированным смещением на дату начала.
+ * Клиенты без смещения продолжают передавать дни недели UTC.
  */
 export const createEventSeriesSchema = createEventBaseSchema
   .extend({
-    repeat: z.enum(['DAILY', 'WEEKLY']),
-    until: z.coerce.date(),
-    /** Дни недели UTC. При пустом выборе еженедельно в день первого ивента. */
+    repeat: z.enum(['DAILY', 'WEEKDAYS', 'WEEKLY', 'MONTHLY', 'YEARLY']),
+    interval: z.number().int().min(1).max(99).default(1),
+    until: z.coerce.date().nullable(),
+    offsetMinutes: z.number().int().min(-840).max(840).default(0),
+    monthPattern: z.enum(['DATE', 'ORDINAL', 'LAST']).default('DATE'),
+    /** 0 — воскресенье. При пустом выборе берётся день первого ивента. */
     weekdays: z.array(z.number().int().min(0).max(6)).max(7).default([]),
   })
   .superRefine(validateEventScope)
@@ -225,33 +249,80 @@ export const createEventSeriesSchema = createEventBaseSchema
     message: 'Серия доступна только обязательным ивентам',
     path: ['participation'],
   })
-  .refine((input) => input.until >= input.startsAt, {
+  .refine((input) => !input.until || input.until >= input.startsAt, {
     message: 'Дата окончания серии раньше первого ивента',
     path: ['until'],
+  })
+  .refine((input) => input.repeat !== 'WEEKDAYS' || input.interval === 1, {
+    message: 'Для будней интервал всегда равен одному дню',
+    path: ['interval'],
   });
 export type CreateEventSeriesInput = z.infer<typeof createEventSeriesSchema>;
 
 /** Технический предел объёма одного запроса; не ограничивает даты будущих серий. */
 export const MAX_SERIES_OCCURRENCES = 1000;
+const DAY_MS = 86_400_000;
+
 export function generateSeriesEvents(
   input: CreateEventSeriesInput,
+  window?: { from: Date; to: Date },
 ): Array<Pick<CreateEventApiInput, 'startsAt' | 'endsAt'>> {
   const duration = +input.endsAt - +input.startsAt;
   if (duration <= 0) throw new Error('Ивент должен заканчиваться позже начала');
-  if (input.until < input.startsAt) throw new Error('Дата окончания серии раньше первого ивента');
-  const days = Math.floor((+input.until - +input.startsAt) / 86400000);
-  if (days > MAX_SERIES_OCCURRENCES * 7)
+  if (input.until && input.until < input.startsAt)
+    throw new Error('Дата окончания серии раньше первого ивента');
+  if (!input.until && !window) throw new Error('Для бессрочной серии нужен период');
+  const firstDay = window ? Math.max(0, Math.ceil((+window.from - +input.startsAt) / DAY_MS)) : 0;
+  const lastTime = Math.min(input.until ? +input.until : Infinity, window ? +window.to : Infinity);
+  const lastDay = Math.floor((lastTime - +input.startsAt) / DAY_MS);
+  if (lastDay - firstDay > MAX_SERIES_OCCURRENCES * 7)
     throw new RangeError('Слишком много событий. Разбейте серию на части (до 1000 за запрос).');
-  const weekdays = new Set(input.weekdays.length ? input.weekdays : [input.startsAt.getUTCDay()]);
+  const anchor = new Date(+input.startsAt + input.offsetMinutes * 60_000);
+  const weekdays = new Set(input.weekdays.length ? input.weekdays : [anchor.getUTCDay()]);
   const events: Array<{ startsAt: Date; endsAt: Date }> = [];
-  for (let day = 0; day <= days; day++) {
-    const startsAt = new Date(+input.startsAt + day * 86400000);
-    if (day > 0 && input.repeat === 'WEEKLY' && !weekdays.has(startsAt.getUTCDay())) continue;
+  for (let day = firstDay; day <= lastDay; day++) {
+    const date = new Date(+anchor + day * DAY_MS);
+    if (day > 0 && !matchesSeriesDay(input, anchor, date, day, weekdays)) continue;
+    const startsAt = new Date(+input.startsAt + day * DAY_MS);
     events.push({ startsAt, endsAt: new Date(+startsAt + duration) });
     if (events.length > MAX_SERIES_OCCURRENCES)
       throw new RangeError('Слишком много событий. Разбейте серию на части (до 1000 за запрос).');
   }
   return events;
+}
+
+function matchesSeriesDay(
+  input: CreateEventSeriesInput,
+  anchor: Date,
+  date: Date,
+  day: number,
+  weekdays: Set<number>,
+): boolean {
+  switch (input.repeat) {
+    case 'DAILY':
+      return day % input.interval === 0;
+    case 'WEEKDAYS':
+      return date.getUTCDay() >= 1 && date.getUTCDay() <= 5;
+    case 'WEEKLY':
+      return (
+        Math.floor((day + ((anchor.getUTCDay() + 6) % 7)) / 7) % input.interval === 0 &&
+        weekdays.has(date.getUTCDay())
+      );
+    case 'MONTHLY':
+    case 'YEARLY': {
+      const months =
+        (date.getUTCFullYear() - anchor.getUTCFullYear()) * 12 +
+        date.getUTCMonth() -
+        anchor.getUTCMonth();
+      const interval = input.repeat === 'YEARLY' ? input.interval * 12 : input.interval;
+      if (months % interval !== 0) return false;
+      if (input.monthPattern === 'DATE') return date.getUTCDate() === anchor.getUTCDate();
+      if (date.getUTCDay() !== anchor.getUTCDay()) return false;
+      return input.monthPattern === 'LAST'
+        ? new Date(+date + 7 * DAY_MS).getUTCMonth() !== date.getUTCMonth()
+        : Math.floor((date.getUTCDate() - 1) / 7) === Math.floor((anchor.getUTCDate() - 1) / 7);
+    }
+  }
 }
 
 /** Отрезок интервала в одной фазе игрового времени — для раскраски календаря. */

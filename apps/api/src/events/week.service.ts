@@ -10,17 +10,20 @@ import {
   weekQuerySchema,
   type WeekEvent,
 } from '@dkp/shared';
+import type { EventSeriesMaterializer } from './event-series';
 export type WeekDb = Pick<PrismaClient, 'event' | 'member' | 'absence' | 'setting'>;
 @Injectable()
 export class WeekService {
   constructor(
     private readonly db: WeekDb,
     private readonly clock: () => Date = () => new Date(),
+    private readonly materializer?: EventSeriesMaterializer,
   ) {}
   async list(query: unknown, memberId: string | null = null): Promise<WeekEvent[]> {
     const parsed = weekQuerySchema.safeParse(query);
     if (!parsed.success) throw new BadRequestException('Некорректный период или фильтр');
     const { from, to, eventTypeId, mode } = parsed.data;
+    await this.materializer?.materialize(from, new Date(+to - 1));
     const events = await this.db.event.findMany({
       where: { startsAt: { gte: from, lt: to }, status: { not: 'CANCELLED' }, eventTypeId, mode },
       orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
@@ -31,6 +34,7 @@ export class WeekService {
         eventType: { select: { name: true } },
         mode: true,
         status: true,
+        seriesId: true,
         participation: true,
         startsAt: true,
         endsAt: true,
