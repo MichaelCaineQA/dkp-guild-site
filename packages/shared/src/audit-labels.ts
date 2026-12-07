@@ -15,6 +15,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   MEMBER_BLOCK: 'Блокировка участника',
   MEMBER_UNBLOCK: 'Разблокировка участника',
   MEMBER_KP_TRANSFER: 'Перемещение участника в КП',
+  MEMBER_ORG_UNASSIGN: 'Исключение участника из КП и пака',
   MEMBER_PACK_TRANSFER: 'Перемещение участника в пак',
   KP_CREATE: 'Создание КП',
   KP_UPDATE: 'Изменение названия КП',
