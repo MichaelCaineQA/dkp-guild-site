@@ -170,7 +170,7 @@ it('создаёт серию без даты окончания с новым �
     weekdays: [new Date(body.startsAt).getDay()],
   });
   expect(body.until).toBeNull();
-  expect(body.offsetMinutes).toBe(-new Date('2026-11-10T20:00').getTimezoneOffset());
+  expect(body.offsetMinutes).toBe(0 - new Date('2026-11-10T20:00').getTimezoneOffset());
   expect(onCreated).toHaveBeenCalledWith(expect.any(Date), 'Создана серия без даты окончания');
 });
 
