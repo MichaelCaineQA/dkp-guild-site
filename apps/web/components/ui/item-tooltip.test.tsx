@@ -19,7 +19,10 @@ const DETAIL = {
   tlStats: {
     requiredLevel: 50,
     baseStats: { attack_power_main_hand: 61, attack_range_main_hand: 1600 },
+    baseStatsMax: { attack_power_main_hand: 85, attack_range_main_hand: 1600 },
     extraStats: { dex: 3, all_critical_attack: 200 },
+    extraStatsMax: { dex: 9, all_critical_attack: 200 },
+    enchantMaxLevel: 12,
     specialPerk: { name: 'Зов энтропии', iconPath: null, description: 'Навесная стрельба…' },
     setName: null,
     setBonuses: [],
@@ -49,8 +52,11 @@ describe('ItemTooltip: тултип предмета при наведении',
     // игровая единица: 1600 → «16 м»
     expect(screen.getByText('16 м')).toBeTruthy();
     // секция «Свойства»: атрибуты и крит. шанс из extraStats
-    expect(screen.getByText('Свойства')).toBeTruthy();
+    expect(screen.getByText(/Свойства/)).toBeTruthy();
+    expect(screen.getByText(/без заточки \u2192 \+12/)).toBeTruthy();
     expect(screen.getByText('Ловкость')).toBeTruthy();
+    // пара «база → максимум»: Ловкость 3 → 9
+    expect(screen.getByText('3 → 9')).toBeTruthy();
     expect(screen.getByText('Крит. шанс')).toBeTruthy();
   });
 

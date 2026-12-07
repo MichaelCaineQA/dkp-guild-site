@@ -47,7 +47,10 @@ describe('tl-items: импорт игрового каталога (seed-items)'
       isArchboss: false,
       requiredLevel: null,
       baseStats: {},
+      baseStatsMax: {},
       extraStats: {},
+      extraStatsMax: {},
+      enchantMaxLevel: null,
       traits: [],
       specialPerk: null,
       setName: null,
@@ -86,7 +89,10 @@ describe('tl-items: импорт игрового каталога (seed-items)'
         ...({} as TlSeedItem),
         requiredLevel: 50,
         baseStats: { melee_armor: 100, unknown_stat: 5 },
+        baseStatsMax: { melee_armor: 150, unknown_stat: 5 },
         extraStats: { dex: 3, all_critical_attack: 200 },
+        extraStatsMax: { dex: 9, all_critical_attack: 200 },
+        enchantMaxLevel: 12,
         specialPerk: {
           name: 'Зов могилы',
           iconPath: '/tl-icons/Skill/x.webp',
@@ -101,6 +107,9 @@ describe('tl-items: импорт игрового каталога (seed-items)'
       expect(stats.requiredLevel).toBe(50);
       expect(stats.baseStats).toEqual({ melee_armor: 100, unknown_stat: 5 });
       expect(stats.extraStats).toEqual({ dex: 3, all_critical_attack: 200 });
+      expect(stats.baseStatsMax.melee_armor).toBe(150);
+      expect(stats.extraStatsMax.dex).toBe(9);
+      expect(stats.enchantMaxLevel).toBe(12);
       expect(stats.specialPerk?.name).toBe('Зов могилы');
       expect(stats.setName).toBe('Костяной сон');
       expect(stats.setBonuses).toHaveLength(2);
@@ -111,7 +120,10 @@ describe('tl-items: импорт игрового каталога (seed-items)'
         ...({} as TlSeedItem),
         requiredLevel: null,
         baseStats: {},
+        baseStatsMax: {},
         extraStats: {},
+        extraStatsMax: {},
+        enchantMaxLevel: null,
         traits: [],
         specialPerk: null,
         setName: null,
@@ -119,6 +131,9 @@ describe('tl-items: импорт игрового каталога (seed-items)'
       });
       expect(stats.baseStats).toEqual({});
       expect(stats.extraStats).toEqual({});
+      expect(stats.baseStatsMax).toEqual({});
+      expect(stats.extraStatsMax).toEqual({});
+      expect(stats.enchantMaxLevel).toBeNull();
       expect(stats.specialPerk).toBeNull();
       expect(stats.setBonuses).toEqual([]);
     });

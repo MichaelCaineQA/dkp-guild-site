@@ -137,27 +137,44 @@ export function ItemTooltip({
               </span>
               {detail.tlStats && Object.keys(detail.tlStats.baseStats).length > 0 && (
                 <span className="flex flex-col gap-0.5">
-                  {Object.entries(detail.tlStats.baseStats).map(([key, value]) => (
-                    <span key={key} className="flex justify-between gap-2">
-                      <span className="text-secondary">
-                        {TL_STAT_LABELS[key] ?? formatTraitKey(key)}
+                  {Object.entries(detail.tlStats.baseStats).map(([key, value]) => {
+                    const max = detail.tlStats?.baseStatsMax?.[key];
+                    return (
+                      <span key={key} className="flex justify-between gap-2">
+                        <span className="text-secondary">
+                          {TL_STAT_LABELS[key] ?? formatTraitKey(key)}
+                        </span>
+                        <span className="tabular-nums">
+                          {formatTlStatValue(key, value)}
+                          {max != null && max !== value ? ` → ${formatTlStatValue(key, max)}` : ''}
+                        </span>
                       </span>
-                      <span className="tabular-nums">{formatTlStatValue(key, value)}</span>
-                    </span>
-                  ))}
+                    );
+                  })}
                 </span>
               )}
               {detail.tlStats && Object.keys(detail.tlStats.extraStats).length > 0 && (
                 <span className="flex flex-col gap-0.5 border-t border-(--border) pt-1.5">
-                  <span className="font-medium">Свойства</span>
-                  {Object.entries(detail.tlStats.extraStats).map(([key, value]) => (
-                    <span key={key} className="flex justify-between gap-2">
-                      <span className="text-secondary">
-                        {TL_STAT_LABELS[key] ?? formatTraitKey(key)}
+                  <span className="font-medium">
+                    Свойства
+                    {detail.tlStats.enchantMaxLevel
+                      ? ` (без заточки → +${detail.tlStats.enchantMaxLevel})`
+                      : ''}
+                  </span>
+                  {Object.entries(detail.tlStats.extraStats).map(([key, value]) => {
+                    const max = detail.tlStats?.extraStatsMax?.[key];
+                    return (
+                      <span key={key} className="flex justify-between gap-2">
+                        <span className="text-secondary">
+                          {TL_STAT_LABELS[key] ?? formatTraitKey(key)}
+                        </span>
+                        <span className="tabular-nums">
+                          {formatTlStatValue(key, value)}
+                          {max != null && max !== value ? ` → ${formatTlStatValue(key, max)}` : ''}
+                        </span>
                       </span>
-                      <span className="tabular-nums">{formatTlStatValue(key, value)}</span>
-                    </span>
-                  ))}
+                    );
+                  })}
                 </span>
               )}
               {detail.tlStats?.specialPerk && (

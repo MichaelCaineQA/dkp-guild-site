@@ -20,8 +20,14 @@ export interface TlSeedItem {
   isArchboss: boolean;
   requiredLevel: number | null;
   baseStats: Record<string, number>;
+  /** Базовые статы на максимальной заточке (база + enchantScaling[max]). */
+  baseStatsMax: Record<string, number>;
   /** Дополнительные свойства: атрибуты (сила/ловкость/…), меткость, крит и т.д. */
   extraStats: Record<string, number>;
+  /** Свойства на максимальной заточке. */
+  extraStatsMax: Record<string, number>;
+  /** Максимальный уровень заточки предмета (T3 — 12). */
+  enchantMaxLevel: number | null;
   traits: string[];
   specialPerk: { name: string; iconPath: string | null; description: string } | null;
   setName: string | null;
@@ -138,7 +144,10 @@ export function tlItemStatsFromSeed(item: TlSeedItem): TlItemStats {
   return tlItemStatsSchema.parse({
     requiredLevel: item.requiredLevel ?? null,
     baseStats: item.baseStats ?? {},
+    baseStatsMax: item.baseStatsMax ?? {},
     extraStats: item.extraStats ?? {},
+    extraStatsMax: item.extraStatsMax ?? {},
+    enchantMaxLevel: item.enchantMaxLevel ?? null,
     specialPerk: item.specialPerk
       ? {
           name: item.specialPerk.name,

@@ -148,5 +148,11 @@ describe('items: справочник предметов (issue #92)', () => {
       expect(formatTlStatValue('attack_power_main_hand', 102)).toBe('102');
       expect(formatTlStatValue('all_critical_attack', 200)).toBe('200');
     });
+
+    it('модификаторы — проценты из тысячных долей', () => {
+      expect(formatTlStatValue('skill_cooldown_modifier', 200)).toBe('2%');
+      expect(formatTlStatValue('skill_cooldown_modifier', 800)).toBe('8%');
+      expect(formatTlStatValue('critical_damage_dealt_modifier', 1500)).toBe('15%');
+    });
   });
 });

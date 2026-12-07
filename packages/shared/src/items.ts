@@ -345,7 +345,12 @@ const tlSpecialPerkSchema = z.object({
 export const tlItemStatsSchema = z.object({
   requiredLevel: z.number().int().nullable().default(null),
   baseStats: z.record(z.string(), z.number()).default({}),
+  /** Те же статы на максимальной заточке предмета. */
+  baseStatsMax: z.record(z.string(), z.number()).default({}),
   extraStats: z.record(z.string(), z.number()).default({}),
+  extraStatsMax: z.record(z.string(), z.number()).default({}),
+  /** Максимальный уровень заточки (T3 — 12); null — неизвестен. */
+  enchantMaxLevel: z.number().int().nullable().default(null),
   specialPerk: tlSpecialPerkSchema.nullable().default(null),
   setName: z.string().nullable().default(null),
   setBonuses: z
@@ -372,6 +377,10 @@ export function formatTlStatValue(key: string, value: number): string {
   }
   if (key === 'attack_speed_main_hand') {
     return `${(value / 1000).toLocaleString('ru-RU', { minimumFractionDigits: 3 })} с`;
+  }
+  // Модификаторы в выгрузке — в тысячных долях: 200 → «2%», 1500 → «15%».
+  if (key.endsWith('_modifier')) {
+    return `${(value / 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}%`;
   }
   return value.toLocaleString('ru-RU');
 }
