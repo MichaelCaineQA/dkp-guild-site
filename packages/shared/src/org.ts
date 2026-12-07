@@ -15,6 +15,7 @@ export const orgEditKpSchema = z.object({ name }).strict();
 export const orgMoveMemberSchema = z.union([
   z.object({ packId: id }).strict(),
   z.object({ kpId: id }).strict(),
+  z.object({ unassign: z.literal(true) }).strict(),
 ]);
 export const orgMovePackSchema = z.object({ kpId: id }).strict();
 export const orgLeaderSchema = z.object({ memberId: id.nullable() }).strict();
@@ -36,6 +37,13 @@ export function canMoveOrgMember(
     can(actor, 'org.move_member') ||
     (isKpLeader(actor, kp) && member.kpId === null && member.packId === null)
   );
+}
+
+export function canUnassignOrgMember(
+  actor: PermissionActor,
+  sourceKp: { leaderId: string | null } | null,
+): boolean {
+  return can(actor, 'org.move_member') || (sourceKp !== null && isKpLeader(actor, sourceKp));
 }
 
 function isKpLeader(actor: PermissionActor, kp: { leaderId: string | null }): boolean {

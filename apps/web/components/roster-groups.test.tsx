@@ -75,6 +75,24 @@ it('рядовой лидер сохраняет название своей К�
   );
 });
 
+it('лидер КП может исключить игрока из выбранного пака своей КП', async () => {
+  render(<RosterGroups user={user} mode="pack" />);
+  fireEvent.change(await screen.findByLabelText('Пак:'), { target: { value: 'pack' } });
+  await screen.findByText('Игрок');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Переместить участника' }));
+  const dialog = within(screen.getByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('Участник'), { target: { value: 'lead' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Исключить из состава КП' }));
+
+  await waitFor(() =>
+    expect(api).toHaveBeenCalledWith('/org/members/lead/transfer', {
+      method: 'POST',
+      body: JSON.stringify({ unassign: true }),
+    }),
+  );
+});
+
 it('офицер без назначения может выбрать КП при создании пака', async () => {
   render(<RosterGroups user={{ ...user, rank: 'OFFICER', memberId: 'officer' }} mode="pack" />);
   fireEvent.click(await screen.findByRole('button', { name: 'Создать пак' }));

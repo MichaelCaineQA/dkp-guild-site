@@ -215,6 +215,64 @@ suite('Управление оргструктурой в PostgreSQL', () => {
     ).toMatchObject({ actorIsAdmin: true, comment: expect.any(String) });
   });
 
+  it('снятие назначения из пака освобождает игрока и фиксирует выход из состава', async () => {
+    await db.member.update({ where: { id: memberId }, data: { packJoinedAt: new Date() } });
+    await db.kP.update({ where: { id: kp1 }, data: { leaderId: memberId } });
+    await db.pack.update({ where: { id: pack1 }, data: { leaderId: memberId } });
+
+    const response = await fetch(`${baseUrl}/org/members/${memberId}/transfer`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-test-admin': '1' },
+      body: JSON.stringify({ unassign: true }),
+    });
+
+    expect(response.status).toBe(201);
+    expect(await db.member.findUniqueOrThrow({ where: { id: memberId } })).toMatchObject({
+      packId: null,
+      directKpId: null,
+      packJoinedAt: null,
+    });
+    expect((await db.kP.findUniqueOrThrow({ where: { id: kp1 } })).leaderId).toBeNull();
+    expect((await db.pack.findUniqueOrThrow({ where: { id: pack1 } })).leaderId).toBeNull();
+    expect(await db.memberPackHistory.findMany({ where: { memberId } })).toMatchObject([
+      { previousPackId: pack1, previousDirectKpId: null, packId: null, directKpId: null },
+    ]);
+    expect(
+      await db.auditLog.findFirst({ where: { entityId: memberId, action: 'MEMBER_ORG_UNASSIGN' } }),
+    ).toMatchObject({ actorIsAdmin: true, comment: expect.stringContaining('→ без КП и пака') });
+  });
+
+  it('лидер исключает игрока, назначенного напрямую в свою КП', async () => {
+    await db.kP.update({ where: { id: kp1 }, data: { leaderId: memberId } });
+    const recruit = await db.member.create({
+      data: { nickname: `org-direct-${randomUUID()}`, directKpId: kp1 },
+    });
+    members.push(recruit.id);
+
+    await service.moveMember(recruit.id, { unassign: true }, actor);
+
+    expect(await db.memberPackHistory.findMany({ where: { memberId: recruit.id } })).toMatchObject([
+      { previousDirectKpId: kp1, packId: null, directKpId: null },
+    ]);
+    const roster = await service.roster(actor);
+    expect(roster.members).toContainEqual(
+      expect.objectContaining({ id: recruit.id, kp: null, pack: null }),
+    );
+  });
+
+  it('лидер КП не может исключить игрока из пака чужой КП', async () => {
+    await db.kP.update({ where: { id: kp1 }, data: { leaderId: memberId } });
+    const recruit = await db.member.create({
+      data: { nickname: `org-packed-${randomUUID()}`, packId: pack2 },
+    });
+    members.push(recruit.id);
+
+    await expect(service.moveMember(recruit.id, { unassign: true }, actor)).rejects.toMatchObject({
+      status: 403,
+    });
+    expect((await db.member.findUniqueOrThrow({ where: { id: recruit.id } })).packId).toBe(pack2);
+  });
+
   it('перенос пака сохраняет его лидера и дату вступления, снимая лидера прежней КП', async () => {
     const joined = new Date('2025-01-01T00:00:00Z');
     await db.member.update({ where: { id: memberId }, data: { packJoinedAt: joined } });

@@ -108,14 +108,48 @@ describe('RosterPage', () => {
     );
   });
 
-  it('лидер может выбрать только свою КП и только для участника без состава', async () => {
+  it('лидер может принять свободного игрока только в свою КП', async () => {
     mockRoster();
     render(<RosterPage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Переместить участника Beta' }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).queryByRole('option', { name: 'КП Бета' })).toBeNull();
     expect(within(dialog).getByRole('option', { name: 'Пак Альфа' })).toBeDefined();
-    expect(screen.queryByRole('button', { name: 'Переместить участника Alpha' })).toBeNull();
+    expect(within(dialog).queryByRole('option', { name: 'Без КП и пака' })).toBeNull();
+  });
+
+  it('лидер может исключить участника своей КП', async () => {
+    mockRoster();
+    render(<RosterPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Переместить участника Alpha' }));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.click(dialog.getByRole('button', { name: 'Исключить из состава КП' }));
+
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith('/org/members/m1/transfer', {
+        method: 'POST',
+        body: JSON.stringify({ unassign: true }),
+      }),
+    );
+  });
+
+  it('сброс на цель «Без КП и пака» сначала открывает подтверждение', async () => {
+    mockSession({ ...MEMBER, rank: 'OFFICER' });
+    mockRoster();
+    render(<RosterPage />);
+
+    await screen.findByRole('button', { name: 'Переместить участника Alpha' });
+    const row = screen.getByRole('row', { name: /Alpha/ });
+    fireEvent.dragStart(row, { dataTransfer: { setData: vi.fn(), effectAllowed: '' } });
+    fireEvent.drop(screen.getByRole('button', { name: 'Без КП и пака' }));
+
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByRole('button', { name: 'Исключить из состава КП' })).toHaveProperty(
+      'disabled',
+      false,
+    );
+    expect(api).not.toHaveBeenCalledWith('/org/members/m1/transfer', expect.anything());
   });
 
   it('рядовой видит таблицу состава с фильтрами, но не форму добавления', async () => {

@@ -10,6 +10,7 @@ import {
   can,
   canManageKp,
   canMoveOrgMember,
+  canUnassignOrgMember,
   orgCreateKpSchema,
   orgCreatePackSchema,
   orgEditKpSchema,
@@ -173,24 +174,27 @@ export class OrgService {
   private async transferMember(
     tx: Tx,
     memberId: string,
-    kp: Kp,
+    kp: Kp | null,
     pack: { id: string; name: string } | null,
     actor: SessionUser,
     creatingPack = false,
   ) {
     const member = await tx.member.findUnique({
       where: { id: memberId },
-      include: { pack: true, directKp: true },
+      include: { pack: { include: { kp: { select: kpFields } } }, directKp: true },
     });
     if (!member || member.blockedAt) throw new NotFoundException('Участник не найден');
-    const previousKpId = member.pack?.kpId ?? member.directKpId;
+    const previousKp = member.pack?.kp ?? member.directKp;
+    const previousKpId = previousKp?.id ?? null;
     this.requirePermission(
-      canMoveOrgMember(actor, kp, { kpId: previousKpId, packId: member.packId }),
+      kp
+        ? canMoveOrgMember(actor, kp, { kpId: previousKpId, packId: member.packId })
+        : canUnassignOrgMember(actor, previousKp),
     );
-    if (creatingPack && previousKpId && previousKpId !== kp.id)
+    if (creatingPack && previousKpId && previousKpId !== kp?.id)
       throw new BadRequestException('Участник должен состоять в выбранной КП или быть без группы');
     const packId = pack?.id ?? null;
-    const directKpId = pack ? null : kp.id;
+    const directKpId = pack ? null : (kp?.id ?? null);
     if (member.packId === packId && member.directKpId === directKpId)
       throw new ConflictException('Участник уже в выбранном составе');
     if (member.packId) {
@@ -199,7 +203,7 @@ export class OrgService {
         data: { leaderId: null },
       });
     }
-    if (previousKpId && (member.packId || previousKpId !== kp.id)) {
+    if (previousKpId && (member.packId || previousKpId !== kp?.id)) {
       await tx.kP.updateMany({
         where: { id: previousKpId, leaderId: memberId },
         data: { leaderId: null },
@@ -227,10 +231,10 @@ export class OrgService {
     await this.audit(
       tx,
       actor,
-      pack ? 'MEMBER_PACK_TRANSFER' : 'MEMBER_KP_TRANSFER',
+      pack ? 'MEMBER_PACK_TRANSFER' : kp ? 'MEMBER_KP_TRANSFER' : 'MEMBER_ORG_UNASSIGN',
       'Member',
       memberId,
-      `Состав: ${member.pack ? `пак «${member.pack.name}»` : member.directKp ? `КП «${member.directKp.name}»` : 'без КП и пака'} → ${pack ? `пак «${pack.name}»` : `КП «${kp.name}»`}`,
+      `Состав: ${member.pack ? `пак «${member.pack.name}»` : member.directKp ? `КП «${member.directKp.name}»` : 'без КП и пака'} → ${pack ? `пак «${pack.name}»` : kp ? `КП «${kp.name}»` : 'без КП и пака'}`,
     );
   }
 
@@ -351,10 +355,12 @@ export class OrgService {
           });
           if (!pack) throw new NotFoundException('Пак не найден');
           await this.transferMember(tx, memberId, pack.kp, pack, current);
-        } else {
+        } else if ('kpId' in input) {
           const kp = await tx.kP.findUnique({ where: { id: input.kpId }, select: kpFields });
           if (!kp) throw new NotFoundException('КП не найдена');
           await this.transferMember(tx, memberId, kp, null, current);
+        } else {
+          await this.transferMember(tx, memberId, null, null, current);
         }
         return { ok: true as const };
       },
