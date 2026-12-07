@@ -41,6 +41,7 @@ const SNAPSHOT: AuctionLiveState = {
   lot: {
     id: LOT_ID,
     status: 'OPEN',
+    property: null,
     startPrice: 100,
     step: 5,
     timerKind: 'FIRST_BID',

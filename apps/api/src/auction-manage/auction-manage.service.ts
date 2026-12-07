@@ -64,6 +64,7 @@ interface StoredAward {
 interface StoredAuction {
   id: string;
   status: string;
+  property: string | null;
   startPrice: number;
   step: number;
   timerFromFirstBid: boolean;
@@ -413,6 +414,7 @@ export class AuctionManageService {
         await enqueueLotResult(tx as unknown as Prisma.TransactionClient, auctionId, 'close', {
           kind: 'no-winner',
           itemName,
+          earlyCloseReason: parsed.data.comment,
         });
         return this.result({ ...auction, status: 'CLOSED' }, null, null, false);
       }
@@ -449,6 +451,7 @@ export class AuctionManageService {
         winnerName: top.member.nickname,
         price: top.fullCost,
         correction: false,
+        earlyCloseReason: parsed.data.comment,
       });
       return this.result(
         { ...auction, status: 'PENDING_HANDOFF' },
@@ -835,6 +838,7 @@ export class AuctionManageService {
     return {
       id: auction.id,
       status: auction.status as LotStatus,
+      property: auction.property,
       startPrice: auction.startPrice,
       step: auction.step,
       timerKind: auction.timerFromFirstBid

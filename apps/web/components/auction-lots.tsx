@@ -433,6 +433,8 @@ function LotModal({
           {connection.status === 'connecting' && state && <Muted>Переподключение…</Muted>}
         </div>
 
+        {row.property && <p className="break-words">Свойство: {row.property}</p>}
+
         {notice && <Notice tone="success">{notice}</Notice>}
 
         {/* Ручные действия — только Главе/Админу и только с действующим лотом (#386);

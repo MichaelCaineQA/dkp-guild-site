@@ -589,6 +589,7 @@ model Auction {
   lootDropId String @unique
   lootDrop LootDrop @relation(fields: [lootDropId], references: [id])
   status AuctionStatus @default(OPEN)
+  property String?
   startPrice Int @default(0)
   step Int @default(1)
 

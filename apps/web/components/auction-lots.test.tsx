@@ -12,6 +12,7 @@ const row = (overrides: Partial<AuctionListRow> = {}): AuctionListRow => ({
   id: 'a-1',
   status: 'OPEN',
   itemName: 'Клинок рассвета',
+  property: null,
   rarity: 'Легендарный',
   targetRoles: ['DPS'],
   startPrice: 100,
@@ -57,6 +58,7 @@ const state = (overrides: Partial<AuctionLiveState> = {}): AuctionLiveState => (
   lot: {
     id: 'a-1',
     status: 'OPEN',
+    property: null,
     startPrice: 100,
     step: 5,
     timerKind: 'FIRST_BID',

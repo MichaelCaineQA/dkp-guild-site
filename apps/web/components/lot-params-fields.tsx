@@ -4,6 +4,7 @@ import {
   LOT_DURATION_UNIT_LABELS,
   LOT_DURATION_UNITS,
   LOT_LIMITS,
+  LOT_PROPERTY_MAX_LENGTH,
   LOT_TIMER_KIND_LABELS,
   LOT_TIMER_KINDS,
   type LotDefaults,
@@ -19,6 +20,7 @@ import { Field, Input, Muted, Select } from './ui';
  */
 export interface LotParamsState {
   timerKind: LotTimerKind;
+  property: string;
   startPrice: string;
   step: string;
   durationValue: string;
@@ -32,6 +34,7 @@ export function lotParamsFromDefaults(kind: LotTimerKind, defaults: LotDefaults)
   if (kind === 'FIRST_BID') {
     return {
       timerKind: kind,
+      property: '',
       startPrice: String(defaults.startPrice),
       step: String(defaults.step),
       durationValue: String(defaults.live.durationValue),
@@ -42,6 +45,7 @@ export function lotParamsFromDefaults(kind: LotTimerKind, defaults: LotDefaults)
   }
   return {
     timerKind: kind,
+    property: '',
     startPrice: String(defaults.startPrice),
     step: String(defaults.step),
     durationValue: String(defaults.long.durationValue),
@@ -80,9 +84,10 @@ export function switchLotParams(
   };
 }
 
-/** Числовой payload полей для zod-схемы создания лота. */
+/** Параметры для zod-схемы создания лота. */
 export function lotParamsPayload(state: LotParamsState) {
   return {
+    property: state.property.trim() || undefined,
     startPrice: Number(state.startPrice),
     step: Number(state.step),
     timerKind: state.timerKind,
@@ -106,6 +111,13 @@ export function LotParamsFields({
   const patch = (part: Partial<LotParamsState>) => onChange({ ...state, ...part });
   return (
     <>
+      <Field label="Свойство">
+        <Input
+          value={state.property}
+          maxLength={LOT_PROPERTY_MAX_LENGTH}
+          onChange={(e) => patch({ property: e.target.value })}
+        />
+      </Field>
       <Field label="Тип таймера">
         <Select
           value={state.timerKind}
@@ -160,7 +172,7 @@ export function LotParamsFields({
           ))}
         </Select>
       </Field>
-      <Field label="Анти-снайп, сек (окно и продление)">
+      <Field label="Окно анти-снайпа, сек">
         <Input
           type="number"
           min={LOT_LIMITS.antiSnipeSec.min}

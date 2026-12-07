@@ -126,14 +126,15 @@ suite('Lot result notifications on PostgreSQL', () => {
     );
   });
 
-  it('publishes an early close with the actual winning price', async () => {
+  it('publishes the early close reason and actual winning price without pinging Discord users', async () => {
     const current = await lot();
     await bid(current.id);
     await manage.closeEarly(current.id, { comment: secret }, actor);
     await delivery.run();
-    const content = JSON.parse(fetchSpy.mock.calls[0][1].body as string).content as string;
-    expect(content).toContain('Цена: 225 ДКП');
-    expect(content).not.toContain(secret);
+    const payload = JSON.parse(fetchSpy.mock.calls[0][1].body as string);
+    expect(payload.content).toContain('Цена: 225 ДКП');
+    expect(payload.content).toContain(`Лот завершён досрочно\nПричина: ${secret}`);
+    expect(payload.allowed_mentions).toEqual({ parse: [] });
   });
 
   it('publishes cancellation without its private reason', async () => {

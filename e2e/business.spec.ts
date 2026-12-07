@@ -573,6 +573,57 @@ test(
 );
 
 test(
+  'Глава выставляет лот со свойством и видит его в карточке',
+  { tag: '@mobile' },
+  async ({ context, page, isMobile, browserName }) => {
+    const itemName = `Клинок сумерек ${Date.now()}`;
+    const property = 'Шанс критического удара';
+    await context.request.post('/api/auth/test-login', { data: { username: 'test-leader' } });
+    expect((await context.request.get('/api/auth/me')).ok()).toBe(true);
+    const item = await context.request.post('/api/items', {
+      data: { name: itemName, targetRoles: ['ALL'], defaultStartPrice: 100 },
+    });
+    expect(item.ok()).toBe(true);
+
+    await page.goto('/auction');
+    let lotId: string | undefined;
+    try {
+      await page.getByRole('button', { name: 'Создать лот', exact: true }).click();
+      const create = page.getByRole('dialog', { name: 'Новый лот из хранилища гильдии' });
+      await create.getByLabel('Предмет из справочника').selectOption({ label: itemName });
+      await create.getByLabel('Свойство', { exact: true }).fill(property);
+      const created = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === '/api/auctions' &&
+          response.request().method() === 'POST',
+      );
+      await create.getByRole('button', { name: 'Создать лот', exact: true }).click();
+      const response = await created;
+      expect(response.ok()).toBe(true);
+      lotId = (await response.json()).id;
+
+      await page
+        .getByRole('group', { name: `Лот ${itemName}`, exact: true })
+        .getByRole('button', { name: 'Открыть' })
+        .click();
+      const details = page.getByRole('dialog', { name: `Лот: ${itemName}` });
+      await expect(details.getByText(`Свойство: ${property}`)).toBeVisible();
+      if (process.env.CAPTURE_SCREENSHOTS && browserName === 'chromium') {
+        await page.screenshot({
+          path: `docs/screenshots/417-lot-property-${isMobile ? 'mobile' : 'desktop'}.png`,
+        });
+      }
+    } finally {
+      if (lotId) {
+        await context.request.post(`/api/auctions/${lotId}/cancel`, {
+          data: { comment: 'Завершение браузерной проверки' },
+        });
+      }
+    }
+  },
+);
+
+test(
   'аукцион принимает ставку и сохраняет доступную ширину окна',
   { tag: '@mobile' },
   async ({ browser, context: member, page, isMobile }) => {

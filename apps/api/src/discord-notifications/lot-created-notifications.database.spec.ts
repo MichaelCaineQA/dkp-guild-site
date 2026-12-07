@@ -158,9 +158,9 @@ suite('Lot created announcements on PostgreSQL', () => {
   });
 
   /** Лот вне ивента — «хранилище гильдии» (#137). */
-  const standalone = (startPrice: number) =>
+  const standalone = (startPrice: number, property?: string) =>
     auctions.createLot(
-      { itemId, startPrice, ...LONG_LOT },
+      { itemId, startPrice, ...LONG_LOT, property },
       { memberId: LEADER.memberId, isAdmin: false },
     );
 
@@ -175,9 +175,15 @@ suite('Lot created announcements on PostgreSQL', () => {
   };
 
   /** Лот по дропу на ивенте — создаёт управляющий ивента. */
-  const fromDrop = async (startPrice: number) => {
+  const fromDrop = async (startPrice: number, property?: string) => {
     const drop = await loot.createDrop(eventId, { itemId }, RAID_LEAD, 'MEMBER');
-    return loot.createLot(eventId, drop.id, { startPrice, ...LIVE_LOT }, RAID_LEAD, 'MEMBER');
+    return loot.createLot(
+      eventId,
+      drop.id,
+      { startPrice, ...LIVE_LOT, property },
+      RAID_LEAD,
+      'MEMBER',
+    );
   };
 
   const notices = (lotId: string) =>
@@ -387,6 +393,17 @@ suite('Lot created announcements on PostgreSQL', () => {
     expect(sentContents()).toEqual([announcement(itemName, 150), announcement(itemName, 10)]);
   });
 
+  it('stores and announces different properties for two lots of the same item', async () => {
+    const first = await standalone(150, '  Шанс крит. удара  ');
+    const second = await fromDrop(10, 'Уклонение *магия*');
+
+    const { entries } = await auctions.list({ status: 'OPEN' });
+    expect(entries.find((row) => row.id === first.id)?.property).toBe('Шанс крит. удара');
+    expect(entries.find((row) => row.id === second.id)?.property).toBe('Уклонение *магия*');
+    expect((await notices(first.id))[0].content).toContain('\nСвойство: Шанс крит. удара\n');
+    expect((await notices(second.id))[0].content).toContain('\nСвойство: Уклонение \\*магия\\*\n');
+  });
+
   it('creates lots as usual and queues nothing when lot notifications are not configured', async () => {
     // Канал лотов пуст; настройки нет вовсе; настройка чужого Discord-сервера.
     const variants: Array<Channels | null> = [
@@ -444,7 +461,7 @@ suite('Lot created announcements on PostgreSQL', () => {
       announcement(itemName, 150),
       `Итог лота\nПредмет: ${itemName}\nСтатус: отменён\nАукцион: ${AUCTION_URL}`,
       announcement(itemName, 10),
-      `Итог лота\nПредмет: ${itemName}\nСтатус: закрыт без победителя\nАукцион: ${AUCTION_URL}`,
+      `Итог лота\nПредмет: ${itemName}\nСтатус: закрыт без победителя\nЛот завершён досрочно\nПричина: торги не нужны\nАукцион: ${AUCTION_URL}`,
     ]);
   });
 

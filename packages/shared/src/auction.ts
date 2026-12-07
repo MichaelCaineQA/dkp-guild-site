@@ -61,11 +61,18 @@ const intField = (bounds: { min: number; max: number }, label: string) =>
     .min(bounds.min, `${label}: не меньше ${bounds.min}`)
     .max(bounds.max, `${label}: не больше ${bounds.max}`);
 
+export const LOT_PROPERTY_MAX_LENGTH = 200;
+
 /**
- * Параметры нового лота (приёмка #93): предмет задаётся дропом, дальше —
- * стартовая цена, шаг, тип запуска таймера, длительность и анти-снайп.
+ * Параметры нового лота (приёмка #93): свойство вещи, стартовая цена,
+ * шаг, тип запуска таймера, длительность и анти-снайп.
  */
 const lotParamsObject = z.object({
+  property: z
+    .string()
+    .trim()
+    .max(LOT_PROPERTY_MAX_LENGTH, `Свойство: не больше ${LOT_PROPERTY_MAX_LENGTH} символов`)
+    .optional(),
   startPrice: intField(LOT_LIMITS.startPrice, 'Стартовая цена'),
   step: intField(LOT_LIMITS.step, 'Шаг ставки'),
   timerKind: z.enum(LOT_TIMER_KINDS),
@@ -225,6 +232,7 @@ export function compareFinishedLots(
 export interface AuctionLotRow {
   id: string;
   status: LotStatus;
+  property: string | null;
   startPrice: number;
   step: number;
   timerKind: LotTimerKind;
@@ -472,8 +480,7 @@ export function checkBidAllowed(
  * Новое окончание лота после принятой ставки (план 6, п. 3–4).
  * Живая раздача: первая ставка запускает торговый таймер длительностью
  * durationSec. Анти-снайп: ставка в пределах окна до конца лота, включая
- * точную границу, прибавляет продление к текущему окончанию. Ставка ровно
- * на границе окна (endsAt − now == окно) тоже продлевает.
+ * точную границу, запускает новый отсчёт на antiSnipeExtendSec секунд.
  */
 export function endsAtAfterBid(lot: BidLotParams, now: Date): Date | null {
   if (lot.timerKind === 'FIRST_BID' && lot.firstBidAt === null) {
@@ -482,7 +489,7 @@ export function endsAtAfterBid(lot: BidLotParams, now: Date): Date | null {
   if (lot.endsAt === null) return null;
   const remainingMs = lot.endsAt.getTime() - now.getTime();
   if (remainingMs <= lot.antiSnipeSec * 1000) {
-    return new Date(lot.endsAt.getTime() + lot.antiSnipeExtendSec * 1000);
+    return new Date(now.getTime() + lot.antiSnipeExtendSec * 1000);
   }
   return lot.endsAt;
 }
@@ -925,6 +932,7 @@ export interface AuctionListRow {
   id: string;
   status: LotStatus;
   itemName: string;
+  property: string | null;
   rarity: string | null;
   targetRoles: ItemTargetRole[];
   startPrice: number;

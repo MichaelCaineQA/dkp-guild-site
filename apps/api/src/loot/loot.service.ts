@@ -39,6 +39,7 @@ interface StoredItem {
 interface StoredAuction {
   id: string;
   status: string;
+  property: string | null;
   startPrice: number;
   step: number;
   timerFromFirstBid: boolean;
@@ -98,6 +99,7 @@ export interface LootDb extends BidderProfilesDb {
     create(args: {
       data: {
         lootDropId: string;
+        property: string | null;
         startPrice: number;
         step: number;
         durationSec: number;
@@ -253,6 +255,7 @@ export class LootService {
     const auction = await this.db.auction.create({
       data: {
         lootDropId: drop.id,
+        property: input.property || null,
         startPrice: input.startPrice,
         step: input.step,
         durationSec,
@@ -284,6 +287,7 @@ export class LootService {
     await enqueueLotCreated(this.db as unknown as Prisma.TransactionClient, auction.id, {
       itemName: drop.item.name,
       startPrice: auction.startPrice,
+      property: auction.property,
     });
     return this.toLotRow(auction);
   }
@@ -328,6 +332,7 @@ export class LootService {
     return {
       id: auction.id,
       status: auction.status as LotStatus,
+      property: auction.property,
       startPrice: auction.startPrice,
       step: auction.step,
       timerKind: auction.timerFromFirstBid ? 'FIRST_BID' : 'OPENING',
