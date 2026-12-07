@@ -129,6 +129,8 @@ describe('AuctionPage (issue #92)', () => {
 
       fireEvent.click(await screen.findByRole('tab', { name: 'Справочник предметов' }));
       expect(await screen.findByRole('button', { name: 'Добавить предмет' })).toBeTruthy();
+      // строки грузятся асинхронно — ждём их до подсчёта кнопок (гонка на медленном CI, #116)
+      await screen.findByText('Клинок рассвета');
       expect(screen.getAllByRole('button', { name: 'Изменить' })).toHaveLength(3);
 
       const linked = screen.getByRole('row', { name: /Клинок рассвета/ });
