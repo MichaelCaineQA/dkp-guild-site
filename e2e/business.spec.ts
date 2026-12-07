@@ -573,7 +573,7 @@ test(
 );
 
 test(
-  'Глава выставляет лот со свойством и видит его в карточке',
+  'Глава выставляет лот со свойством и досрочно завершает его из карточки',
   { tag: '@mobile' },
   async ({ context, page, isMobile, browserName }) => {
     const itemName = `Клинок сумерек ${Date.now()}`;
@@ -613,6 +613,24 @@ test(
           path: `docs/screenshots/417-lot-property-${isMobile ? 'mobile' : 'desktop'}.png`,
         });
       }
+
+      await details.getByRole('button', { name: 'Завершить досрочно' }).click();
+      const finish = page.getByRole('dialog', { name: `Завершить досрочно: ${itemName}` });
+      await expect(finish.getByText('Причина попадёт в уведомление в Discord.')).toBeVisible();
+      await finish.getByRole('button', { name: 'Завершить торги' }).click();
+      await expect(finish.getByText('Укажите причину действия')).toBeVisible();
+      await finish.getByLabel('Причина (попадёт в аудит)').fill('Проверка досрочного завершения');
+      const closed = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === `/api/auctions/${lotId}/close` &&
+          response.request().method() === 'POST',
+      );
+      await finish.getByRole('button', { name: 'Завершить торги' }).click();
+      expect((await closed).ok()).toBe(true);
+      lotId = undefined;
+      await expect(
+        details.getByText('Лот завершён без ставок — предмет остаётся в гильдии.'),
+      ).toBeVisible();
     } finally {
       if (lotId) {
         await context.request.post(`/api/auctions/${lotId}/cancel`, {

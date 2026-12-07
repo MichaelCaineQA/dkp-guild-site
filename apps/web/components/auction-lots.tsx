@@ -451,6 +451,9 @@ function LotModal({
             <Button disabled={managing} onClick={() => void startManage('cancel')}>
               Отменить лот
             </Button>
+            <Button disabled={managing} onClick={() => void startManage('close')}>
+              Завершить досрочно
+            </Button>
           </div>
         )}
 
@@ -467,8 +470,8 @@ function LotModal({
             value={row.discountPct > 0 ? `−${row.discountPct}%` : 'нет'}
           />
           <Detail
-            label="Анти-снайп"
-            value={`${row.antiSnipeSec} с (+${row.antiSnipeExtendSec} с)`}
+            label="Анти-снайп (окно / отсчёт)"
+            value={`${row.antiSnipeSec} с / ${row.antiSnipeExtendSec} с`}
           />
           <Detail
             label="Класс предмета"

@@ -424,13 +424,15 @@ describe('AuctionLots: перезапуск и отмена из карточк�
     expect(screen.getByRole('button', { name: 'Сделать ставку' })).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Начать заново' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Отменить лот' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Завершить досрочно' })).toBeNull();
   });
 
-  it('Глава/Админ: в карточке действующего лота есть «Начать заново» и «Отменить лот»', async () => {
+  it('Глава/Админ видит перезапуск, отмену и досрочное завершение действующего лота', async () => {
     mockManageApi();
     await openCard(true);
     expect(screen.getByRole('button', { name: 'Начать заново' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Отменить лот' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Завершить досрочно' })).toBeDefined();
   });
 
   it('завершённый и отменённый лот действий не получает', async () => {
@@ -443,6 +445,7 @@ describe('AuctionLots: перезапуск и отмена из карточк�
       await screen.findByText('Лот: Клинок рассвета');
       expect(screen.queryByRole('button', { name: 'Начать заново' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Отменить лот' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Завершить досрочно' })).toBeNull();
       unmount();
     }
   });
