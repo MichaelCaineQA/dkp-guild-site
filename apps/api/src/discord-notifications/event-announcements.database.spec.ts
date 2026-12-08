@@ -62,6 +62,7 @@ suite('Event announcements on PostgreSQL', () => {
     if (memberId) await db.auditLog.deleteMany({ where: { actorMemberId: memberId } });
     if (typeId) {
       await db.event.deleteMany({ where: { eventTypeId: typeId } });
+      await db.eventSeries.deleteMany({ where: { eventTypeId: typeId } });
       await db.eventType.delete({ where: { id: typeId } });
     }
     if (memberId) await db.member.delete({ where: { id: memberId } });
@@ -133,20 +134,25 @@ suite('Event announcements on PostgreSQL', () => {
     expect(
       await db.discordNotification.findUnique({ where: { id: `event:${created.id}` } }),
     ).toBeNull();
+    const series = await events.createSeries({ ...input(), repeat: 'DAILY', until: null }, actor());
+    expect(series.created).toBeGreaterThan(0);
+    expect(
+      await db.discordNotification.findUnique({ where: { id: `series:${series.seriesId}` } }),
+    ).toBeNull();
   });
 
   it('rolls back the queued announcement with the transaction', async () => {
     const key = `announce-test:${randomUUID()}`;
     await expect(
       db.$transaction(async (tx) => {
-        await enqueueEventAnnouncement(tx, key, ['event-id']);
+        await enqueueEventAnnouncement(tx, key, ['event-id'], 'Повторяется: каждый день');
         throw new Error('rollback');
       }),
     ).rejects.toThrow('rollback');
     expect(await db.discordNotification.findUnique({ where: { id: key } })).toBeNull();
   });
 
-  it('groups a series and delivers all 30 future dates in multiple messages', async () => {
+  it('publishes the rule of a 30-event series once, including its selected end date', async () => {
     const series = await events.createSeries(
       { ...input(), repeat: 'DAILY', until: '2030-01-30T17:00:00Z' },
       actor(),
@@ -155,34 +161,38 @@ suite('Event announcements on PostgreSQL', () => {
     keys.push(key);
     expect(series.created).toBe(30);
     await delivery.run();
-    await db.discordNotification.update({ where: { id: key }, data: { availableAt: new Date(0) } });
     await delivery.run();
-    const messages = fetchSpy.mock.calls.map(
-      (call) => JSON.parse(call[1].body as string).content as string,
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchSpy.mock.calls[0][1].body as string).content).toBe(
+      [
+        'Создан повторяющийся ивент «Рейд»',
+        'Повторяется: каждый день в 17:00',
+        'Серия до 30 января 2030 г.',
+        'Вся гильдия',
+        'Расписание: https://example.test/schedule',
+      ].join('\n'),
     );
-    expect(messages).toHaveLength(2);
-    expect(messages.join('').match(/<t:\d+:F>/g)).toHaveLength(30);
     expect((await db.discordNotification.findUniqueOrThrow({ where: { id: key } })).status).toBe(
       'SENT',
     );
   });
 
-  it('splits long announcements without losing dates or exceeding the Discord limit', async () => {
+  it('announces an unlimited series even when its first occurrence is cancelled', async () => {
     const series = await events.createSeries(
-      { ...input(), name: 'А'.repeat(120), repeat: 'DAILY', until: '2030-01-15T17:00:00Z' },
+      { ...input(), name: 'А'.repeat(120), repeat: 'DAILY', until: null },
       actor(),
     );
     const key = `series:${series.seriesId}`;
     keys.push(key);
+    await db.event.updateMany({
+      where: { seriesId: series.seriesId, startsAt: new Date(input().startsAt) },
+      data: { status: 'CANCELLED' },
+    });
     await delivery.run();
-    await db.discordNotification.update({ where: { id: key }, data: { availableAt: new Date(0) } });
-    await delivery.run();
-    const messages = fetchSpy.mock.calls.map(
-      (call) => JSON.parse(call[1].body as string).content as string,
-    );
-    expect(messages).toHaveLength(2);
-    expect(messages.every((message) => message.length <= 2000)).toBe(true);
-    expect(messages.join('').match(/<t:\d+:F>/g)).toHaveLength(15);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const message = JSON.parse(fetchSpy.mock.calls[0][1].body as string).content as string;
+    expect(message).toContain('Серия без даты окончания');
+    expect(message.length).toBeLessThanOrEqual(2000);
     expect((await db.discordNotification.findUniqueOrThrow({ where: { id: key } })).status).toBe(
       'SENT',
     );

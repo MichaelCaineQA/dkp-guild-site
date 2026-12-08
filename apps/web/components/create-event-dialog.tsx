@@ -153,6 +153,7 @@ export function CreateEventDialog({
         ? {
             repeat,
             until: untilDate,
+            ...(untilDate && { untilOffsetMinutes: -untilDate.getTimezoneOffset() }),
             weekdays: selectedWeekdays,
             interval: repeat === 'WEEKDAYS' ? 1 : Number(interval),
             offsetMinutes,

@@ -239,6 +239,8 @@ export const createEventSeriesSchema = createEventBaseSchema
     interval: z.number().int().min(1).max(99).default(1),
     until: z.coerce.date().nullable(),
     offsetMinutes: z.number().int().min(-840).max(840).default(0),
+    /** Смещение на дату окончания может отличаться от смещения на первую дату. */
+    untilOffsetMinutes: z.number().int().min(-840).max(840).optional(),
     monthPattern: z.enum(['DATE', 'ORDINAL', 'LAST']).default('DATE'),
     /** 0 — воскресенье. При пустом выборе берётся день первого ивента. */
     weekdays: z.array(z.number().int().min(0).max(6)).max(7).default([]),
