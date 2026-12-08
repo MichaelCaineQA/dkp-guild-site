@@ -591,7 +591,8 @@ test(
     try {
       await page.getByRole('button', { name: 'Создать лот', exact: true }).click();
       const create = page.getByRole('dialog', { name: 'Новый лот из хранилища гильдии' });
-      await create.getByLabel('Предмет из справочника').selectOption({ label: itemName });
+      await create.getByRole('combobox', { name: 'Предмет из справочника' }).fill(itemName);
+      await create.getByRole('option', { name: itemName, exact: true }).click();
       await expect(create.getByLabel('Стартовая цена', { exact: true })).toHaveValue('100');
       await create.getByLabel('Свойство', { exact: true }).fill(property);
       if (process.env.CAPTURE_SCREENSHOTS && browserName === 'chromium') {
