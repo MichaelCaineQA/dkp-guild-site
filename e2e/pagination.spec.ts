@@ -79,7 +79,7 @@ async function createLotsAndEvents(request: APIRequestContext, leaderId: string)
     expect(response.ok(), `ивент ${index} создан`).toBe(true);
     eventIds.push((await response.json()).id as string);
   }
-  return { lotIds, eventIds };
+  return { lotIds, eventIds, eventDay: tomorrow };
 }
 
 /** Строка навигации «N–M из Total · Страница A из B». */
@@ -149,7 +149,8 @@ test('длинные списки листаются общей навигаци
   try {
     const leaderPage = await leader.newPage();
     const leaderId = await login(leaderPage, 'test-leader');
-    ({ lotIds, eventIds } = await createLotsAndEvents(leader.request, leaderId));
+    const fixtures = await createLotsAndEvents(leader.request, leaderId);
+    ({ lotIds, eventIds } = fixtures);
 
     const page = await member.newPage();
     const memberId = await login(page, 'test-member');
@@ -227,12 +228,20 @@ test('длинные списки листаются общей навигаци
     await shot(page, mineNav, 'pagination-absences-desktop');
 
     // Расписание: неделя листается, возврат к ней — первая страница.
-    await page.goto('/schedule');
+    // Текущая неделя браузера должна содержать созданные события и на границе недели.
+    await page.clock.setFixedTime(fixtures.eventDay);
+    const [weekResponse] = await Promise.all([
+      page.waitForResponse((response) => new URL(response.url()).pathname === '/api/schedule/week'),
+      page.goto('/schedule'),
+    ]);
+    expect(weekResponse.ok(), weekResponse.url()).toBe(true);
+    const weekEvents = (await weekResponse.json()) as Array<{ id: string }>;
+    expect(
+      weekEvents.map(({ id }) => id),
+      `${weekResponse.url()} вернул ${weekEvents.length} событий`,
+    ).toEqual(expect.arrayContaining(eventIds));
     const week = page.getByRole('navigation', { name: 'Страницы: События недели' });
     const nextWeek = page.getByRole('button', { name: 'Следующая неделя' });
-    await page.waitForLoadState('networkidle');
-    // Завтра может попасть в следующую неделю (воскресенье).
-    if (!(await week.isVisible())) await nextWeek.click();
     const weekFirst = await pageShown(week, 1);
     expect(weekFirst).toMatchObject({ from: 1, to: 20 });
     expect(weekFirst.total).toBeGreaterThanOrEqual(22);
@@ -260,14 +269,10 @@ test('длинные списки листаются общей навигаци
       page: 2,
       pages: 2,
     });
+    await mobile.clock.setFixedTime(fixtures.eventDay);
     await mobile.goto('/schedule');
     await mobile.getByRole('button', { name: 'Календарь', exact: true }).tap();
-    await mobile.waitForLoadState('networkidle');
     const month = mobile.getByRole('navigation', { name: 'Страницы: События месяца' });
-    // Завтра может попасть в следующий месяц (последний день месяца).
-    if (!(await month.isVisible())) {
-      await mobile.getByRole('button', { name: 'Следующий месяц' }).tap();
-    }
     const monthFirst = await pageShown(month, 1);
     expect(monthFirst).toMatchObject({ from: 1, to: 20 });
     expect(monthFirst.total).toBeGreaterThanOrEqual(22);
