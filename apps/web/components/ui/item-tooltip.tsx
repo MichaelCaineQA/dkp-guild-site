@@ -1,14 +1,18 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { TL_STAT_LABELS, formatTraitKey, formatTlStatValue, type ItemDetail } from '@dkp/shared';
+import { tlDescriptionText, tlSetBonusLines, tlStatLines, type ItemDetail } from '@dkp/shared';
 import { api } from '../../lib/api';
 
 /**
  * Тултип предмета при наведении (импорт игрового каталога TL,
- * prisma/seed-items.ts): иконка, редкость, тир, слот, базовые
- * характеристики, спец.перк и сет-бонусы. Данные лениво грузятся
+ * prisma/seed-items.ts): иконка, редкость, тир, слот, характеристики
+ * одним списком, спец.перк и сет-бонусы. Данные лениво грузятся
  * GET /items/:id при первом показе и кэшируются на страницу.
+ *
+ * Характеристики показываются как в игре (issue #429): урон оружия —
+ * диапазоном, значения — в игровых единицах, подписи — терминами игры;
+ * строки собирают `tlStatLines` и `tlSetBonusLines` в @dkp/shared.
  *
  * У предметов, созданных офицерами вручную (без tlStats), тултип
  * показывает только справочные поля — как раньше.
@@ -120,6 +124,8 @@ export function ItemTooltip({
     setOpen(false);
   };
 
+  const statLines = detail?.tlStats ? tlStatLines(detail.tlStats) : [];
+
   return (
     <span
       ref={trigger}
@@ -178,77 +184,56 @@ export function ItemTooltip({
                   .join(' · ')}
                 {detail.tlStats?.requiredLevel ? ` · ур. ${detail.tlStats.requiredLevel}` : ''}
               </span>
-              {detail.tlStats && Object.keys(detail.tlStats.baseStats).length > 0 && (
-                <span className="flex flex-col gap-0.5">
-                  {Object.entries(detail.tlStats.baseStats).map(([key, value]) => {
-                    const max = detail.tlStats?.baseStatsMax?.[key];
-                    return (
-                      <span key={key} className="flex justify-between gap-2">
-                        <span className="text-secondary">
-                          {TL_STAT_LABELS[key] ?? formatTraitKey(key)}
-                        </span>
-                        <span className="tabular-nums">
-                          {formatTlStatValue(key, value)}
-                          {max != null && max !== value ? ` → ${formatTlStatValue(key, max)}` : ''}
-                        </span>
-                      </span>
-                    );
-                  })}
-                </span>
-              )}
-              {detail.tlStats && Object.keys(detail.tlStats.extraStats).length > 0 && (
+              {statLines.length > 0 && (
                 <span className="flex flex-col gap-0.5 border-t border-(--border) pt-1.5">
                   <span className="font-medium">
-                    Свойства
-                    {detail.tlStats.enchantMaxLevel
+                    Характеристики
+                    {detail.tlStats?.enchantMaxLevel
                       ? ` (без заточки → +${detail.tlStats.enchantMaxLevel})`
                       : ''}
                   </span>
-                  {Object.entries(detail.tlStats.extraStats).map(([key, value]) => {
-                    const max = detail.tlStats?.extraStatsMax?.[key];
-                    return (
-                      <span key={key} className="flex justify-between gap-2">
-                        <span className="text-secondary">
-                          {TL_STAT_LABELS[key] ?? formatTraitKey(key)}
-                        </span>
-                        <span className="tabular-nums">
-                          {formatTlStatValue(key, value)}
-                          {max != null && max !== value ? ` → ${formatTlStatValue(key, max)}` : ''}
-                        </span>
+                  {statLines.map((line) => (
+                    <span key={line.key} className="flex justify-between gap-2">
+                      <span className="text-secondary">{line.label}</span>
+                      <span className="tabular-nums">
+                        {line.value}
+                        {line.max ? ` → ${line.max}` : ''}
                       </span>
-                    );
-                  })}
+                    </span>
+                  ))}
                 </span>
               )}
               {detail.tlStats?.specialPerk && (
                 <span className="flex flex-col gap-0.5 border-t border-(--border) pt-1.5">
                   <span className="font-medium text-accent">{detail.tlStats.specialPerk.name}</span>
-                  <span className="text-secondary">{detail.tlStats.specialPerk.description}</span>
+                  <span className="whitespace-pre-line text-secondary">
+                    {tlDescriptionText(detail.tlStats.specialPerk.description)}
+                  </span>
                 </span>
               )}
               {detail.tlStats?.setName && (
                 <span className="flex flex-col gap-1 border-t border-(--border) pt-1.5">
                   <span className="font-medium">Сет: {detail.tlStats.setName}</span>
-                  {detail.tlStats.setBonuses.map((bonus) => (
-                    <span key={bonus.pieces} className="flex flex-col gap-0.5">
-                      <span className="text-secondary">{bonus.pieces} шт.:</span>
-                      {bonus.stats.map((stat) => (
-                        <span key={stat.type} className="flex justify-between gap-2">
-                          <span className="text-secondary">
-                            {TL_STAT_LABELS[stat.type] ?? formatTraitKey(stat.type)}
+                  {detail.tlStats.setBonuses.map((bonus) => {
+                    const lines = tlSetBonusLines(bonus);
+                    return (
+                      <span key={bonus.pieces} className="flex flex-col gap-0.5">
+                        <span className="text-secondary">{bonus.pieces} шт.:</span>
+                        {lines.stats.map((stat) => (
+                          <span key={stat.key} className="flex justify-between gap-2">
+                            <span className="text-secondary">{stat.label}</span>
+                            <span className="tabular-nums">{stat.value}</span>
                           </span>
-                          <span className="tabular-nums">
-                            +{stat.value.toLocaleString('ru-RU')}
+                        ))}
+                        {lines.passives.map((passive, index) => (
+                          <span key={`${passive.name}-${index}`} className="whitespace-pre-line">
+                            <span className="font-medium text-accent">{passive.name}.</span>{' '}
+                            <span className="text-secondary">{passive.description}</span>
                           </span>
-                        </span>
-                      ))}
-                      {bonus.passives.map((passive) => (
-                        <span key={passive.name} className="text-secondary">
-                          {passive.name}: {passive.description}
-                        </span>
-                      ))}
-                    </span>
-                  ))}
+                        ))}
+                      </span>
+                    );
+                  })}
                 </span>
               )}
             </>
