@@ -42,6 +42,7 @@ import {
   PageAnchor,
   Pagination,
   PanelTabs,
+  ItemTooltip,
   SectionTitle,
   Table,
   type TabItem,
@@ -272,7 +273,8 @@ function LotCard({
     >
       <div className="flex flex-col gap-1">
         <span className="font-medium">
-          {row.itemName} {row.rarity && <Badge tone="neutral">{row.rarity}</Badge>}{' '}
+          <ItemTooltip itemId={row.itemId}>{row.itemName}</ItemTooltip>{' '}
+          {row.rarity && <Badge tone="neutral">{row.rarity}</Badge>}{' '}
           <Badge tone={lotStatusTone(row.status)}>{LOT_STATUS_LABELS[row.status]}</Badge>
         </span>
         <Muted>

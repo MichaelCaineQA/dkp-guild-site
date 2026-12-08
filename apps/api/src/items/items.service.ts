@@ -5,10 +5,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  isCatalogOnlyRarity,
   itemInputSchema,
   itemRemoveInputSchema,
   itemsQuerySchema,
   itemUpdateInputSchema,
+  tlItemStatsSchema,
+  type ItemDetail,
   type ItemInput,
   type ItemOption,
   type ItemPage,
@@ -29,11 +32,21 @@ interface StoredItem {
   isArchboss: boolean;
   targetRoles: ItemTargetRole[];
   defaultStartPrice: number | null;
+  /** Игровые поля из импорта каталога TL (seed-items.ts); у ручных — null. */
+  iconPath?: string | null;
+  tier?: string | null;
+  tlStats?: unknown;
   _count?: { lootDrops: number };
 }
 
-/** Поля предмета для форм выбора (issue #389). */
-const ITEM_OPTION_SELECT = { id: true, name: true, rarity: true, isArchboss: true } as const;
+/** Поля предмета для форм выбора (issue #389): иконка нужна пикеру аукциона. */
+const ITEM_OPTION_SELECT = {
+  id: true,
+  name: true,
+  rarity: true,
+  isArchboss: true,
+  iconPath: true,
+} as const;
 
 interface ItemsTx {
   item: {
@@ -126,11 +139,29 @@ export class ItemsService {
       name: item.name,
       rarity: item.rarity,
       isArchboss: item.isArchboss,
+      iconPath: item.iconPath ?? null,
     }));
+  }
+
+  /**
+   * Полная карточка предмета для тултипа: игровые характеристики из
+   * импорта каталога TL (tlStats), иконка и тир. Битый tlStats (не бывает
+   * у заливки сидом, но возможен в тестах) отдаётся как null.
+   */
+  async detail(id: string): Promise<ItemDetail> {
+    const item = await this.mustExist(this.db, id);
+    const parsed = tlItemStatsSchema.safeParse(item.tlStats ?? null);
+    return {
+      ...this.toRow(item),
+      tlStats: parsed.success ? parsed.data : null,
+    };
   }
 
   async create(rawInput: unknown, actor: ItemsActor): Promise<ItemRow> {
     const input = this.parseInput(itemInputSchema, rawInput);
+    if (isCatalogOnlyRarity(input.rarity)) {
+      throw new BadRequestException('Эта редкость доступна только при импорте каталога');
+    }
     await this.ensureNameFree(this.db, input.name, null);
     const created = await this.db.item.create({ data: input });
     await this.audit(this.db, actor, 'ITEM_CREATE', created.id, `Создан предмет «${input.name}»`);
@@ -143,6 +174,9 @@ export class ItemsService {
       this.db,
       async (tx) => {
         const existing = await this.mustExist(tx, id);
+        if (input.rarity !== existing.rarity && isCatalogOnlyRarity(input.rarity)) {
+          throw new BadRequestException('Эта редкость доступна только при импорте каталога');
+        }
         await this.ensureNameFree(tx, input.name, id);
         const updated = await tx.item.update({
           where: { id },
@@ -239,6 +273,8 @@ export class ItemsService {
       targetRoles: item.targetRoles,
       defaultStartPrice: item.defaultStartPrice,
       lotsCount: item._count?.lootDrops ?? 0,
+      iconPath: item.iconPath ?? null,
+      tier: item.tier ?? null,
     };
   }
 

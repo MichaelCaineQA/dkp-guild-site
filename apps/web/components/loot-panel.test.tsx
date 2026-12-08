@@ -111,10 +111,10 @@ it('режим просмотра: без кнопок записи, списо�
 it('фиксирует дроп выбранным предметом', async () => {
   mockApi([]);
   render(<LootPanel eventId="e-1" canEdit />);
-  const select = await screen.findByLabelText('Предмет из справочника');
-  // селект существует до загрузки /items/options: ждём опцию, иначе change не прилипнет (гонка на медленном CI, #116)
-  await screen.findByText('Клинок рассвета (Эпический)');
-  fireEvent.change(select, { target: { value: 'i-1' } });
+  const input = screen.getByLabelText('Предмет из справочника');
+  // пикер открывается по фокусу; опцию ждём — до загрузки /items/options её нет (#116)
+  fireEvent.focus(input);
+  fireEvent.click(await screen.findByRole('option', { name: /Клинок рассвета/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Зафиксировать дроп' }));
   await waitFor(() =>
     expect(api).toHaveBeenCalledWith('/events/e-1/loot/drops', {

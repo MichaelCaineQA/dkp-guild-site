@@ -9,6 +9,7 @@ import {
   can,
   createDropSchema,
   createLotSchema,
+  isCatalogOnlyRarity,
   lotDurationSec,
   suggestLotDefaults,
   type AuctionLotRow,
@@ -245,6 +246,9 @@ export class LootService {
     });
     if (!drop || drop.eventId !== eventId) throw new NotFoundException('Дроп не найден');
     if (drop.auction) throw new ConflictException('Лот по этому дропу уже создан');
+    if (isCatalogOnlyRarity(drop.item.rarity)) {
+      throw new BadRequestException('Предмет этой редкости нельзя выставить на аукцион');
+    }
 
     const settings = await readAuctionSettings(this.db);
     const durationSec = lotDurationSec(input.durationValue, input.durationUnit);
@@ -325,6 +329,9 @@ export class LootService {
   private async mustGetItem(itemId: string): Promise<StoredItem> {
     const item = await this.db.item.findUnique({ where: { id: itemId } });
     if (!item) throw new NotFoundException('Предмет не найден');
+    if (isCatalogOnlyRarity(item.rarity)) {
+      throw new BadRequestException('Предмет этой редкости нельзя выставить на аукцион');
+    }
     return item;
   }
 

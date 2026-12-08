@@ -38,6 +38,13 @@ export class ItemsController {
     return this.items.options();
   }
 
+  /** Карточка предмета для тултипа: иконка, тир и характеристики из импорта. */
+  @Get(':id')
+  @RequirePermission('members.view_roster')
+  detail(@Param('id') id: string) {
+    return this.items.detail(id);
+  }
+
   @Post()
   @RequirePermission('items.manage')
   create(@Body() body: unknown, @Req() req: AuthedRequest) {

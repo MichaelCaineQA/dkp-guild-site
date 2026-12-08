@@ -53,6 +53,7 @@ export function lootHandoffAt(
 export interface LootLogRow extends LootHandoffFields {
   awardId: string;
   lotId: string;
+  itemId: string;
   itemName: string;
   rarity: string | null;
   winnerId: string;

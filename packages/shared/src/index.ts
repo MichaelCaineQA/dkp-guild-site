@@ -14,6 +14,7 @@ export * from './conduct';
 export * from './dkp';
 export * from './rules';
 export * from './items';
+export * from './tl-items';
 export * from './auction';
 export * from './loot-log';
 export * from './audit';

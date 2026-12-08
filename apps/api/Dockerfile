@@ -24,9 +24,10 @@ COPY apps/api apps/api
 RUN pnpm --filter @dkp/shared build \
  && pnpm --filter @dkp/api exec prisma generate \
  && pnpm --filter @dkp/api build \
- && pnpm --filter @dkp/api exec tsc prisma/seed.ts \
+ && pnpm --filter @dkp/api exec tsc prisma/seed.ts prisma/seed-items.ts \
     --outDir dist-seed --module commonjs --target es2022 \
-    --esModuleInterop --skipLibCheck
+    --esModuleInterop --skipLibCheck \
+ && cp -R apps/api/prisma/data apps/api/dist-seed/prisma/data
 
 # Прод-зависимости отдельным слоем: рантайм без dev-инструментов
 FROM node:22-alpine AS deps-prod

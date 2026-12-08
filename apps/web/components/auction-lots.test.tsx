@@ -11,6 +11,7 @@ vi.mock('../lib/use-auction-lot', () => ({ useAuctionLot: vi.fn() }));
 const row = (overrides: Partial<AuctionListRow> = {}): AuctionListRow => ({
   id: 'a-1',
   status: 'OPEN',
+  itemId: 'i-1',
   itemName: 'Клинок рассвета',
   property: null,
   rarity: 'Легендарный',
@@ -382,9 +383,9 @@ describe('AuctionLots: создание лота вне ивента (#137)', ()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Создать лот' }));
     // в открытой модалке две кнопки «Создать лот» — шапка и сабмит формы
-    fireEvent.change(await screen.findByLabelText('Предмет из справочника'), {
-      target: { value: 'i-1' },
-    });
+    // пикер открывается по фокусу; опцию ждём — до загрузки /items/options её нет
+    fireEvent.focus(await screen.findByLabelText('Предмет из справочника'));
+    fireEvent.click(await screen.findByRole('option', { name: /Клинок рассвета/ }));
     await waitFor(() =>
       expect((screen.getByLabelText('Стартовая цена') as HTMLInputElement).value).toBe('120'),
     );

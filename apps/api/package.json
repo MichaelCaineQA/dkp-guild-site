@@ -12,7 +12,8 @@
     "db:migrate": "pnpm --filter @dkp/shared build && prisma migrate dev",
     "db:seed": "pnpm --filter @dkp/shared build && prisma generate && prisma db seed",
     "db:seed:test": "pnpm --filter @dkp/shared build && prisma generate && ts-node prisma/seed-test.ts",
-    "db:seed:dev": "pnpm --filter @dkp/shared build && prisma generate && ts-node prisma/seed-dev.ts"
+    "db:seed:dev": "pnpm --filter @dkp/shared build && prisma generate && ts-node prisma/seed-dev.ts",
+    "db:seed:items": "pnpm --filter @dkp/shared build && prisma generate && ts-node prisma/seed-items.ts"
   },
   "dependencies": {
     "@dkp/shared": "workspace:*",

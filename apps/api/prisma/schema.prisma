@@ -552,6 +552,18 @@ model Item {
   /// желаемого архибосс-оружия в профиле идёт по этому флагу.
   isArchboss Boolean @default(false)
 
+  /// Игровые поля из импорта каталога TL (prisma/seed-items.ts): путь к
+  /// иконке, отдаётся статикой из apps/web/public/tl-icons.
+  iconPath String?
+
+  /// Тир предмета из импорта (T1/T2/T3); у созданных вручную — null.
+  tier String?
+
+  /// Игровые характеристики из импорта (baseStats, traits, спец.перк,
+  /// сет-бонусы) — данные для тултипа предмета. Структура описана
+  /// tlItemStatsSchema в @dkp/shared; вручную не заполняется.
+  tlStats Json?
+
   /// «кому нужна» — мультивыбор; ALL = без классовой наценки (раздел 2.4).
   targetRoles ItemTargetRole[]
   defaultStartPrice Int?

@@ -574,6 +574,7 @@ function makeLootDb(awards: AwardSeed[]): AuctionsDb & {
               id: award.lotId ?? 'a-1',
               status: award.lotStatus ?? 'CLOSED',
               lootDrop: {
+                itemId: award.itemId ?? 'i-1',
                 event:
                   award.eventId === null
                     ? null

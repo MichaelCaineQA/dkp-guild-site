@@ -733,6 +733,7 @@ export const schemas: Record<string, SchemaObject> = {
   LootLogRow: object({
     awardId: str,
     lotId: str,
+    itemId: str,
     itemName: str,
     rarity: nullable(str),
     winnerId: str,
@@ -817,6 +818,17 @@ export const schemas: Record<string, SchemaObject> = {
       description:
         'Отметка «Архибосс» (#208): оружие Архибоссов; желаемое архибосс-оружие в профиле выбирается по ней.',
     },
+    iconPath: {
+      ...str,
+      nullable: true,
+      description:
+        'Иконка из импорта игрового каталога TL (решение 30), путь в apps/web/public/tl-icons; null — предмет создан офицерами вручную.',
+    },
+    tier: {
+      ...str,
+      nullable: true,
+      description: 'Тир предмета из импорта (T1/T2/T3); null — предмет создан офицерами вручную.',
+    },
     targetRoles: array({
       type: 'string',
       enum: ['ALL', 'DPS', 'HEALER', 'TANK'],
@@ -833,6 +845,22 @@ export const schemas: Record<string, SchemaObject> = {
     },
   }),
   ItemPage: object({ entries: array(ref('Item')), total: num }),
+  ItemDetail: {
+    allOf: [
+      ref('Item'),
+      {
+        type: 'object',
+        properties: {
+          tlStats: {
+            type: 'object',
+            nullable: true,
+            description:
+              'Игровые характеристики из импорта каталога TL (решение 30): требуемый уровень, базовые статы, спец.перк, сет. null — предмет создан офицерами вручную.',
+          },
+        },
+      },
+    ],
+  },
   ItemOption: object({
     id: str,
     name: str,
@@ -840,6 +868,12 @@ export const schemas: Record<string, SchemaObject> = {
     isArchboss: {
       type: 'boolean',
       description: 'Отметка «Архибосс» (#208): желаемое архибосс-оружие выбирается по ней.',
+    },
+    iconPath: {
+      ...str,
+      nullable: true,
+      description:
+        'Иконка из импорта игрового каталога TL (решение 30); null — предмет создан офицерами вручную.',
     },
   }),
 };

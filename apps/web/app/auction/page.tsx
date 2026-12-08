@@ -9,6 +9,7 @@ import {
   can,
   canDecideLotOutcome,
   formatTargetRoles,
+  isCatalogOnlyRarity,
   type CombatRole,
   type ItemRow,
   type PlayerProfile,
@@ -27,6 +28,7 @@ import {
   ErrorText,
   Field,
   Input,
+  ItemTooltip,
   LoadError,
   Modal,
   Muted,
@@ -309,7 +311,20 @@ export default function AuctionPage() {
                     <tbody>
                       {visible.map((item) => (
                         <tr key={item.id}>
-                          <Table.Td className="font-medium">{item.name}</Table.Td>
+                          <Table.Td className="font-medium">
+                            <ItemTooltip itemId={item.id}>
+                              {item.iconPath && (
+                                <img
+                                  src={item.iconPath}
+                                  alt=""
+                                  width={20}
+                                  height={20}
+                                  className="mr-1.5 inline size-5 object-contain align-text-bottom"
+                                />
+                              )}
+                              {item.name}
+                            </ItemTooltip>
+                          </Table.Td>
                           {canManage && (
                             <Table.Td>
                               <Button onClick={() => openEdit(item)}>Изменить</Button>{' '}
@@ -415,15 +430,16 @@ export default function AuctionPage() {
                 onChange={(e) => setForm({ ...form, rarity: e.target.value })}
               >
                 <option value="">не указана</option>
-                {ITEM_RARITIES.map((rarity) => (
+                {ITEM_RARITIES.filter((rarity) => !isCatalogOnlyRarity(rarity)).map((rarity) => (
                   <option key={rarity} value={rarity}>
                     {rarity}
                   </option>
                 ))}
-                {/* Значение, записанное до смены словаря (#208), — чтобы не потерялось */}
-                {form.rarity && !ITEM_RARITIES.includes(form.rarity as never) && (
-                  <option value={form.rarity}>{form.rarity}</option>
-                )}
+                {form.rarity &&
+                  (isCatalogOnlyRarity(form.rarity) ||
+                    !ITEM_RARITIES.includes(form.rarity as never)) && (
+                    <option value={form.rarity}>{form.rarity}</option>
+                  )}
               </Select>
             </Field>
             <Field label="Архибосс">

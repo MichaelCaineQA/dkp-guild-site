@@ -9,6 +9,7 @@ import {
   prefersArchbossItemAtLotCreation,
   prefersItemAtLotCreation,
   createStandaloneLotSchema,
+  isCatalogOnlyRarity,
   lotDurationSec,
   suggestLotDefaults,
   snapshotPrefersItem,
@@ -83,6 +84,7 @@ interface StoredAward {
     id: string;
     status: string;
     lootDrop: {
+      itemId: string;
       /** null — лот вне ивента, «хранилище гильдии» (#137). */
       event: { id: string; name: string; startsAt: Date } | null;
       item: { name: string; rarity: string | null };
@@ -440,6 +442,7 @@ export class AuctionsService {
     return {
       awardId: row.id,
       lotId: row.auction.id,
+      itemId: drop.itemId,
       itemName: drop.item.name,
       rarity: drop.item.rarity,
       winnerId: row.winner.id,
@@ -479,6 +482,9 @@ export class AuctionsService {
   private async mustGetItem(itemId: string): Promise<StoredItem> {
     const item = await this.db.item.findUnique({ where: { id: itemId } });
     if (!item) throw new NotFoundException('Предмет не найден');
+    if (isCatalogOnlyRarity(item.rarity)) {
+      throw new BadRequestException('Предмет этой редкости нельзя выставить на аукцион');
+    }
     return item;
   }
 
@@ -518,6 +524,7 @@ export class AuctionsService {
     return {
       id: lot.id,
       status: lot.status as AuctionListRow['status'],
+      itemId: lot.lootDrop.itemId,
       itemName: lot.lootDrop.item.name,
       property: lot.property,
       rarity: lot.lootDrop.item.rarity,

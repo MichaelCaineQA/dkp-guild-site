@@ -21,6 +21,7 @@
     "db:seed": "pnpm --filter @dkp/api db:seed",
     "db:seed:dev": "pnpm --filter @dkp/api db:seed:dev",
     "db:seed:test": "pnpm --filter @dkp/api db:seed:test",
+    "db:seed:items": "pnpm --filter @dkp/api db:seed:items",
     "site:up": "docker compose --profile app up --build",
     "site:up:bg": "docker compose --profile app up --build -d",
     "site:down": "docker compose --profile app down",

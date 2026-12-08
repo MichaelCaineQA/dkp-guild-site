@@ -68,9 +68,13 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-/** Ждём загрузку справочника — менять селект до опций нельзя (урок #116). */
-async function optionsReady() {
-  await screen.findByText(/Клинок рассвета/);
+/**
+ * Открывает пикер и выбирает предмет кликом по опции.
+ * Урок #116: опцию ждём — менять выбор до загрузки справочника нельзя.
+ */
+async function pickItemFromPicker() {
+  fireEvent.focus(screen.getByLabelText('Предмет из справочника'));
+  fireEvent.click(await screen.findByRole('option', { name: /Клинок рассвета/ }));
 }
 
 it('создаёт длинный лот по умолчанию: предмет из справочника, дефолты, POST /auctions', async () => {
@@ -78,10 +82,7 @@ it('создаёт длинный лот по умолчанию: предмет
   const onCreated = vi.fn();
   render(<CreateLotDialog onClose={() => undefined} onCreated={onCreated} />);
 
-  await optionsReady();
-  fireEvent.change(screen.getByLabelText('Предмет из справочника'), {
-    target: { value: 'i-1' },
-  });
+  await pickItemFromPicker();
   await formReady();
   // дефолт для хранилища — длинный лот в днях
   expect((screen.getByLabelText('Тип таймера') as HTMLSelectElement).value).toBe('OPENING');
@@ -103,10 +104,7 @@ it('создаёт длинный лот по умолчанию: предмет
 it('переключение на живую раздачу подставляет live-дефолты и тайм-аут', async () => {
   mockApi();
   render(<CreateLotDialog onClose={() => undefined} onCreated={() => undefined} />);
-  await optionsReady();
-  fireEvent.change(screen.getByLabelText('Предмет из справочника'), {
-    target: { value: 'i-1' },
-  });
+  await pickItemFromPicker();
   await formReady();
 
   fireEvent.change(screen.getByLabelText('Тип таймера'), { target: { value: 'FIRST_BID' } });
@@ -128,10 +126,7 @@ it('переключение на живую раздачу подставляе
 it('ошибка сервера показывается в модалке, ввод не теряется', async () => {
   mockApi({ fail: true });
   render(<CreateLotDialog onClose={() => undefined} onCreated={() => undefined} />);
-  await optionsReady();
-  fireEvent.change(screen.getByLabelText('Предмет из справочника'), {
-    target: { value: 'i-1' },
-  });
+  await pickItemFromPicker();
   await formReady();
 
   fireEvent.change(screen.getByLabelText('Стартовая цена'), { target: { value: '250' } });
@@ -143,7 +138,7 @@ it('ошибка сервера показывается в модалке, вв
 it('без предмета создать нельзя: кнопка задизейблена', async () => {
   mockApi();
   render(<CreateLotDialog onClose={() => undefined} onCreated={() => undefined} />);
-  await optionsReady();
+  await screen.findByLabelText('Предмет из справочника');
   expect((screen.getByRole('button', { name: 'Создать лот' }) as HTMLButtonElement).disabled).toBe(
     true,
   );
@@ -183,8 +178,6 @@ it.each(['Поножи', 'Прочее'])(
         body: expect.stringContaining(`"slot":${JSON.stringify(slot)}`),
       }),
     );
-    expect((screen.getByLabelText('Предмет из справочника') as HTMLSelectElement).value).toBe(
-      'i-1',
-    );
+    expect(screen.getByText(/Выбрано:/).textContent).toContain('Клинок рассвета');
   },
 );

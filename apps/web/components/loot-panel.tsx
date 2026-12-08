@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   createLotSchema,
   formatTargetRoles,
+  isCatalogOnlyRarity,
   LOT_STATUS_LABELS,
   type ItemOption,
   type LootDropRow,
@@ -24,12 +25,13 @@ import {
   Button,
   Card,
   ErrorText,
+  ItemPicker,
+  ItemTooltip,
   Modal,
   Muted,
   Notice,
   Pagination,
   SectionTitle,
-  Select,
   Table,
 } from './ui';
 
@@ -95,7 +97,7 @@ export function LootPanel({
         api<ItemOption[]>('/items/options'),
       ]);
       setDrops(lootRows);
-      setItems(itemRows);
+      setItems(itemRows.filter((item) => !isCatalogOnlyRarity(item.rarity)));
       setError(null);
     } catch {
       setError('Не удалось загрузить дроп и лоты');
@@ -209,20 +211,16 @@ export function LootPanel({
 
       {canEdit && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Select
-            value={selectedItemId}
-            onChange={(e) => setSelectedItemId(e.target.value)}
-            aria-label="Предмет из справочника"
-          >
-            <option value="">Выберите предмет…</option>
-            {items.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-                {item.rarity ? ` (${item.rarity})` : ''}
-                {item.isArchboss ? ' — Архибосс' : ''}
-              </option>
-            ))}
-          </Select>
+          <div className="min-w-64 flex-1">
+            <ItemPicker
+              items={items}
+              value={selectedItemId}
+              onChange={setSelectedItemId}
+              ariaLabel="Предмет из справочника"
+              placeholder="Выберите предмет…"
+              disabled={busy}
+            />
+          </div>
           <Button disabled={busy || !selectedItemId} onClick={() => void recordDrop()}>
             Зафиксировать дроп
           </Button>
@@ -248,7 +246,7 @@ export function LootPanel({
               {page.rows.map((drop) => (
                 <tr key={drop.id}>
                   <Table.Td className="font-medium">
-                    {drop.itemName}
+                    <ItemTooltip itemId={drop.itemId}>{drop.itemName}</ItemTooltip>
                     {drop.rarity && <Muted> · {drop.rarity}</Muted>}
                   </Table.Td>
                   <Table.Td>

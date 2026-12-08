@@ -92,6 +92,16 @@ const INPUT = {
 const COMMENT = { comment: 'Исправление справочника' };
 
 describe('ItemsService (issue #92)', () => {
+  it.each(['Обычный', 'Необычный'])(
+    'редкость «%s» нельзя задать при создании вручную',
+    async (rarity) => {
+      const { db } = makeDb([]);
+      await expect(new ItemsService(db).create({ ...INPUT, rarity }, ACTOR)).rejects.toThrow(
+        'Эта редкость доступна только при импорте каталога',
+      );
+    },
+  );
+
   it('list возвращает предметы по алфавиту с числом лотов', async () => {
     const { db } = makeDb(
       [
@@ -182,6 +192,7 @@ describe('ItemsService (issue #92)', () => {
       name: 'Предмет 00',
       rarity: 'Легендарный',
       isArchboss: false,
+      iconPath: null,
     });
     expect(options[1]!.isArchboss).toBe(true);
     // без числа лотов и стартовой цены — формам выбора они не нужны
