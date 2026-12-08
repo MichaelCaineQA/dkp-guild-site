@@ -214,112 +214,139 @@ export type ItemPage = Page<ItemRow>;
 /* клиента игры). Вручную не заполняется.                              */
 /* ------------------------------------------------------------------ */
 
-/** Ключи базовых характеристик предмета из выгрузки → подписи в тултипе. */
+/**
+ * Ключ стата выгрузки → подпись в тултипе терминами игры (как в клиенте
+ * TL и на tl-build.ru — источник выгрузки; issue #429). Ключи канонические
+ * — строчными и через подчёркивание; регистр и CamelCase («Int»,
+ * «AllCriticalAttack» у бонусов сетов T1–T2) сводит `tlStatKey`.
+ */
 export const TL_STAT_LABELS: Record<string, string> = {
-  attack_power_main_hand: 'Сила атаки',
-  bonus_attack_power_main_hand: 'Бонусная сила атаки',
+  // Базовые характеристики оружия, брони и щита.
+  attack_power_main_hand: 'Макс. урон',
+  bonus_attack_power_main_hand: 'Базовый урон',
+  attack_power_off_hand: 'Сила атаки (парное оружие)',
+  bonus_attack_power_off_hand: 'Урон парного оружия',
   attack_range_main_hand: 'Радиус атаки',
   attack_speed_main_hand: 'Скорость атаки',
-  attack_power_off_hand: 'Сила атаки (вторая рука)',
-  bonus_attack_power_off_hand: 'Бонусная сила атаки (вторая рука)',
-  off_hand_attack_chance: 'Шанс атаки второй рукой',
-  melee_armor: 'Защита в ближнем бою',
-  range_armor: 'Защита в дальнем бою',
-  magic_armor: 'Магическая защита',
+  off_hand_attack_chance: 'Шанс атаки парным оружием',
+  melee_armor: 'Защита (ближний бой)',
+  range_armor: 'Защита (дальний бой)',
+  magic_armor: 'Защита (магия)',
   damage_reduction: 'Снижение урона',
-  shield_block_chance: 'Шанс блока щитом',
-  shield_block_efficiency: 'Эффективность блока',
-  // Дополнительные свойства (extraStats импорта): атрибуты и боевые статы.
+  front_damage_reduction: 'Снижение урона (лобовая атака)',
+  side_damage_reduction: 'Снижение урона (атака с фланга)',
+  damage_reduction_penetration: 'Дополнит. урон',
+  shield_block_chance: 'Блокирование щитом',
+  shield_block_efficiency: 'Прочность щита',
+  shield_modifier: 'Эффективность создаваемых щитов',
+  shield_taken_modifier: 'Эффективность получаемых щитов',
+  // Атрибуты и ресурсы (extraStats выгрузки).
   str: 'Сила',
   dex: 'Ловкость',
   int: 'Мудрость',
-  Int: 'Мудрость',
   per: 'Восприятие',
-  con: 'Выносливость',
+  con: 'Стойкость',
   hp_max: 'Макс. здоровье',
-  hp_regen: 'Регенерация здоровья',
-  stamina_regen: 'Регенерация выносливости',
-  cost_max: 'Макс. ресурс',
-  cost_regen: 'Регенерация ресурса',
-  cost_consumption_modifier: 'Расход ресурса',
+  hp_regen: 'Восстановление здоровья',
+  stamina_regen: 'Восстановление выносливости',
+  cost_max: 'Макс. мана',
+  cost_regen: 'Восстановление маны',
+  cost_consumption_modifier: 'Эффективность расхода маны',
+  // Меткость, шанс крит. удара и мощной атаки; уклонение и устойчивость к ним.
   all_accuracy: 'Меткость',
-  melee_accuracy: 'Меткость в ближнем бою',
-  range_accuracy: 'Меткость в дальнем бою',
-  magic_accuracy: 'Магическая меткость',
+  melee_accuracy: 'Меткость (ближний бой)',
+  range_accuracy: 'Меткость (дальний бой)',
+  magic_accuracy: 'Меткость (магия)',
   all_evasion: 'Уклонение',
-  melee_evasion: 'Уклонение в ближнем бою',
-  range_evasion: 'Уклонение в дальнем бою',
-  magic_evasion: 'Магическое уклонение',
-  front_evasion: 'Уклонение спереди',
-  side_evasion: 'Уклонение сбоку',
-  all_critical_attack: 'Крит. шанс',
-  magic_critical_attack: 'Магический крит. шанс',
-  all_critical_defense: 'Крит. защита',
-  melee_critical_defense: 'Крит. защита в ближнем бою',
-  range_critical_defense: 'Крит. защита в дальнем бою',
-  magic_critical_defense: 'Магическая крит. защита',
-  front_critical_defense: 'Крит. защита спереди',
-  side_critical_defense: 'Крит. защита сбоку',
+  melee_evasion: 'Уклонение (ближний бой)',
+  range_evasion: 'Уклонение (дальний бой)',
+  magic_evasion: 'Уклонение (магия)',
+  all_critical_attack: 'Шанс крит. удара',
+  magic_critical_attack: 'Шанс крит. удара (магия)',
+  all_critical_defense: 'Устойчивость',
+  melee_critical_defense: 'Устойчивость (ближний бой)',
+  range_critical_defense: 'Устойчивость (дальний бой)',
+  magic_critical_defense: 'Устойчивость (магия)',
+  all_double_attack: 'Шанс мощн. атаки',
+  melee_double_attack: 'Шанс мощн. атаки (ближний бой)',
+  range_double_attack: 'Шанс мощн. атаки (дальний бой)',
+  magic_double_attack: 'Шанс мощн. атаки (магия)',
+  all_double_defense: 'Устойчивость к мощн. атакам',
+  melee_double_defense: 'Устойчивость к мощн. атакам (ближний бой)',
+  // Позиция относительно цели: лобовая атака и атака с фланга.
+  front_all_critical_defense: 'Устойчивость (лобовая атака)',
+  front_critical_defense: 'Устойчивость (лобовая атака)',
+  front_all_double_defense: 'Устойчивость к мощн. лобовым атакам',
+  front_double_defense: 'Устойчивость к мощн. лобовым атакам',
+  front_all_evasion: 'Уклонение (лобовая атака)',
+  front_evasion: 'Уклонение (лобовая атака)',
+  side_all_critical_defense: 'Устойчивость (атака с фланга)',
+  side_critical_defense: 'Устойчивость (атака с фланга)',
+  side_all_double_defense: 'Устойчивость к мощн. атакам с фланга',
+  side_double_defense: 'Устойчивость к мощн. атакам с фланга',
+  side_all_evasion: 'Уклонение (атака с фланга)',
+  side_evasion: 'Уклонение (атака с фланга)',
+  // Действуют только против игроков.
+  pvp_all_critical_defense: '[PvP] Устойчивость',
+  pvp_all_double_attack: '[PvP] Шанс мощн. атаки',
+  pvp_all_double_defense: '[PvP] Устойчивость к мощн. атакам',
+  pvp_magic_double_attack: '[PvP] Шанс мощн. атаки (магия)',
+  pvp_melee_double_attack: '[PvP] Шанс мощн. атаки (ближний бой)',
+  pvp_range_accuracy: '[PvP] Меткость (дальний бой)',
+  pvp_range_critical_attack: '[PvP] Шанс крит. удара (дальний бой)',
+  // Урон и эффекты умений.
   critical_damage_dealt_modifier: 'Крит. урон',
-  critical_damage_taken_modifier: 'Получаемый крит. урон',
-  all_double_attack: 'Шанс двойной атаки',
-  melee_double_attack: 'Двойная атака в ближнем бою',
-  range_double_attack: 'Двойная атака в дальнем бою',
-  magic_double_attack: 'Магическая двойная атака',
-  all_double_defense: 'Защита от двойной атаки',
-  melee_double_defense: 'Защита от двойной атаки в ближнем бою',
-  front_double_defense: 'Защита от двойной атаки спереди',
-  side_double_defense: 'Защита от двойной атаки сбоку',
-  front_all_double_defense: 'Защита от двойной атаки спереди',
-  side_all_double_defense: 'Защита от двойной атаки сбоку',
-  front_all_critical_defense: 'Крит. защита спереди',
-  side_all_critical_defense: 'Крит. защита сбоку',
-  front_all_evasion: 'Уклонение спереди',
-  side_all_evasion: 'Уклонение сбоку',
-  double_damage_dealt_modifier: 'Урон двойной атаки',
-  double_damage_taken_modifier: 'Получаемый урон от двойной атаки',
-  damage_reduction_penetration: 'Игнорирование снижения урона',
-  front_damage_reduction: 'Снижение урона спереди',
-  side_damage_reduction: 'Снижение урона сбоку',
-  skill_cooldown_modifier: 'Откат умений',
+  critical_damage_taken_modifier: 'Сопротивление крит. урону',
+  double_damage_dealt_modifier: 'Урон мощной атаки',
+  double_damage_taken_modifier: 'Сопротивление урону мощной атаки',
+  skill_cooldown_modifier: 'Скорость восстановления умений',
   attack_speed_modifier: 'Скорость атаки',
   move_speed_modifier: 'Скорость передвижения',
-  attack_range_modifier: 'Дальность атаки (бонус)',
-  shield_modifier: 'Бонус блока щитом',
-  skill_power_amplification: 'Усиление умений',
+  attack_range_modifier: 'Радиус атаки',
+  skill_power_amplification: 'Повышение урона умений',
   skill_power_resistance: 'Сопротивление умениям',
-  buff_given_duration_modifier: 'Длительность баффов',
-  debuff_taken_duration_modifier: 'Длительность дебаффов',
-  heal_modifier: 'Исцеление',
-  continuous_heal_modifier: 'Постоянное восстановление HP',
-  collide_amplification: 'Урон от столкновения',
-  collide_resistance: 'Сопротивление столкновению',
-  all_species_damage_amplification: 'Урон по всем видам',
-  bonus_creation_attack_power: 'Урон по созданиям',
-  bonus_undead_attack_power: 'Урон по нежити',
-  bonus_animal_attack_power: 'Урон по зверям',
-  bonus_grankus_attack_power: 'Урон по Гранкусу',
-  weaken_accuracy: 'Шанс ослабления',
-  stun_accuracy: 'Шанс оглушения',
-  bind_accuracy: 'Шанс обездвиживания',
-  sleep_accuracy: 'Шанс усыпления',
-  blind_accuracy: 'Шанс ослепления',
-  silence_accuracy: 'Шанс безмолвия',
-  petrification_accuracy: 'Шанс окаменения',
+  buff_given_duration_modifier: 'Длит. положит. эффектов',
+  debuff_taken_duration_modifier: 'Длит. негатив. эффектов',
+  heal_modifier: 'Эффективность исцеления',
+  continuous_heal_modifier: 'Эффективность периодического исцеления',
+  all_species_damage_amplification: 'Повышение урона по монстрам',
+  bonus_creation_attack_power: 'Дополнит. урон (механизмы)',
+  bonus_undead_attack_power: 'Дополнит. урон (нежить)',
+  bonus_animal_attack_power: 'Дополнит. урон (звери)',
+  bonus_grankus_attack_power: 'Дополнит. урон (гуманоиды)',
+  // Контроль и импульс: шанс наложить состояние и сопротивление ему.
+  weaken_accuracy: 'Ослабление',
+  stun_accuracy: 'Оглушение',
+  bind_accuracy: 'Оковы',
+  sleep_accuracy: 'Сон',
+  blind_accuracy: 'Страх',
+  silence_accuracy: 'Немота',
+  petrification_accuracy: 'Паралич',
   weaken_tolerance: 'Сопротивление ослаблению',
   stun_tolerance: 'Сопротивление оглушению',
-  bind_tolerance: 'Сопротивление обездвиживанию',
-  sleep_tolerance: 'Сопротивление усыплению',
-  silence_tolerance: 'Сопротивление безмолвию',
-  petrification_tolerance: 'Сопротивление окаменению',
-  pvp_melee_double_attack: 'PvP: двойная атака в ближнем бою',
-  pvp_range_critical_attack: 'PvP: дальний крит. шанс',
-  pvp_range_accuracy: 'PvP: меткость в дальнем бою',
-  pvp_magic_double_attack: 'PvP: магическая двойная атака',
-  pvp_all_critical_defense: 'PvP: крит. защита',
-  pvp_all_double_attack: 'PvP: шанс двойной атаки',
-  pvp_all_double_defense: 'PvP: защита от двойной атаки',
+  bind_tolerance: 'Сопротивление оковам',
+  sleep_tolerance: 'Сопротивление сну',
+  silence_tolerance: 'Сопротивление немоте',
+  petrification_tolerance: 'Сопротивление параличу',
+  collide_amplification: 'Импульс',
+  collide_resistance: 'Сопротивление импульсу',
 };
+
+/**
+ * Ключ стата выгрузки в каноническом виде — строчными через подчёркивание:
+ * «Int» → int, «AllCriticalAttack» → all_critical_attack, «HpMax» → hp_max.
+ */
+export function tlStatKey(key: string): string {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase();
+}
+
+/** Подпись стата терминами игры; незнакомому ключу — человекочитаемый вид. */
+export function tlStatLabel(key: string): string {
+  return TL_STAT_LABELS[tlStatKey(key)] ?? formatTraitKey(key);
+}
 
 /** Бонус по стату: тип — ключ из TL_STAT_LABELS, значение — величина. */
 const tlStatBonusSchema = z.object({
@@ -344,7 +371,7 @@ const tlSpecialPerkSchema = z.object({
 /**
  * Характеристики предмета из импорта (Item.tlStats): базовые статы,
  * дополнительные свойства (атрибуты, меткость, крит…), спец.перк, сет.
- * Порядок статов в тултипе — по TL_STAT_LABELS.
+ * Строки тултипа собирают `tlStatLines` и `tlSetBonusLines`.
  */
 export const tlItemStatsSchema = z.object({
   requiredLevel: z.number().int().nullable().default(null),
@@ -370,23 +397,187 @@ export const tlItemStatsSchema = z.object({
 });
 export type TlItemStats = z.infer<typeof tlItemStatsSchema>;
 
-/**
- * Значение стата с игровыми единицами (как в клиенте TL): радиус атаки —
- * в метрах (350 → «3,5 м»), скорость атаки — в секундах на удар
- * (743 → «0,743 с»), бонус дальности — в метрах, остальное — как есть.
- */
+/* ------------------------------------------------------------------ */
+/* Игровые единицы: выгрузка хранит значения в разном масштабе, и без  */
+/* перевода тултип показывает «Крит. шанс 2 500» вместо «250» (#429).  */
+/* ------------------------------------------------------------------ */
+
+interface TlStatFormat {
+  /** Во сколько раз значение выгрузки больше игрового. */
+  mul: number;
+  suffix: string;
+  /** Дописывать «+» перед положительным значением — как в игре: «+8%». */
+  sign: boolean;
+}
+
+/** Шансы в сотых долях процента: 2400 → «24%». */
+const TL_STAT_PERCENT = new Set([
+  'off_hand_attack_chance',
+  'shield_block_chance',
+  'shield_block_efficiency',
+]);
+/** Модификаторы, у которых игра показывает знак. */
+const TL_STAT_SIGNED_MODIFIER = new Set([
+  'attack_speed_modifier',
+  'move_speed_modifier',
+  'buff_given_duration_modifier',
+  'cost_consumption_modifier',
+  'debuff_taken_duration_modifier',
+  'heal_modifier',
+  'skill_cooldown_modifier',
+]);
+/** Восстановление ресурсов в тысячных долях: 37 500 → «37,5». */
+const TL_STAT_REGEN = /^(cost|hp|stamina)_regen$/;
+/** Рейтинги в десять раз больше игрового значения: 440 → «44». */
+const TL_STAT_RATING =
+  /(^|_)(accuracy|critical_attack|critical_defense|double_attack|double_defense|evasion)$/;
+const TL_STAT_RATING_POWER = new Set([
+  'skill_power_amplification',
+  'skill_power_resistance',
+  'all_species_damage_amplification',
+]);
+/** Шанс наложить состояние и сопротивление ему — в сорок раз: 2480 → «62». */
+const TL_STAT_CONTROL =
+  /^(bind|blind|collide|petrification|silence|sleep|stun|weaken)_(accuracy|tolerance|amplification|resistance)$/;
+
+/** Правило показа значений стата; ключ — в любом регистре выгрузки. */
+export function tlStatFormat(key: string): TlStatFormat {
+  const stat = tlStatKey(key);
+  if (stat === 'attack_speed_main_hand') return { mul: 0.001, suffix: ' с', sign: false };
+  if (stat === 'attack_range_main_hand') return { mul: 0.01, suffix: ' м', sign: false };
+  if (stat.endsWith('_modifier')) {
+    return { mul: 0.01, suffix: '%', sign: TL_STAT_SIGNED_MODIFIER.has(stat) };
+  }
+  if (TL_STAT_PERCENT.has(stat)) return { mul: 0.01, suffix: '%', sign: false };
+  if (TL_STAT_REGEN.test(stat)) return { mul: 0.001, suffix: '', sign: false };
+  if (TL_STAT_CONTROL.test(stat)) return { mul: 0.025, suffix: '', sign: false };
+  if (TL_STAT_RATING.test(stat) || TL_STAT_RATING_POWER.has(stat)) {
+    return { mul: 0.1, suffix: '', sign: false };
+  }
+  return { mul: 1, suffix: '', sign: false };
+}
+
+/** Значение стата в игровых единицах: 37 500 → «37,5», 2400 → «24%», 605 → «0,605 с», 500 → «0,5 с». */
 export function formatTlStatValue(key: string, value: number): string {
-  if (key === 'attack_range_main_hand' || key === 'attack_range_modifier') {
-    return `${(value / 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} м`;
+  const { mul, suffix, sign } = tlStatFormat(key);
+  const scaled = Math.round(value * mul * 1000) / 1000;
+  const number = scaled.toLocaleString('ru-RU', { maximumFractionDigits: 3 });
+  return `${sign && scaled > 0 ? '+' : ''}${number}${suffix}`;
+}
+
+/** Текст описания из выгрузки: абзацы сохраняются, пробелы по краям строки убираются. */
+export function tlDescriptionText(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** Строка характеристики в тултипе: значение без заточки и на максимальной. */
+export interface TlStatLine {
+  /** Канонический ключ стата; у урона оружия — attack_power_main_hand / attack_power_off_hand. */
+  key: string;
+  label: string;
+  /** Значение без заточки в игровых единицах. */
+  value: string;
+  /** Значение на максимальной заточке; null — не меняется. */
+  max: string | null;
+}
+
+type TlStatValues = Record<string, number>;
+
+/** Урон оружия, как в игре: минимум — на 1 выше базового урона, максимум — базовый плюс максимальный. */
+function weaponDamage(attackPower: number, bonusAttackPower: number): string {
+  const min = (bonusAttackPower + 1).toLocaleString('ru-RU');
+  const max = (attackPower + bonusAttackPower).toLocaleString('ru-RU');
+  return `${min}–${max}`;
+}
+
+/**
+ * Характеристики предмета одним списком, как в игре (#429): урон оружия —
+ * диапазоном, статы с одним ключом из базовых и дополнительных складываются
+ * («Снижение урона» 31 и 18 → 49). Порядок — выгрузки: базовые, затем
+ * дополнительные.
+ */
+export function tlStatLines(stats: TlItemStats): TlStatLine[] {
+  // Ключи выгрузки → канонические: «Int» и «int» — один стат.
+  const canon = (values: TlStatValues | undefined): TlStatValues => {
+    const result: TlStatValues = {};
+    for (const [key, value] of Object.entries(values ?? {})) {
+      const stat = tlStatKey(key);
+      result[stat] = (result[stat] ?? 0) + value;
+    }
+    return result;
+  };
+  const base = canon(stats.baseStats);
+  const extra = canon(stats.extraStats);
+  const baseMax = canon(stats.baseStatsMax);
+  const extraMax = canon(stats.extraStatsMax);
+  const at = (values: TlStatValues, key: string): number => values[key] ?? 0;
+  const keys: string[] = [];
+  for (const key of [...Object.keys(base), ...Object.keys(extra)]) {
+    if (!keys.includes(key)) keys.push(key);
   }
-  if (key === 'attack_speed_main_hand') {
-    return `${(value / 1000).toLocaleString('ru-RU', { minimumFractionDigits: 3 })} с`;
+
+  const lines: TlStatLine[] = [];
+  for (const key of keys) {
+    const bonusKey = `bonus_${key}`;
+    const damageKey = key === 'attack_power_main_hand' || key === 'attack_power_off_hand';
+    if (damageKey && at(base, bonusKey) > 0) {
+      const range = (scaled: TlStatValues) =>
+        weaponDamage(at(scaled, key) || at(base, key), at(scaled, bonusKey) || at(base, bonusKey));
+      const value = range(base);
+      const max = range(baseMax);
+      lines.push({
+        key,
+        label: key === 'attack_power_main_hand' ? 'Урон' : 'Урон парного оружия',
+        value,
+        max: max === value ? null : max,
+      });
+      continue;
+    }
+    // Базовый урон показан внутри диапазона урона.
+    if (
+      (key === 'bonus_attack_power_main_hand' || key === 'bonus_attack_power_off_hand') &&
+      at(base, key.replace('bonus_', '')) > 0
+    ) {
+      continue;
+    }
+    const value = at(base, key) + at(extra, key);
+    const max = (at(baseMax, key) || at(base, key)) + (at(extraMax, key) || at(extra, key));
+    lines.push({
+      key,
+      label: tlStatLabel(key),
+      value: formatTlStatValue(key, value),
+      max: max === value ? null : formatTlStatValue(key, max),
+    });
   }
-  // Модификаторы в выгрузке — в тысячных долях: 200 → «2%», 1500 → «15%».
-  if (key.endsWith('_modifier')) {
-    return `${(value / 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}%`;
-  }
-  return value.toLocaleString('ru-RU');
+  return lines;
+}
+
+/** Бонус комплекта за 2/3/4 предмета: статы в игровых единицах и пассивки. */
+export interface TlSetBonusLines {
+  pieces: number;
+  stats: TlStatLine[];
+  passives: { name: string; description: string }[];
+}
+
+/** Бонус сета для тултипа: ключи статистики приходят и в CamelCase («HpMax»). */
+export function tlSetBonusLines(bonus: TlItemStats['setBonuses'][number]): TlSetBonusLines {
+  return {
+    pieces: bonus.pieces,
+    stats: bonus.stats.map((stat) => ({
+      key: tlStatKey(stat.type),
+      label: tlStatLabel(stat.type),
+      value: formatTlStatValue(stat.type, stat.value),
+      max: null,
+    })),
+    passives: bonus.passives.map((passive) => ({
+      name: passive.name.trim(),
+      description: tlDescriptionText(passive.description),
+    })),
+  };
 }
 
 /**
