@@ -25,6 +25,7 @@ interface StoredBid {
 interface StoredAuction {
   id: string;
   status: string;
+  property: string | null;
   startPrice: number;
   step: number;
   timerFromFirstBid: boolean;
@@ -97,6 +98,7 @@ function toLotRow(auction: StoredAuction): AuctionLotRow {
   return {
     id: auction.id,
     status: auction.status as LotStatus,
+    property: auction.property,
     startPrice: auction.startPrice,
     step: auction.step,
     timerKind: (auction.timerFromFirstBid ? 'FIRST_BID' : 'OPENING') as LotTimerKind,

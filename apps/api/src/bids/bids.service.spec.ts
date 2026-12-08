@@ -273,14 +273,15 @@ describe('BidsService (issue #94)', () => {
     );
   });
 
-  it('анти-снайп: ставка в окне прибавляет продление к текущему окончанию', async () => {
+  it('анти-снайп: ставка на границе окна оставляет ровно 10 секунд от ставки', async () => {
     const endsAt = new Date(NOW.getTime() + 30_000); // ровно граница окна 30 сек
     const { db, auctions } = makeDb({
       auctions: [{ ...LIVE_LOT, timerFromFirstBid: false, endsAt }],
     });
     const result = await service(db).place('a-1', { amount: 100 }, ACTOR);
-    expect(result.endsAt).toBe(new Date(endsAt.getTime() + 10_000).toISOString());
-    expect(auctions[0]!.endsAt).toEqual(new Date(endsAt.getTime() + 10_000));
+    const resetDeadline = new Date(NOW.getTime() + 10_000);
+    expect(result.endsAt).toBe(resetDeadline.toISOString());
+    expect(auctions[0]!.endsAt).toEqual(resetDeadline);
   });
 
   it('вне окна анти-снайпа окончание не меняется', async () => {

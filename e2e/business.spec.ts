@@ -573,6 +573,75 @@ test(
 );
 
 test(
+  'Глава выставляет лот со свойством и досрочно завершает его из карточки',
+  { tag: '@mobile' },
+  async ({ context, page, isMobile, browserName }) => {
+    const itemName = `Клинок сумерек ${Date.now()}`;
+    const property = 'Шанс критического удара';
+    await context.request.post('/api/auth/test-login', { data: { username: 'test-leader' } });
+    expect((await context.request.get('/api/auth/me')).ok()).toBe(true);
+    const item = await context.request.post('/api/items', {
+      data: { name: itemName, targetRoles: ['ALL'], defaultStartPrice: 100 },
+    });
+    expect(item.ok()).toBe(true);
+
+    await page.goto('/auction');
+    let lotId: string | undefined;
+    try {
+      await page.getByRole('button', { name: 'Создать лот', exact: true }).click();
+      const create = page.getByRole('dialog', { name: 'Новый лот из хранилища гильдии' });
+      await create.getByLabel('Предмет из справочника').selectOption({ label: itemName });
+      await create.getByLabel('Свойство', { exact: true }).fill(property);
+      const created = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === '/api/auctions' &&
+          response.request().method() === 'POST',
+      );
+      await create.getByRole('button', { name: 'Создать лот', exact: true }).click();
+      const response = await created;
+      expect(response.ok()).toBe(true);
+      lotId = (await response.json()).id;
+
+      await page
+        .getByRole('group', { name: `Лот ${itemName}`, exact: true })
+        .getByRole('button', { name: 'Открыть' })
+        .click();
+      const details = page.getByRole('dialog', { name: `Лот: ${itemName}` });
+      await expect(details.getByText(`Свойство: ${property}`)).toBeVisible();
+      if (process.env.CAPTURE_SCREENSHOTS && browserName === 'chromium') {
+        await page.screenshot({
+          path: `docs/screenshots/417-lot-property-${isMobile ? 'mobile' : 'desktop'}.png`,
+        });
+      }
+
+      await details.getByRole('button', { name: 'Завершить досрочно' }).click();
+      const finish = page.getByRole('dialog', { name: `Завершить досрочно: ${itemName}` });
+      await expect(finish.getByText('Причина попадёт в уведомление в Discord.')).toBeVisible();
+      await finish.getByRole('button', { name: 'Завершить торги' }).click();
+      await expect(finish.getByText('Укажите причину действия')).toBeVisible();
+      await finish.getByLabel('Причина (попадёт в аудит)').fill('Проверка досрочного завершения');
+      const closed = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === `/api/auctions/${lotId}/close` &&
+          response.request().method() === 'POST',
+      );
+      await finish.getByRole('button', { name: 'Завершить торги' }).click();
+      expect((await closed).ok()).toBe(true);
+      lotId = undefined;
+      await expect(
+        details.getByText('Лот завершён без ставок — предмет остаётся в гильдии.'),
+      ).toBeVisible();
+    } finally {
+      if (lotId) {
+        await context.request.post(`/api/auctions/${lotId}/cancel`, {
+          data: { comment: 'Завершение браузерной проверки' },
+        });
+      }
+    }
+  },
+);
+
+test(
   'аукцион принимает ставку и сохраняет доступную ширину окна',
   { tag: '@mobile' },
   async ({ browser, context: member, page, isMobile }) => {

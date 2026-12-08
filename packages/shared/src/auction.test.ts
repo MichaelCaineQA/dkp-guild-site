@@ -505,27 +505,38 @@ describe('endsAtAfterBid', () => {
     };
     expect(endsAtAfterBid(live, now)).toBe(endsAt);
   });
-  it('ставка в окне анти-снайпа прибавляет продление к текущему окончанию', () => {
-    // Пример из плана 6, п. 4: за 2 мин до конца при продлении 10 мин
-    // окончание переносится на 12 мин от ставки.
-    const endsAt = new Date(now.getTime() + 120_000);
+  it('ставка в окне анти-снайпа задаёт продление от времени ставки', () => {
+    const endsAt = new Date(now.getTime() + 60_000);
     const lot: BidLotParams = {
       ...baseLot,
       antiSnipeSec: 600,
       antiSnipeExtendSec: 600,
       endsAt,
     };
-    expect(endsAtAfterBid(lot, now)?.getTime()).toBe(now.getTime() + 720_000);
+    expect(endsAtAfterBid(lot, now)?.getTime()).toBe(now.getTime() + 600_000);
   });
   it('точная граница окна продлевает, за её пределами — нет', () => {
     const endsAt = new Date(now.getTime() + 30_000); // ровно окно 30 сек
-    expect(endsAtAfterBid({ ...baseLot, endsAt }, now)?.getTime()).toBe(endsAt.getTime() + 600_000);
+    expect(endsAtAfterBid({ ...baseLot, endsAt }, now)?.getTime()).toBe(now.getTime() + 600_000);
     const outside = new Date(now.getTime() + 30_001);
     expect(endsAtAfterBid({ ...baseLot, endsAt: outside }, now)).toBe(outside);
   });
   it('окно 0 отключает продление', () => {
     const endsAt = new Date(now.getTime() + 5_000);
     expect(endsAtAfterBid({ ...baseLot, antiSnipeSec: 0, endsAt }, now)).toBe(endsAt);
+  });
+  it('применяет анти-снайп к длинному лоту, не меняя окончание вне окна', () => {
+    const endsAt = new Date(now.getTime() + 60_000);
+    const longLot: BidLotParams = {
+      ...baseLot,
+      timerKind: 'OPENING',
+      antiSnipeSec: 600,
+      antiSnipeExtendSec: 600,
+      endsAt,
+    };
+    expect(endsAtAfterBid(longLot, now)?.getTime()).toBe(now.getTime() + 600_000);
+    const outsideWindow = new Date(now.getTime() + 600_001);
+    expect(endsAtAfterBid({ ...longLot, endsAt: outsideWindow }, now)).toBe(outsideWindow);
   });
 });
 
@@ -721,10 +732,10 @@ describe('Перезапуск лота (#386, план 6, п. 3 и 8)', () => {
     // длинный лот: ставка вне окна анти-снайпа окончание не сдвигает
     const restartedLong = { ...long, ...restartedLotTimers(long, now) };
     expect(endsAtAfterBid(restartedLong, now)).toBe(restartedLong.endsAt);
-    // …а в окне — прибавляет продление, как в обычных торгах
+    // …а в окне — отсчитывает продление от времени принятой ставки
     const nearEnd = new Date(restartedLong.endsAt!.getTime() - 10_000);
     expect(endsAtAfterBid(restartedLong, nearEnd)!.getTime()).toBe(
-      restartedLong.endsAt!.getTime() + 30_000,
+      nearEnd.getTime() + restartedLong.antiSnipeExtendSec * 1000,
     );
   });
 

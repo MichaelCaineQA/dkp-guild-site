@@ -135,6 +135,7 @@ function makeDb(
           return {
             id: lot.id,
             status: lot.status ?? 'OPEN',
+            property: null,
             startPrice: 100,
             step: 5,
             timerFromFirstBid: true,

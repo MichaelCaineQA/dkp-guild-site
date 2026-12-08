@@ -363,6 +363,7 @@ export function useLotManage({
             maxLength={LOT_MANAGE_LIMITS.comment.max}
           />
         </Field>
+        {manage.kind === 'close' && <Muted>Причина попадёт в уведомление в Discord.</Muted>}
         {error && <ErrorText>{error}</ErrorText>}
         <div className="mt-2 flex justify-end gap-2">
           <Button disabled={busy} onClick={closeManage}>

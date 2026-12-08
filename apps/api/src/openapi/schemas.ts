@@ -258,6 +258,7 @@ export const schemas: Record<string, SchemaObject> = {
   AuctionLot: object({
     id: str,
     status: lotStatus(),
+    property: nullable(str),
     startPrice: num,
     step: num,
     timerKind: {
@@ -298,6 +299,7 @@ export const schemas: Record<string, SchemaObject> = {
         'ожидающие выдачи первыми.',
     },
     itemName: str,
+    property: nullable(str),
     rarity: nullable(str),
     targetRoles: array(enumeration(['ALL', 'DPS', 'HEALER', 'TANK'])),
     startPrice: num,
