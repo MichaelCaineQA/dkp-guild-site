@@ -1,14 +1,44 @@
 import { describe, expect, it } from 'vitest';
 import {
   dedupeTlItems,
+  groupTlSeedItems,
   isTlArchboss,
+  isTlBetaCopy,
   matchTlSeedItems,
   normalizeTlName,
   tlItemStatsFromSeed,
+  tlSourceId,
   TL_GRADE_TO_RARITY,
   TL_SLOT_TO_RU,
   type TlSeedItem,
 } from './tl-items';
+
+/** Строка выгрузки с игровыми полями по умолчанию — тесты задают только нужное. */
+function seedRow(gameId: string, name: string, tier: string | null = 'T3'): TlSeedItem {
+  return {
+    gameId,
+    name,
+    rarity: 'Редкий',
+    slot: 'Оружие',
+    tier,
+    iconPath: null,
+    isArchboss: false,
+    requiredLevel: null,
+    baseStats: {},
+    baseStatsMax: {},
+    extraStats: {},
+    extraStatsMax: {},
+    enchantMaxLevel: null,
+    traits: [],
+    specialPerk: null,
+    setName: null,
+    setBonuses: [],
+  };
+}
+
+/** Пара выгрузки issue #427: действующая строка и её копия из t3-beta. */
+const kamnelomBase = seedRow('wand_aa_t3_boss_001', 'Лучезарный жезл Камнелома');
+const kamnelomBeta = seedRow('wand_aa_t3_boss_001_t3beta', 'Сияющий скипетр Камнелома-9');
 
 describe('tl-items: импорт игрового каталога (seed-items)', () => {
   describe('маппинг словарей', () => {
@@ -36,32 +66,86 @@ describe('tl-items: импорт игрового каталога (seed-items)'
     });
   });
 
-  describe('dedupeTlItems', () => {
-    const row = (name: string, tier: string | null): TlSeedItem => ({
-      gameId: 'x',
-      name,
-      rarity: 'Редкий',
-      slot: 'Оружие',
-      tier,
-      iconPath: null,
-      isArchboss: false,
-      requiredLevel: null,
-      baseStats: {},
-      baseStatsMax: {},
-      extraStats: {},
-      extraStatsMax: {},
-      enchantMaxLevel: null,
-      traits: [],
-      specialPerk: null,
-      setName: null,
-      setBonuses: [],
+  describe('id записи источника', () => {
+    it('beta-копия узнаётся по суффиксу и сводится к id основной строки', () => {
+      expect(isTlBetaCopy(kamnelomBeta.gameId)).toBe(true);
+      expect(isTlBetaCopy(kamnelomBase.gameId)).toBe(false);
+      expect(tlSourceId(kamnelomBeta.gameId)).toBe('wand_aa_t3_boss_001');
+      expect(tlSourceId(kamnelomBase.gameId)).toBe('wand_aa_t3_boss_001');
+    });
+  });
+
+  describe('groupTlSeedItems (#427)', () => {
+    it('пара «основная строка + beta-копия» даёт одну запись с названием и строкой действующей версии', () => {
+      expect(groupTlSeedItems([kamnelomBase, kamnelomBeta])).toEqual([
+        {
+          primary: kamnelomBase,
+          names: ['лучезарный жезл камнелома', 'сияющий скипетр камнелома-9'],
+        },
+      ]);
     });
 
+    it('порядок строк в выгрузке не влияет на выбор основной строки', () => {
+      const [group] = groupTlSeedItems([kamnelomBeta, kamnelomBase]);
+      expect(group.primary).toBe(kamnelomBase);
+      expect(group.names).toEqual(['лучезарный жезл камнелома', 'сияющий скипетр камнелома-9']);
+    });
+
+    it('основная строка важнее beta-копии даже при более низком тире', () => {
+      const base = seedRow('x_001', 'Клинок действующий', 'T1');
+      const beta = seedRow('x_001_t3beta', 'Клинок из беты', 'T3');
+      expect(groupTlSeedItems([base, beta])[0].primary).toBe(base);
+    });
+
+    it('beta-запись без основной строки импортируется самостоятельно', () => {
+      const lonely = seedRow('wand_aa_t3_normal_003_t3beta', 'Коварный гримуар Бездны');
+      expect(groupTlSeedItems([lonely])).toEqual([
+        { primary: lonely, names: ['коварный гримуар бездны'] },
+      ]);
+    });
+
+    it('другое оружие того же босса и другие предметы не затрагиваются', () => {
+      const otherWand = seedRow('wand_aa_t5_boss_005', 'Мерцающая жила Камнелома', 'T1');
+      const groups = groupTlSeedItems([kamnelomBase, otherWand, kamnelomBeta]);
+      expect(groups.map((group) => group.primary)).toEqual([kamnelomBase, otherWand]);
+    });
+
+    it('пара с одинаковым названием даёт одну запись с одним названием', () => {
+      const base = seedRow('orb_aa_t2_normal_005', 'Сфера Чёрной Наковальни', 'T2');
+      const beta = seedRow('orb_aa_t2_normal_005_t3beta', 'Сфера Чёрной наковальни', 'T2');
+      expect(groupTlSeedItems([base, beta])).toEqual([
+        { primary: base, names: ['сфера черной наковальни'] },
+      ]);
+    });
+
+    it('цепочка «id → название → id» сходится в одну запись', () => {
+      const first = seedRow('x_001', 'Первое название');
+      const copy = seedRow('x_001_t3beta', 'Второе название');
+      const second = seedRow('y_001', 'второе  НАЗВАНИЕ');
+      const groups = groupTlSeedItems([first, second, copy]);
+      expect(groups).toHaveLength(1);
+      expect(groups[0].primary).toBe(first);
+      expect(groups[0].names).toEqual(['первое название', 'второе название']);
+    });
+
+    it('строки с одним id — одна запись, даже с разными названиями', () => {
+      const groups = groupTlSeedItems([seedRow('x', 'Клинок'), seedRow('x', 'Меч')]);
+      expect(groups).toHaveLength(1);
+      expect(groups[0].primary.name).toBe('Клинок');
+      expect(groups[0].names).toEqual(['клинок', 'меч']);
+    });
+
+    it('пустой список даёт пустой результат', () => {
+      expect(groupTlSeedItems([])).toEqual([]);
+    });
+  });
+
+  describe('dedupeTlItems', () => {
     it('повтор имени сводится к высшему тиру', () => {
       const deduped = dedupeTlItems([
-        row('Дуга Каланты', 'T1'),
-        row('Дуга Каланты', 'T3'),
-        row('Дуга Каланты', 'T2'),
+        seedRow('x', 'Дуга Каланты', 'T1'),
+        seedRow('x', 'Дуга Каланты', 'T3'),
+        seedRow('x', 'Дуга Каланты', 'T2'),
       ]);
       expect(deduped).toHaveLength(1);
       expect(deduped[0].tier).toBe('T3');
@@ -69,24 +153,28 @@ describe('tl-items: импорт игрового каталога (seed-items)'
 
     it('разные имена не трогаются, неизвестный тир хуже известного', () => {
       const deduped = dedupeTlItems([
-        row('Клинок', null),
-        row('Клинок', 'T1'),
-        row('Меч', 'T2'),
-        row('Меч', 'T2'),
+        seedRow('x1', 'Клинок', null),
+        seedRow('x2', 'Клинок', 'T1'),
+        seedRow('y1', 'Меч', 'T2'),
+        seedRow('y2', 'Меч', 'T2'),
       ]);
       expect(deduped.map((item) => item.name).sort()).toEqual(['Клинок', 'Меч']);
       expect(deduped.find((item) => item.name === 'Клинок')?.tier).toBe('T1');
     });
 
-    it('пустой список даёт пустой результат', () => {
-      expect(dedupeTlItems([])).toEqual([]);
-    });
-
     it('названия в разном регистре, с ё и лишними пробелами совпадают даже на равном тире', () => {
-      const first = row('Сфера Чёрной Наковальни', 'T2');
-      const duplicate = row('сфера  черной наковальни', 'T2');
+      const first = seedRow('x', 'Сфера Чёрной Наковальни', 'T2');
+      const duplicate = seedRow('x', 'сфера  черной наковальни', 'T2');
 
       expect(dedupeTlItems([first, duplicate])).toEqual([first]);
+    });
+
+    it('пара с beta-копией оставляет только действующую строку', () => {
+      expect(dedupeTlItems([kamnelomBeta, kamnelomBase])).toEqual([kamnelomBase]);
+    });
+
+    it('пустой список даёт пустой результат', () => {
+      expect(dedupeTlItems([])).toEqual([]);
     });
   });
 
@@ -154,28 +242,15 @@ describe('tl-items: импорт игрового каталога (seed-items)'
   });
 
   describe('matchTlSeedItems: сопоставление с прод-справочником', () => {
-    const row = (name: string): TlSeedItem => ({
-      gameId: 'x',
-      name,
-      rarity: 'Редкий',
-      slot: 'Оружие',
-      tier: 'T1',
-      iconPath: null,
-      isArchboss: false,
-      requiredLevel: null,
-      baseStats: {},
-      traits: [],
-      specialPerk: null,
-      setName: null,
-      setBonuses: [],
-    });
+    const groups = (...rows: TlSeedItem[]) => groupTlSeedItems(rows);
 
     it('сопоставляет без учёта регистра, «ё» и лишних пробелов', () => {
-      const { matched, unmatched } = matchTlSeedItems(
-        [row('Панцирные сапоги ордена крови')],
+      const { matched, unmatched, duplicates } = matchTlSeedItems(
+        groups(seedRow('x', 'Панцирные сапоги ордена крови')),
         [{ id: 'prod-1', name: 'Панцирные сапоги Ордена крови' }],
       );
       expect(unmatched).toEqual([]);
+      expect(duplicates).toEqual([]);
       expect(matched).toHaveLength(1);
       expect(matched[0].existingId).toBe('prod-1');
     });
@@ -185,12 +260,58 @@ describe('tl-items: импорт игрового каталога (seed-items)'
     });
 
     it('несовпавшие строки возвращаются на создание, дубли базы не плодятся', () => {
-      const { matched, unmatched } = matchTlSeedItems(
-        [row('Серьги сдвоенных лун'), row('Совсем новый предмет')],
+      const { matched, unmatched, duplicates } = matchTlSeedItems(
+        groups(seedRow('x', 'Серьги сдвоенных лун'), seedRow('y', 'Совсем новый предмет')),
         [{ id: 'prod-1', name: 'Серьги сдвоенных ЛУН' }],
       );
       expect(matched.map((m) => m.existingId)).toEqual(['prod-1']);
       expect(unmatched.map((u) => u.name)).toEqual(['Совсем новый предмет']);
+      expect(duplicates).toEqual([]);
+    });
+
+    it('запись заводится или обновляется по любому названию записи источника (#427)', () => {
+      // В базе только действующее название — обогащается оно, дубля не возникает.
+      const byBase = matchTlSeedItems(groups(kamnelomBase, kamnelomBeta), [
+        { id: 'prod-wand', name: 'Лучезарный жезл Камнелома' },
+      ]);
+      expect(byBase.matched.map((m) => m.existingId)).toEqual(['prod-wand']);
+      expect(byBase.matched[0].seed).toBe(kamnelomBase);
+      expect(byBase.unmatched).toEqual([]);
+      expect(byBase.duplicates).toEqual([]);
+
+      // Офицер завёл предмет под названием из beta-выгрузки — обновляется
+      // его запись, второго названия в справочнике не появляется.
+      const byBeta = matchTlSeedItems(groups(kamnelomBase, kamnelomBeta), [
+        { id: 'prod-wand', name: 'Сияющий скипетр Камнелома-9' },
+      ]);
+      expect(byBeta.matched.map((m) => m.existingId)).toEqual(['prod-wand']);
+      expect(byBeta.matched[0].seed).toBe(kamnelomBase);
+      expect(byBeta.unmatched).toEqual([]);
+      expect(byBeta.duplicates).toEqual([]);
+    });
+
+    it('оба названия уже в справочнике — дубль: запись пропускается и сообщается', () => {
+      const { matched, unmatched, duplicates } = matchTlSeedItems(
+        groups(kamnelomBase, kamnelomBeta),
+        [
+          { id: 'prod-wand', name: 'Лучезарный жезл Камнелома' },
+          { id: 'import-wand', name: 'Сияющий скипетр Камнелома-9' },
+        ],
+      );
+      expect(matched).toEqual([]);
+      expect(unmatched).toEqual([]);
+      expect(duplicates).toEqual([
+        { seed: kamnelomBase, existingIds: ['prod-wand', 'import-wand'] },
+      ]);
+    });
+
+    it('повтор одного названия в разном регистре — не дубль, побеждает первая запись', () => {
+      const { matched, duplicates } = matchTlSeedItems(groups(seedRow('x', 'Клинок')), [
+        { id: 'first', name: 'Клинок' },
+        { id: 'second', name: 'клинок' },
+      ]);
+      expect(matched.map((m) => m.existingId)).toEqual(['first']);
+      expect(duplicates).toEqual([]);
     });
   });
 });

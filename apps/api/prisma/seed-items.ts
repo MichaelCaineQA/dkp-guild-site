@@ -1,7 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PrismaClient, Prisma } from '@prisma/client';
-import { dedupeTlItems, matchTlSeedItems, tlItemStatsFromSeed, type TlSeedItem } from '@dkp/shared';
+import {
+  groupTlSeedItems,
+  matchTlSeedItems,
+  tlItemStatsFromSeed,
+  type TlSeedItem,
+} from '@dkp/shared';
 
 /**
  * Импорт игрового каталога Throne and Liberty в справочник предметов
@@ -14,12 +19,19 @@ import { dedupeTlItems, matchTlSeedItems, tlItemStatsFromSeed, type TlSeedItem }
  * Безопасен для прода, где предметы заведены офицерами и на них завязаны
  * лоты аукциона: совпадение по нормализованному названию (регистр и «ё»
  * не важны) обновляет существующую запись по её id — id и написание
- * названия сохраняются. Рекомендованная цена, «кому нужна» и редкость
- * офицеров не перезаписываются (прокачанное качество «Эпический 3»
- * важнее игрового базового); слот актуализируется по игре. Новым
- * предметам — targetRoles=['ALL'], defaultStartPrice=null.
+ * названия сохраняются. Одна запись выгрузки — один предмет: у копий из
+ * t3-beta (id с суффиксом `_t3beta`) то же название не всегда, поэтому
+ * сопоставление идёт по любому названию записи, а новые предметы заводятся
+ * под названием действующей версии (issue #427). Рекомендованная цена,
+ * «кому нужна» и редкость офицеров не перезаписываются (прокачанное качество
+ * «Эпический 3» важнее игрового базового); слот актуализируется по игре.
+ * Новым предметам — targetRoles=['ALL'], defaultStartPrice=null.
  *
- * Идемпотентен: повторный запуск не создаёт и не меняет лишнего.
+ * Идемпотентен: повторный запуск не создаёт и не меняет лишнего. Ничего не
+ * удаляет: если под названиями одной записи выгрузки в справочнике уже
+ * стоят несколько предметов (так вышло у прежнего импорта), запись
+ * пропускается, а запуск завершается с кодом 1 и списком дублей.
+ *
  * В docker-подъём и e2e не входит — запускается вручную: pnpm db:seed:items.
  */
 
@@ -38,18 +50,19 @@ function loadSeedItems(): TlSeedItem[] {
 
 async function main(): Promise<void> {
   const all = loadSeedItems();
-  const items = dedupeTlItems(all);
-  const skippedDuplicates = all.length - items.length;
+  const groups = groupTlSeedItems(all);
+  const foldedVariants = all.length - groups.length;
 
   // Структуру tlStats проверяем до транзакции: битая строка в выгрузке
   // не должна откатывать весь импорт на середине.
-  const stats = new Map(items.map((item) => [item.name, tlItemStatsFromSeed(item)]));
+  const stats = new Map<TlSeedItem, ReturnType<typeof tlItemStatsFromSeed>>();
+  for (const { primary } of groups) stats.set(primary, tlItemStatsFromSeed(primary));
 
   const existing = await prisma.item.findMany({
     select: { id: true, name: true },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
-  const { matched, unmatched } = matchTlSeedItems(items, existing);
+  const { matched, unmatched, duplicates } = matchTlSeedItems(groups, existing);
 
   const before = await prisma.item.count();
 
@@ -58,8 +71,8 @@ async function main(): Promise<void> {
       // Json-колонка Prisma не принимает JS-null: tlStats есть у всех строк
       // выгрузки, поэтому всегда пишем объект; JSON.stringify выравнивает
       // тип под InputJsonValue (внутри допустимы json-null).
-      const tlStatsOf = (name: string) =>
-        JSON.parse(JSON.stringify(stats.get(name))) as Prisma.InputJsonValue;
+      const tlStatsOf = (seed: TlSeedItem) =>
+        JSON.parse(JSON.stringify(stats.get(seed))) as Prisma.InputJsonValue;
 
       for (const { seed, existingId } of matched) {
         await tx.item.update({
@@ -69,7 +82,7 @@ async function main(): Promise<void> {
             tier: seed.tier,
             iconPath: seed.iconPath,
             isArchboss: seed.isArchboss,
-            tlStats: tlStatsOf(seed.name),
+            tlStats: tlStatsOf(seed),
           },
         });
         if (seed.rarity !== null) {
@@ -91,7 +104,7 @@ async function main(): Promise<void> {
             tier: seed.tier,
             iconPath: seed.iconPath,
             isArchboss: seed.isArchboss,
-            tlStats: tlStatsOf(seed.name),
+            tlStats: tlStatsOf(seed),
             targetRoles: ['ALL'],
             defaultStartPrice: null,
           },
@@ -101,7 +114,7 @@ async function main(): Promise<void> {
             tier: seed.tier,
             iconPath: seed.iconPath,
             isArchboss: seed.isArchboss,
-            tlStats: tlStatsOf(seed.name),
+            tlStats: tlStatsOf(seed),
           },
         });
       }
@@ -111,10 +124,25 @@ async function main(): Promise<void> {
 
   const after = await prisma.item.count();
   console.log(
-    `seed-items: готово. Выгрузка=${all.length}, после дедупа=${items.length}, ` +
-      `повторов пропущено=${skippedDuplicates}, совпало с существующими=${matched.length} (обновлены по id), ` +
-      `создано=${after - before}, всего в справочнике=${after}`,
+    `seed-items: готово. Выгрузка=${all.length}, записей источника=${groups.length} ` +
+      `(сведено вариантов=${foldedVariants}), совпало с существующими=${matched.length} ` +
+      `(обновлены по id), создано=${after - before}, всего в справочнике=${after}` +
+      (duplicates.length > 0 ? `, пропущено записей с дублями=${duplicates.length}` : ''),
   );
+
+  if (duplicates.length > 0) {
+    const names = new Map(existing.map((row) => [row.id, row.name]));
+    console.error(
+      `seed-items: ДУБЛИ В СПРАВОЧНИКЕ (${duplicates.length}): под разными названиями ` +
+        'одной записи выгрузки стоит несколько предметов. Эти записи пропущены — ничего не ' +
+        'удалено и не изменено. Оставьте один предмет и повторите запуск:',
+    );
+    for (const { seed, existingIds } of duplicates) {
+      const rows = existingIds.map((id) => `«${names.get(id) ?? id}» (${id})`).join(', ');
+      console.error(`  - ${seed.gameId} «${seed.name}»: ${rows}`);
+    }
+    process.exitCode = 1;
+  }
 }
 
 main()
