@@ -573,13 +573,14 @@ test(
 );
 
 test(
-  'Глава выставляет лот со свойством и досрочно завершает его из карточки',
+  'Офицер выставляет лот со свойством, Глава досрочно завершает его из карточки',
   { tag: '@mobile' },
   async ({ context, page, isMobile, browserName }) => {
-    const itemName = `Клинок сумерек ${Date.now()}`;
+    const itemName = `Клинок сумерек ${randomUUID().slice(0, 6)}`;
     const property = 'Шанс критического удара';
-    await context.request.post('/api/auth/test-login', { data: { username: 'test-leader' } });
-    expect((await context.request.get('/api/auth/me')).ok()).toBe(true);
+    await context.request.post('/api/auth/test-login', { data: { username: 'test-officer' } });
+    const { user: officer } = await (await context.request.get('/api/auth/me')).json();
+    expect(officer.rank).toBe('OFFICER');
     const item = await context.request.post('/api/items', {
       data: { name: itemName, targetRoles: ['ALL'], defaultStartPrice: 100 },
     });
@@ -591,7 +592,18 @@ test(
       await page.getByRole('button', { name: 'Создать лот', exact: true }).click();
       const create = page.getByRole('dialog', { name: 'Новый лот из хранилища гильдии' });
       await create.getByLabel('Предмет из справочника').selectOption({ label: itemName });
+      await expect(create.getByLabel('Стартовая цена', { exact: true })).toHaveValue('100');
       await create.getByLabel('Свойство', { exact: true }).fill(property);
+      if (process.env.CAPTURE_SCREENSHOTS && browserName === 'chromium') {
+        const viewport = page.viewportSize();
+        if (isMobile && viewport) {
+          await page.setViewportSize({ width: viewport.width, height: viewport.height + 100 });
+        }
+        await page.screenshot({
+          path: `docs/screenshots/424-officer-lot-${isMobile ? 'mobile' : 'desktop'}.png`,
+        });
+        if (isMobile && viewport) await page.setViewportSize(viewport);
+      }
       const created = page.waitForResponse(
         (response) =>
           new URL(response.url()).pathname === '/api/auctions' &&
@@ -601,11 +613,17 @@ test(
       const response = await created;
       expect(response.ok()).toBe(true);
       lotId = (await response.json()).id;
+      const lot = page.getByRole('group', { name: `Лот ${itemName}`, exact: true });
+      await expect(lot).toBeVisible();
+      const forbidden = await context.request.post(`/api/auctions/${lotId}/close`, {
+        data: { comment: 'Проверка прав автора лота' },
+      });
+      expect(forbidden.status()).toBe(403);
 
-      await page
-        .getByRole('group', { name: `Лот ${itemName}`, exact: true })
-        .getByRole('button', { name: 'Открыть' })
-        .click();
+      await context.request.post('/api/auth/test-login', { data: { username: 'test-leader' } });
+      expect((await context.request.get('/api/auth/me')).ok()).toBe(true);
+      await page.reload();
+      await lot.getByRole('button', { name: 'Открыть' }).click();
       const details = page.getByRole('dialog', { name: `Лот: ${itemName}` });
       await expect(details.getByText(`Свойство: ${property}`)).toBeVisible();
       if (process.env.CAPTURE_SCREENSHOTS && browserName === 'chromium') {
@@ -633,6 +651,8 @@ test(
       ).toBeVisible();
     } finally {
       if (lotId) {
+        await context.request.post('/api/auth/test-login', { data: { username: 'test-leader' } });
+        await context.request.get('/api/auth/me');
         await context.request.post(`/api/auctions/${lotId}/cancel`, {
           data: { comment: 'Завершение браузерной проверки' },
         });
@@ -1360,8 +1380,10 @@ test(
       'aria-selected',
       'true',
     );
-    // Рядовому действие создания лота недоступно — его и нет среди пунктов.
+    // Рядовой не может открыть форму или вызвать её API напрямую.
     await expect(page.getByRole('button', { name: 'Создать лот' })).toHaveCount(0);
+    expect((await context.request.get('/api/auctions/lot-defaults/unknown')).status()).toBe(403);
+    expect((await context.request.post('/api/auctions', { data: {} })).status()).toBe(403);
     await fitsViewport(page, sections);
     await fitsViewport(page, statuses);
 
