@@ -44,6 +44,10 @@ export const ITEM_RARITIES = [
   'Легендарный',
 ] as const;
 
+export function isCatalogOnlyRarity(rarity: string | null): boolean {
+  return rarity === 'Обычный' || rarity === 'Необычный';
+}
+
 /**
  * Слоты предмета — подсказки для формы; в БД хранится строка. «Плащ» и
  * «Серьги» добавлены под импорт игрового каталога (seed-items.ts); у

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { TL_STAT_LABELS, formatTraitKey, formatTlStatValue, type ItemDetail } from '@dkp/shared';
 import { api } from '../../lib/api';
 
@@ -34,11 +34,14 @@ function loadDetail(itemId: string): Promise<ItemDetail> {
   if (cached) return Promise.resolve(cached);
   let inFlight = detailInFlight.get(itemId);
   if (!inFlight) {
-    inFlight = api<ItemDetail>(`/items/${itemId}`).then((detail) => {
-      detailCache.set(itemId, detail);
-      detailInFlight.delete(itemId);
-      return detail;
-    });
+    inFlight = api<ItemDetail>(`/items/${itemId}`)
+      .then((detail) => {
+        detailCache.set(itemId, detail);
+        return detail;
+      })
+      .finally(() => {
+        detailInFlight.delete(itemId);
+      });
     detailInFlight.set(itemId, inFlight);
   }
   return inFlight;
@@ -62,6 +65,9 @@ export function ItemTooltip({
 }) {
   const [detail, setDetail] = useState<ItemDetail | null>(() => detailCache.get(itemId) ?? null);
   const [open, setOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const trigger = useRef<HTMLSpanElement>(null);
+  const tooltip = useRef<HTMLSpanElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(
@@ -71,16 +77,41 @@ export function ItemTooltip({
     [],
   );
 
+  useLayoutEffect(() => {
+    const anchor = trigger.current;
+    const panel = tooltip.current;
+    if (!open || !anchor || !panel) return;
+
+    const position = () => {
+      const bounds = anchor.getBoundingClientRect();
+      const left = Math.max(8, Math.min(bounds.left, window.innerWidth - panel.offsetWidth - 8));
+      const below = bounds.bottom + 4;
+      const top =
+        below + panel.offsetHeight <= window.innerHeight - 8
+          ? below
+          : Math.max(8, bounds.top - panel.offsetHeight - 4);
+      panel.style.left = `${left}px`;
+      panel.style.top = `${top}px`;
+    };
+
+    position();
+    window.addEventListener('resize', position);
+    window.addEventListener('scroll', position, true);
+    return () => {
+      window.removeEventListener('resize', position);
+      window.removeEventListener('scroll', position, true);
+    };
+  }, [open, detail, failed]);
+
   const show = () => {
     if (timer.current) clearTimeout(timer.current);
     // Небольшая задержка, чтобы провод мышью по списку не сыпал запросами.
     timer.current = setTimeout(() => {
+      setFailed(false);
       setOpen(true);
       loadDetail(itemId)
         .then(setDetail)
-        .catch(() => {
-          /* ошибка загрузки — тултип остаётся пустым, без падения страницы */
-        });
+        .catch(() => setFailed(true));
     }, 150);
   };
 
@@ -91,11 +122,22 @@ export function ItemTooltip({
 
   return (
     <span
-      className={`relative inline-block ${className ?? ''}`}
+      ref={trigger}
+      className={`inline-block ${className ?? ''}`}
       onMouseEnter={show}
-      onMouseLeave={hide}
+      onMouseLeave={() => {
+        if (!trigger.current?.contains(document.activeElement)) hide();
+      }}
       onFocus={show}
       onBlur={hide}
+      onClick={show}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && open) {
+          event.preventDefault();
+          event.stopPropagation();
+          hide();
+        }
+      }}
     >
       <span
         tabIndex={0}
@@ -105,8 +147,9 @@ export function ItemTooltip({
       </span>
       {open && (
         <span
+          ref={tooltip}
           role="tooltip"
-          className="absolute left-0 top-full z-50 mt-1 flex w-72 flex-col gap-2 rounded-xl border border-line-subtle bg-surface-elevated p-3 text-left text-xs text-primary shadow-glow-purple"
+          className="pointer-events-none fixed z-50 flex max-h-[calc(100dvh-1rem)] w-72 max-w-[calc(100vw-1rem)] flex-col gap-2 overflow-hidden rounded-xl border border-line-subtle bg-surface-elevated p-3 text-left text-xs text-primary shadow-glow-purple"
         >
           {detail ? (
             <>
@@ -210,7 +253,9 @@ export function ItemTooltip({
               )}
             </>
           ) : (
-            <span className="text-secondary">Загрузка предмета…</span>
+            <span className="text-secondary">
+              {failed ? 'Не удалось загрузить предмет' : 'Загрузка предмета…'}
+            </span>
           )}
         </span>
       )}

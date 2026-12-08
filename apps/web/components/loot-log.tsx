@@ -15,6 +15,7 @@ import {
   Card,
   ErrorText,
   Field,
+  ItemTooltip,
   LoadError,
   Muted,
   Pagination,
@@ -206,7 +207,7 @@ function LootRow({ row }: { row: LootLogRow }) {
     <tr>
       <Table.Td className="whitespace-nowrap">{formatDateTime(lootHandoffAt(row))}</Table.Td>
       <Table.Td className="font-medium">
-        {row.itemName}
+        <ItemTooltip itemId={row.itemId}>{row.itemName}</ItemTooltip>
         {row.rarity && (
           <>
             {' '}

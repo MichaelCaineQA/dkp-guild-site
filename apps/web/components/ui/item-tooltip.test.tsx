@@ -89,4 +89,26 @@ describe('ItemTooltip: тултип предмета при наведении',
     );
     expect(screen.queryByText('Сила атаки')).toBeNull();
   });
+
+  it('после ошибки повторное наведение снова загружает карточку', async () => {
+    vi.mocked(api).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(DETAIL);
+    render(<ItemTooltip itemId="i-1">Дуга энтропии Каланты</ItemTooltip>);
+    const trigger = screen.getByText('Дуга энтропии Каланты');
+
+    fireEvent.mouseEnter(trigger);
+    await screen.findByText('Не удалось загрузить предмет');
+    fireEvent.mouseLeave(trigger);
+    fireEvent.mouseEnter(trigger);
+
+    expect(await screen.findByText('Сила атаки')).toBeTruthy();
+  });
+
+  it('показывает характеристики после нажатия на название', async () => {
+    vi.mocked(api).mockResolvedValue(DETAIL);
+    render(<ItemTooltip itemId="i-1">Дуга энтропии Каланты</ItemTooltip>);
+
+    fireEvent.click(screen.getByText('Дуга энтропии Каланты'));
+
+    expect(await screen.findByText('Сила атаки')).toBeTruthy();
+  });
 });

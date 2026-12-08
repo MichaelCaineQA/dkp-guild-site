@@ -46,10 +46,10 @@ async function main(): Promise<void> {
   const stats = new Map(items.map((item) => [item.name, tlItemStatsFromSeed(item)]));
 
   const existing = await prisma.item.findMany({
-    select: { id: true, name: true, rarity: true, slot: true },
+    select: { id: true, name: true },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
   const { matched, unmatched } = matchTlSeedItems(items, existing);
-  const existingById = new Map(existing.map((row) => [row.id, row]));
 
   const before = await prisma.item.count();
 
@@ -62,13 +62,9 @@ async function main(): Promise<void> {
         JSON.parse(JSON.stringify(stats.get(name))) as Prisma.InputJsonValue;
 
       for (const { seed, existingId } of matched) {
-        const current = existingById.get(existingId)!;
         await tx.item.update({
           where: { id: existingId },
           data: {
-            // Редкость офицера не перезаписывается (прокачанное качество),
-            // пустая — заполняется из игры.
-            rarity: current.rarity ?? seed.rarity,
             slot: seed.slot,
             tier: seed.tier,
             iconPath: seed.iconPath,
@@ -76,6 +72,13 @@ async function main(): Promise<void> {
             tlStats: tlStatsOf(seed.name),
           },
         });
+        if (seed.rarity !== null) {
+          // Заполняем только пустое поле, включая случай параллельной правки офицера.
+          await tx.item.updateMany({
+            where: { id: existingId, rarity: null },
+            data: { rarity: seed.rarity },
+          });
+        }
       }
 
       for (const seed of unmatched) {

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import {
   createStandaloneLotSchema,
   ITEM_RARITIES,
+  isCatalogOnlyRarity,
   ITEM_SLOTS,
   ITEM_TARGET_ROLES,
   ITEM_TARGET_ROLE_LABELS,
@@ -59,7 +60,7 @@ export function CreateLotDialog({
     api<ItemOption[]>('/items/options')
       .then((loaded) =>
         setItems((current) => [
-          ...loaded,
+          ...loaded.filter((item) => !isCatalogOnlyRarity(item.rarity)),
           ...current.filter((item) => !loaded.some((entry) => entry.id === item.id)),
         ]),
       )
@@ -170,7 +171,7 @@ export function CreateLotDialog({
                 onChange={(e) => setRarity(e.target.value)}
               >
                 <option value="">не указана</option>
-                {ITEM_RARITIES.map((value) => (
+                {ITEM_RARITIES.filter((value) => !isCatalogOnlyRarity(value)).map((value) => (
                   <option key={value} value={value}>
                     {value}
                   </option>

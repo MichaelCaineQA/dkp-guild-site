@@ -81,6 +81,13 @@ describe('tl-items: импорт игрового каталога (seed-items)'
     it('пустой список даёт пустой результат', () => {
       expect(dedupeTlItems([])).toEqual([]);
     });
+
+    it('названия в разном регистре, с ё и лишними пробелами совпадают даже на равном тире', () => {
+      const first = row('Сфера Чёрной Наковальни', 'T2');
+      const duplicate = row('сфера  черной наковальни', 'T2');
+
+      expect(dedupeTlItems([first, duplicate])).toEqual([first]);
+    });
   });
 
   describe('tlItemStatsFromSeed', () => {

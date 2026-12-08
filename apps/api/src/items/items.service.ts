@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  isCatalogOnlyRarity,
   itemInputSchema,
   itemRemoveInputSchema,
   itemsQuerySchema,
@@ -158,6 +159,9 @@ export class ItemsService {
 
   async create(rawInput: unknown, actor: ItemsActor): Promise<ItemRow> {
     const input = this.parseInput(itemInputSchema, rawInput);
+    if (isCatalogOnlyRarity(input.rarity)) {
+      throw new BadRequestException('Эта редкость доступна только при импорте каталога');
+    }
     await this.ensureNameFree(this.db, input.name, null);
     const created = await this.db.item.create({ data: input });
     await this.audit(this.db, actor, 'ITEM_CREATE', created.id, `Создан предмет «${input.name}»`);
@@ -170,6 +174,9 @@ export class ItemsService {
       this.db,
       async (tx) => {
         const existing = await this.mustExist(tx, id);
+        if (input.rarity !== existing.rarity && isCatalogOnlyRarity(input.rarity)) {
+          throw new BadRequestException('Эта редкость доступна только при импорте каталога');
+        }
         await this.ensureNameFree(tx, input.name, id);
         const updated = await tx.item.update({
           where: { id },

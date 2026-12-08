@@ -733,6 +733,7 @@ export const schemas: Record<string, SchemaObject> = {
   LootLogRow: object({
     awardId: str,
     lotId: str,
+    itemId: str,
     itemName: str,
     rarity: nullable(str),
     winnerId: str,

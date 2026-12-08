@@ -18,6 +18,7 @@ const items = [{ id: 'i-1', name: 'Клинок зари' }];
 const row = (over: Record<string, unknown> = {}) => ({
   awardId: 'w-1',
   lotId: 'a-1',
+  itemId: 'i-1',
   itemName: 'Клинок зари',
   rarity: 'эпический',
   winnerId: 'm-1',
@@ -36,6 +37,7 @@ beforeEach(() => {
     if (path === '/members') return members;
     if (path === '/events') return events;
     if (path === '/items/options') return items;
+    if (path === '/items/i-1') return { name: 'Клинок зари', rarity: 'Редкий', slot: 'Оружие' };
     return { entries: [row()], total: 1 };
   });
 });
@@ -73,6 +75,17 @@ it('выдача лота вне ивента помечается «Храни�
   render(<LootLog />);
   expect(await screen.findByText('Хранилище гильдии')).toBeDefined();
   expect(screen.queryByRole('cell', { name: 'Осада' })).toBeNull();
+});
+
+it('показывает карточку предмета из строки лут-лога', async () => {
+  render(<LootLog />);
+  const cell = await screen.findByRole('cell', { name: /Клинок зари/ });
+
+  fireEvent.mouseEnter(within(cell).getByText('Клинок зари'));
+
+  expect(
+    await within(await screen.findByRole('tooltip')).findByText('Редкий · Оружие'),
+  ).toBeTruthy();
 });
 
 it('фильтр по игроку уходит в запрос, сброс возвращает все', async () => {

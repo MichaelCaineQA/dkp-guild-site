@@ -206,6 +206,19 @@ describe('LootService (issue #93)', () => {
     expect(audit).toHaveLength(0);
   });
 
+  it('обычный предмет уже заведённого дропа нельзя выставить на аукцион ивента', async () => {
+    const { db } = makeDb({
+      items: [{ ...ITEM, rarity: 'Обычный' }],
+      drops: [
+        { id: 'd-1', eventId: 'e-1', itemId: ITEM.id, createdAt: new Date('2026-11-09T18:00:00Z') },
+      ],
+    });
+
+    await expect(
+      new LootService(db).createLot('e-1', 'd-1', LIVE_INPUT, RL, 'MEMBER'),
+    ).rejects.toThrow('Предмет этой редкости нельзя выставить на аукцион');
+  });
+
   it('создаёт живую раздачу: endsAt пуст до первой ставки, тайм-аут и снимки зафиксированы', async () => {
     const { db, auctions, audit } = makeDb({
       drops: [{ id: 'd-1', eventId: 'e-1', itemId: 'i-1', createdAt: new Date() }],

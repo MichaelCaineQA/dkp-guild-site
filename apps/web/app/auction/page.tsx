@@ -9,6 +9,7 @@ import {
   can,
   canDecideLotOutcome,
   formatTargetRoles,
+  isCatalogOnlyRarity,
   type CombatRole,
   type ItemRow,
   type PlayerProfile,
@@ -429,15 +430,16 @@ export default function AuctionPage() {
                 onChange={(e) => setForm({ ...form, rarity: e.target.value })}
               >
                 <option value="">не указана</option>
-                {ITEM_RARITIES.map((rarity) => (
+                {ITEM_RARITIES.filter((rarity) => !isCatalogOnlyRarity(rarity)).map((rarity) => (
                   <option key={rarity} value={rarity}>
                     {rarity}
                   </option>
                 ))}
-                {/* Значение, записанное до смены словаря (#208), — чтобы не потерялось */}
-                {form.rarity && !ITEM_RARITIES.includes(form.rarity as never) && (
-                  <option value={form.rarity}>{form.rarity}</option>
-                )}
+                {form.rarity &&
+                  (isCatalogOnlyRarity(form.rarity) ||
+                    !ITEM_RARITIES.includes(form.rarity as never)) && (
+                    <option value={form.rarity}>{form.rarity}</option>
+                  )}
               </Select>
             </Field>
             <Field label="Архибосс">

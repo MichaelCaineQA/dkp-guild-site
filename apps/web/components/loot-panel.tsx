@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   createLotSchema,
   formatTargetRoles,
+  isCatalogOnlyRarity,
   LOT_STATUS_LABELS,
   type ItemOption,
   type LootDropRow,
@@ -96,7 +97,7 @@ export function LootPanel({
         api<ItemOption[]>('/items/options'),
       ]);
       setDrops(lootRows);
-      setItems(itemRows);
+      setItems(itemRows.filter((item) => !isCatalogOnlyRarity(item.rarity)));
       setError(null);
     } catch {
       setError('Не удалось загрузить дроп и лоты');

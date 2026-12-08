@@ -89,18 +89,19 @@ export function isTlArchboss(slot: string | null, name: string): boolean {
 const TIER_ORDER: Record<string, number> = { T1: 1, T2: 2, T3: 3 };
 
 /**
- * Дедуп выгрузки по названию (в справочнике имя уникально): из повторов
- * остаётся версия с высшим тиром (T3 > T2 > T1), при равных — первая.
+ * Выгрузка и справочник используют одинаковую нормализацию названия.
+ * Из повторов остаётся версия с высшим тиром, при равных — первая.
  */
 export function dedupeTlItems<T extends { name: string; tier: string | null }>(
   items: readonly T[],
 ): T[] {
   const byName = new Map<string, T>();
   for (const item of items) {
-    const prev = byName.get(item.name);
+    const key = normalizeTlName(item.name);
+    const prev = byName.get(key);
     const rank = TIER_ORDER[item.tier ?? ''] ?? 0;
     const prevRank = prev ? (TIER_ORDER[prev.tier ?? ''] ?? 0) : -1;
-    if (!prev || rank > prevRank) byName.set(item.name, item);
+    if (!prev || rank > prevRank) byName.set(key, item);
   }
   return [...byName.values()];
 }
