@@ -267,6 +267,26 @@ describe('AuctionLots: список (issue #98)', () => {
     );
   });
 
+  it('после принятой ставки обновляет время окончания в списке', async () => {
+    let listing = row({ firstBidAt: null, endsAt: null });
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path === '/auctions/a-1/bids') {
+        listing = row({
+          firstBidAt: '2026-11-10T18:00:00.000Z',
+          endsAt: '2026-11-10T18:01:30.000Z',
+        });
+        return { endsAt: listing.endsAt };
+      }
+      return page([listing]);
+    });
+    render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Открыть' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Сделать ставку' }));
+
+    expect(await screen.findByText(/Кому нужна: ДД · до /)).toBeDefined();
+  });
+
   it('до среза закрытого лота показывает загрузку результата', async () => {
     vi.mocked(api).mockResolvedValue(page([row({ status: 'CLOSED' })]));
     render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" />);
@@ -537,7 +557,7 @@ describe('AuctionLots: перезапуск и отмена из карточк�
     expect((dialog.getByLabelText('Причина (попадёт в аудит)') as HTMLInputElement).value).toBe(
       'причина',
     );
-    expect(listLoads).toBe(loadsBefore + 1);
+    await waitFor(() => expect(listLoads).toBe(loadsBefore + 1));
     expect(live.rejoin).toHaveBeenCalled();
   });
 });

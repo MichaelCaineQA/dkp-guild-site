@@ -330,11 +330,11 @@ function LotModal({
   row: AuctionListRow;
   viewerMemberId: string | null;
   viewerRole: CombatRole | null;
-  /** Глава/Админ: «Начать заново» и «Отменить лот» для действующего лота (#386). */
+  /** Только Глава и Админ управляют исходом торгов. */
   canDecideLot: boolean;
   /** Глава/Админ/Офицер: «Отметить выдачу» у лота в ожидании выдачи (#388). */
   canConfirmHandoff: boolean;
-  /** Ручное действие изменило лот — список перечитывает родитель. */
+  /** Изменился лот — список перечитывает родитель. */
   onChanged: () => void;
   onClose: () => void;
 }) {
@@ -569,6 +569,7 @@ function LotModal({
             targetRoles={row.targetRoles}
             topAmount={bids && bids.length > 0 ? bids[bids.length - 1]!.amount : null}
             viewerRole={viewerRole}
+            onPlaced={onChanged}
           />
         )}
         {status === 'OPEN' && !viewerMemberId && (
@@ -678,6 +679,7 @@ function BidForm({
   targetRoles,
   topAmount,
   viewerRole,
+  onPlaced,
 }: {
   lotId: string;
   startPrice: number;
@@ -689,6 +691,7 @@ function BidForm({
   /** Ведущая сумма живой ставки — минимум растёт realtime. */
   topAmount: number | null;
   viewerRole: CombatRole | null;
+  onPlaced: () => void;
 }) {
   const min = minBidAmount({ startPrice, step }, topAmount);
   const [amount, setAmount] = useState(String(min));
@@ -720,6 +723,7 @@ function BidForm({
         body: JSON.stringify({ amount: parsed }),
       });
       setPlaced(true); // подтверждение видно, пока сокет не обновит историю
+      onPlaced();
     } catch (error) {
       setFormError(
         (error as { status?: number }).status === 429
