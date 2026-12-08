@@ -21,6 +21,7 @@ import {
   createEventApiSchema,
   createEventSeriesSchema,
   eventsQuerySchema,
+  formatSeriesAnnouncementRule,
   generateSeriesEvents,
   updateEventSchema,
   eventScopeSchema,
@@ -660,6 +661,7 @@ export class EventsService {
         tx as unknown as Prisma.TransactionClient,
         `series:${seriesId}`,
         rows.filter((row) => row.startsAt > new Date()).map((row) => row.id),
+        formatSeriesAnnouncementRule(input),
       );
       return { seriesId, created: result.count };
     });

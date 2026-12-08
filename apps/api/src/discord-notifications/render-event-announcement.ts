@@ -6,7 +6,7 @@ const escapeText = (text: string) =>
 /** Lock candidates before rendering so a committed cancellation or move is respected. */
 export async function renderEventAnnouncement(
   tx: Prisma.TransactionClient,
-  item: { guildId: string | null; channelId: string; eventIds: string[] },
+  item: { guildId: string | null; channelId: string; eventIds: string[]; content: string },
 ): Promise<{ content: string | null; remaining: string[] }> {
   await tx.$queryRaw`SELECT key FROM "Setting" WHERE key = 'discord.channels' FOR SHARE`;
   const setting = await tx.setting.findUnique({ where: { key: 'discord.channels' } });
@@ -28,7 +28,9 @@ export async function renderEventAnnouncement(
   ) {
     return { content: null, remaining: [] };
   }
-  const candidates = item.eventIds.slice(0, 25);
+  // Новые серии публикуются один раз. Старые записи очереди продолжают отправляться по частям.
+  const seriesRule = item.content;
+  const candidates = seriesRule ? item.eventIds : item.eventIds.slice(0, 25);
   if (!candidates.length) return { content: null, remaining: [] };
   await tx.$queryRaw`SELECT id FROM "Event" WHERE id IN (${Prisma.join([...candidates].sort())}) ORDER BY id FOR UPDATE`;
   const events = await tx.event.findMany({
@@ -43,7 +45,12 @@ export async function renderEventAnnouncement(
       pack: { select: { name: true } },
     },
   });
-  const byId = new Map(events.map((event) => [event.id, event]));
+  const now = new Date();
+  const byId = new Map(
+    events
+      .filter((event) => event.status === 'PLANNED' && event.startsAt > now)
+      .map((event) => [event.id, event]),
+  );
   const url = new URL('/schedule', process.env.WEB_URL ?? 'http://localhost:3000').toString();
   const header = `Анонсы ивентов\nРасписание: ${url}\n`;
   let content = header;
@@ -51,7 +58,7 @@ export async function renderEventAnnouncement(
   let included = 0;
   for (const id of candidates) {
     const event = byId.get(id);
-    if (!event || event.status !== 'PLANNED' || event.startsAt <= new Date()) {
+    if (!event) {
       consumed++;
       continue;
     }
@@ -61,6 +68,12 @@ export async function renderEventAnnouncement(
         : event.scope === 'PACK'
           ? `Пак ${event.pack?.name ?? ''}`
           : 'Вся гильдия';
+    if (seriesRule) {
+      return {
+        content: `Создан повторяющийся ивент «${escapeText(event.name)}»\n${seriesRule}\n${escapeText(scope)}\nРасписание: ${url}`,
+        remaining: [],
+      };
+    }
     const line = `<t:${Math.floor(event.startsAt.getTime() / 1000)}:F> — ${escapeText(event.name)} — ${escapeText(scope)}\n`;
     if (content.length + line.length > 1900 && included) break;
     content += line;
