@@ -28,7 +28,7 @@ export const PERMISSIONS = [
   'dkp.grant', // ручное начисление ДКП вне ивента — Глава/Админ (решение 22)
   'items.manage', // справочник предметов
   'auction.bid', // ставки на аукционе
-  'auctions.create', // лот вне ивента («хранилище гильдии») — Глава/Админ
+  'auctions.create', // создание лота из хранилища гильдии
   'auctions.confirm_handoff', // подтверждение фактической передачи предмета лота — Глава/Админ/Офицер (#388)
   'profile.view', // профили и статистика
   'profile.edit_own', // свой профиль: роль, прайм-тайм, GS-скрины
@@ -56,7 +56,7 @@ const MIN_RANK: Record<Permission, Rank> = {
   'dkp.grant': 'GUILD_LEADER',
   'items.manage': 'OFFICER',
   'auction.bid': 'MEMBER',
-  'auctions.create': 'GUILD_LEADER',
+  'auctions.create': 'OFFICER',
   'auctions.confirm_handoff': 'OFFICER',
   'profile.view': 'MEMBER',
   'profile.edit_own': 'MEMBER',

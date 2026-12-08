@@ -139,7 +139,7 @@ export function AuctionLots({
 }: {
   viewerMemberId: string | null;
   viewerRole: CombatRole | null;
-  /** Глава/Админ: кнопка «Создать лот» — лот без ивента (#137). */
+  /** Право auctions.create открывает форму лота из хранилища гильдии. */
   canCreateLot?: boolean;
   /** Глава/Админ: «Начать заново» и «Отменить лот» в карточке действующего лота (#386). */
   canDecideLot?: boolean;

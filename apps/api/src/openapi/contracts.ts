@@ -257,13 +257,13 @@ export const contracts: Record<string, Contract> = {
       'Публичная история фактических выдач (план 2.4/2.9): предмет, получатель, событие и фактическая стоимость из append-only журнала ДКП. Отменённые лоты и лоты без выдачи не представлены; фильтры memberId/eventId/itemId работают по одному и в сочетании через И. eventId/eventName/eventStartsAt = null — лот вне ивента, «хранилище гильдии» (#137); фильтр по eventId такие строки не находит, по itemId — находит. lotStatus и handedOffAt (#388) отличают выданный предмет от ожидающего выдачи; у выдач до появления отметки время передачи неизвестно. GS и скриншоты не возвращаются.',
   }),
   Auctions_lotDefaults: c('Начальные значения лота вне ивента', 'LotDefaults', {
-    access: leader,
+    access: officer,
     errors: [404],
     description:
       'Дефолты формы создания лота «хранилища гильдии» (#137): стартовая цена — рекомендованная цена справочника (иначе 0), остальное — из настроек аукциона (план 6, п. 1).',
   }),
   Auctions_createLot: c('Создать лот вне ивента — «хранилище гильдии»', 'AuctionLot', {
-    access: leader,
+    access: officer,
     body: 'CreateStandaloneLot',
     errors: [400, 403, 404],
     description:

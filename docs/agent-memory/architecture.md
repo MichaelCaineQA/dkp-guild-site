@@ -389,7 +389,7 @@
   виджет дашборда «Мой аукцион»
   (`myNearestBidLot`, ближайший лот среди ставок). Лот вне ивента
   «хранилище гильдии» (#137, план 2.4): `POST /auctions` +
-  `GET /auctions/lot-defaults/:itemId` (право `auctions.create`, Глава/Админ)
+  `GET /auctions/lot-defaults/:itemId` (право `auctions.create` у Главы, Админа и Офицера, #424)
   — создаёт `LootDrop` с `eventId=null` и лот с обычными снапшотами/таймерами;
   чтение настроек аукциона — общий `readAuctionSettings` в
   `apps/api/src/settings/auction-settings.ts` (его же использует loot).
