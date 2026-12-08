@@ -8,6 +8,7 @@ import {
   can,
   canManageKp,
   canMoveOrgMember,
+  canUnassignOrgMember,
   formatWeapons,
   type SessionUser,
 } from '@dkp/shared';
@@ -49,6 +50,7 @@ type Member = {
   screenshotIds?: string[];
 };
 type RosterResponse = { groups: Group[]; members: Member[] };
+const UNASSIGNED = 'unassigned';
 type Dialog =
   | 'create-kp'
   | 'edit-kp'
@@ -66,6 +68,8 @@ export function TransferMemberModal({
   groups,
   currentKpId,
   currentPackId,
+  canUnassign,
+  startUnassigned,
   onClose,
   onTransferred,
 }: {
@@ -74,67 +78,88 @@ export function TransferMemberModal({
   groups: Group[];
   currentKpId?: string;
   currentPackId?: string;
+  canUnassign: boolean;
+  startUnassigned: boolean;
   onClose: () => void;
   onTransferred: () => void;
 }) {
-  const [kpId, setKpId] = useState(currentKpId ?? (groups.length === 1 ? groups[0]!.id : ''));
+  const [kpId, setKpId] = useState(
+    startUnassigned || groups.length === 0
+      ? UNASSIGNED
+      : (currentKpId ?? (groups.length === 1 ? groups[0]!.id : '')),
+  );
   const [packId, setPackId] = useState(currentPackId ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const unassign = kpId === UNASSIGNED;
   return (
     <Modal title="Переместить участника" onClose={onClose}>
       <div className="space-y-4">
         <p>{memberName}</p>
-        <Field label="КП">
-          <Select
-            className="pr-8"
-            value={kpId}
-            onChange={(event) => {
-              setKpId(event.target.value);
-              setPackId('');
-            }}
-          >
-            <option value="">Выберите КП</option>
-            {groups.map((group) => (
-              <option key={group.id} value={group.id}>
-                {group.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Пак">
-          <Select
-            className="pr-8"
-            value={packId}
-            onChange={(event) => setPackId(event.target.value)}
-          >
-            <option value="">Без пака</option>
-            {groups
-              .filter((group) => group.id === kpId)
-              .flatMap((group) =>
-                group.packs.map((pack) => (
-                  <option key={pack.id} value={pack.id}>
-                    {pack.name}
-                  </option>
-                )),
-              )}
-          </Select>
-        </Field>
+        {groups.length > 0 && (
+          <Field label="КП">
+            <Select
+              className="pr-8"
+              value={kpId}
+              onChange={(event) => {
+                setKpId(event.target.value);
+                setPackId('');
+              }}
+            >
+              <option value="">Выберите КП</option>
+              {canUnassign && <option value={UNASSIGNED}>Без КП и пака</option>}
+              {groups.map((group) => (
+                <option key={group.id} value={group.id}>
+                  {group.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        {unassign ? (
+          <Muted>Игрок останется без КП и пака.</Muted>
+        ) : (
+          <Field label="Пак">
+            <Select
+              className="pr-8"
+              value={packId}
+              onChange={(event) => setPackId(event.target.value)}
+            >
+              <option value="">Без пака</option>
+              {groups
+                .filter((group) => group.id === kpId)
+                .flatMap((group) =>
+                  group.packs.map((pack) => (
+                    <option key={pack.id} value={pack.id}>
+                      {pack.name}
+                    </option>
+                  )),
+                )}
+            </Select>
+          </Field>
+        )}
         {error && <ErrorText>Не удалось переместить участника</ErrorText>}
         <Button
-          disabled={busy || !kpId || (kpId === currentKpId && packId === (currentPackId ?? ''))}
+          variant={unassign ? 'danger' : 'primary'}
+          disabled={
+            busy ||
+            (unassign
+              ? !canUnassign
+              : !kpId || (kpId === currentKpId && packId === (currentPackId ?? '')))
+          }
           onClick={() => {
             setBusy(true);
+            setError(false);
             api(`/org/members/${encodeURIComponent(memberId)}/transfer`, {
               method: 'POST',
-              body: JSON.stringify(packId ? { packId } : { kpId }),
+              body: JSON.stringify(unassign ? { unassign: true } : packId ? { packId } : { kpId }),
             })
               .then(onTransferred)
               .catch(() => setError(true))
               .finally(() => setBusy(false));
           }}
         >
-          Принять
+          {unassign ? 'Исключить из состава КП' : 'Принять'}
         </Button>
       </div>
     </Modal>
@@ -234,6 +259,9 @@ export function RosterGroups({ user, mode }: { user: SessionUser; mode: 'kp' | '
   const candidateOptions = members;
   const targetPacks = data?.groups.flatMap((group) => group.packs) ?? [];
   const targetPack = targetPacks.find((pack) => pack.id === transferPackId);
+  const canTransferMember = can(user, 'org.move_member');
+  const canUnassignMember = canUnassignOrgMember(user, selectedGroupKp ?? null);
+  const unassignMember = transferPackId === UNASSIGNED;
 
   async function submit(path: string, body: unknown, nextSelection = selectedId, method = 'POST') {
     setBusy(true);
@@ -320,8 +348,16 @@ export function RosterGroups({ user, mode }: { user: SessionUser; mode: 'kp' | '
               Создать пак
             </Button>
           )}
-          {selectedId && can(user, 'org.move_member') && (
-            <Button onClick={() => setDialog('transfer')}>Переместить участника</Button>
+          {selectedGroupKp && (canTransferMember || canUnassignMember) && (
+            <Button
+              onClick={() => {
+                setTransferMemberId('');
+                setTransferPackId(canTransferMember ? '' : UNASSIGNED);
+                setDialog('transfer');
+              }}
+            >
+              Переместить участника
+            </Button>
           )}
           {selectedId && (mode === 'kp' ? isGuildManager : canManageSelectedPack) && (
             <Button
@@ -673,19 +709,23 @@ export function RosterGroups({ user, mode }: { user: SessionUser; mode: 'kp' | '
                     ))}
                   </Select>
                 </Field>
-                <Field label="Новая КП и пак">
-                  <Select
-                    value={transferPackId}
-                    onChange={(event) => setTransferPackId(event.target.value)}
-                  >
-                    <option value="">Выберите пак</option>
-                    {targetPacks.map((pack) => (
-                      <option key={pack.id} value={pack.id}>
-                        {data?.groups.find((group) => group.id === pack.kpId)?.name} · {pack.name}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
+                {canTransferMember && (
+                  <Field label="Новый состав">
+                    <Select
+                      value={transferPackId}
+                      onChange={(event) => setTransferPackId(event.target.value)}
+                    >
+                      <option value="">Выберите пак</option>
+                      {canUnassignMember && <option value={UNASSIGNED}>Без КП и пака</option>}
+                      {targetPacks.map((pack) => (
+                        <option key={pack.id} value={pack.id}>
+                          {data?.groups.find((group) => group.id === pack.kpId)?.name} · {pack.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                )}
+                {unassignMember && <Muted>Игрок останется без КП и пака.</Muted>}
                 {targetPack && (
                   <Muted>
                     Новый состав: {data?.groups.find((group) => group.id === targetPack.kpId)?.name}{' '}
@@ -693,14 +733,21 @@ export function RosterGroups({ user, mode }: { user: SessionUser; mode: 'kp' | '
                   </Muted>
                 )}
                 <Button
-                  disabled={busy || !transferMemberId || !transferPackId}
+                  variant={unassignMember ? 'danger' : 'primary'}
+                  disabled={
+                    busy ||
+                    !transferMemberId ||
+                    !transferPackId ||
+                    (unassignMember ? !canUnassignMember : !canTransferMember)
+                  }
                   onClick={() =>
-                    void submit(`/org/members/${encodeURIComponent(transferMemberId)}/transfer`, {
-                      packId: transferPackId,
-                    })
+                    void submit(
+                      `/org/members/${encodeURIComponent(transferMemberId)}/transfer`,
+                      unassignMember ? { unassign: true } : { packId: transferPackId },
+                    )
                   }
                 >
-                  Принять
+                  {unassignMember ? 'Исключить из состава КП' : 'Принять'}
                 </Button>
               </>
             )}

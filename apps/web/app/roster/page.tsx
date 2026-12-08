@@ -9,6 +9,7 @@ import {
   RANK_LABELS,
   can,
   canMoveOrgMember,
+  canUnassignOrgMember,
   WEAPONS,
   WEAPON_LABELS,
   formatWeapons,
@@ -76,7 +77,7 @@ export default function RosterPage() {
   const [orgMembers, setOrgMembers] = useState<OrgMember[]>([]);
   const [kpFilter, setKpFilter] = useState('');
   const [packFilter, setPackFilter] = useState('');
-  const [transfer, setTransfer] = useState<RosterRow | null>(null);
+  const [transfer, setTransfer] = useState<{ row: RosterRow; unassign: boolean } | null>(null);
   const [draggedMember, setDraggedMember] = useState<RosterRow | null>(null);
   const [moving, setMoving] = useState(false);
   const [orgRevision, setOrgRevision] = useState(0);
@@ -257,6 +258,12 @@ export default function RosterPage() {
     return groups.filter((group) => canMoveOrgMember(user, group, source));
   }
 
+  function canUnassignMember(member: OrgMember | undefined) {
+    const kpId = memberKp(member)?.id;
+    const sourceKp = groups.find((group) => group.id === kpId);
+    return !!user && !!sourceKp && canUnassignOrgMember(user, sourceKp);
+  }
+
   async function dropMember(body: { kpId: string } | { packId: string }) {
     if (!draggedMember || moving) return;
     const memberId = draggedMember.id;
@@ -277,7 +284,7 @@ export default function RosterPage() {
   }
 
   const draggedOrgMember = orgMembers.find((item) => item.id === draggedMember?.id);
-  const transferMember = orgMembers.find((item) => item.id === transfer?.id);
+  const transferMember = orgMembers.find((item) => item.id === transfer?.row.id);
   const showActions =
     canManage ||
     can(user, 'org.move_member') ||
@@ -439,7 +446,7 @@ export default function RosterPage() {
           <tbody>
             {page.rows.map((row) => {
               const orgMember = orgMembers.find((item) => item.id === row.id);
-              const canTransfer = transferGroups(row.id).length > 0;
+              const canTransfer = transferGroups(row.id).length > 0 || canUnassignMember(orgMember);
               return (
                 <Table.Row
                   key={row.id}
@@ -519,7 +526,7 @@ export default function RosterPage() {
                             aria-label={`Переместить участника ${row.nickname}`}
                             onClick={(event) => {
                               event.stopPropagation();
-                              setTransfer(row);
+                              setTransfer({ row, unassign: false });
                             }}
                           >
                             Переместить
@@ -550,6 +557,18 @@ export default function RosterPage() {
       {draggedMember && (
         <Card className="fixed inset-x-4 bottom-4 z-40 mx-auto max-h-[40vh] max-w-4xl space-y-3 overflow-auto">
           <p>Куда переместить {draggedMember.nickname}</p>
+          {canUnassignMember(draggedOrgMember) && (
+            <Button
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault();
+                setTransfer({ row: draggedMember, unassign: true });
+                setDraggedMember(null);
+              }}
+            >
+              Без КП и пака
+            </Button>
+          )}
           {transferGroups(draggedMember.id).map((group) => (
             <div key={group.id} className="flex flex-wrap gap-2">
               <Button
@@ -584,11 +603,13 @@ export default function RosterPage() {
 
       {transfer && (
         <TransferMemberModal
-          memberId={transfer.id}
-          memberName={transfer.nickname}
-          groups={transferGroups(transfer.id)}
+          memberId={transfer.row.id}
+          memberName={transfer.row.nickname}
+          groups={transferGroups(transfer.row.id)}
           currentKpId={memberKp(transferMember)?.id}
           currentPackId={transferMember?.pack?.id}
+          canUnassign={canUnassignMember(transferMember)}
+          startUnassigned={transfer.unassign}
           onClose={() => setTransfer(null)}
           onTransferred={() => {
             setTransfer(null);

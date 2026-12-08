@@ -5,6 +5,7 @@ export async function enqueueEventAnnouncement(
   tx: Prisma.TransactionClient,
   key: string,
   eventIds: string[],
+  seriesRule = '',
 ): Promise<void> {
   const guildId = process.env.DISCORD_GUILD_ID;
   if (!process.env.DISCORD_BOT_TOKEN || !guildId || !/^\d+$/.test(guildId) || !eventIds.length)
@@ -24,7 +25,14 @@ export async function enqueueEventAnnouncement(
   if (typeof channelId !== 'string' || !/^\d+$/.test(channelId)) return;
   await tx.discordNotification.upsert({
     where: { id: key },
-    create: { id: key, guildId, channelId, content: '', kind: 'EVENT_ANNOUNCEMENT', eventIds },
+    create: {
+      id: key,
+      guildId,
+      channelId,
+      content: seriesRule,
+      kind: 'EVENT_ANNOUNCEMENT',
+      eventIds,
+    },
     update: {},
   });
 }

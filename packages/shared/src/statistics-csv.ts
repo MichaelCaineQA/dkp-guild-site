@@ -29,6 +29,7 @@ const CHECKIN_CSV: Record<string, string> = {
   PASSED: 'Принята',
   FAILED: 'Ошибка',
   EXPIRED: 'Не успел',
+  REVOKED: 'Отметка снята',
   MANUAL: 'Ручная отметка',
 };
 const DKP_TYPE_CSV: Record<string, string> = {

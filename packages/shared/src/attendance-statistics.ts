@@ -106,13 +106,10 @@ export function attendanceStatisticsResult(input: {
   checkinStart: string | null;
   checkinEnd: string | null;
   excused: boolean;
-  manualStatus?: string | null;
 }) {
   const start = input.checkinStart ?? 'PENDING';
   const end = input.checkinEnd ?? 'PENDING';
-  const automatic = resolveAttendanceStatus(start, end, input.excused);
-  const status =
-    input.manualStatus && input.manualStatus !== 'EXCUSED_ABSENCE' ? input.manualStatus : automatic;
+  const status = resolveAttendanceStatus(start, end, input.excused);
   const excluded = status === 'EXCUSED_ABSENCE';
   return {
     status,

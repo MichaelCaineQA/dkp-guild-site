@@ -121,7 +121,6 @@ export function activityParticipationResult(input: {
   checkinStart: string | null;
   checkinEnd: string | null;
   excused: boolean;
-  manualStatus?: string | null;
 }) {
   const result = attendanceStatisticsResult(input);
   return { ...result, counted: result.events, visited: result.checks > 0 };

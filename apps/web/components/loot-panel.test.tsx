@@ -44,6 +44,7 @@ const DROP = {
 const LOT = {
   id: 'a-1',
   status: 'OPEN',
+  property: null,
   startPrice: 120,
   step: 1,
   timerKind: 'FIRST_BID',

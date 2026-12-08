@@ -44,7 +44,7 @@ const EXPECTED: Record<Permission, Rank[]> = {
   'dkp.grant': ['GUILD_LEADER', 'ADMIN'],
   'items.manage': ['GUILD_LEADER', 'ADMIN', 'OFFICER'],
   'auction.bid': ALL_RANKS,
-  'auctions.create': ['GUILD_LEADER', 'ADMIN'],
+  'auctions.create': ['GUILD_LEADER', 'ADMIN', 'OFFICER'],
   'auctions.confirm_handoff': ['GUILD_LEADER', 'ADMIN', 'OFFICER'],
   'profile.view': ALL_RANKS,
   'profile.edit_own': ALL_RANKS,

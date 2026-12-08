@@ -16,6 +16,7 @@ const STATE: AuctionLiveState = {
   lot: {
     id: 'a-1',
     status: 'OPEN',
+    property: null,
     startPrice: 100,
     step: 5,
     timerKind: 'FIRST_BID',

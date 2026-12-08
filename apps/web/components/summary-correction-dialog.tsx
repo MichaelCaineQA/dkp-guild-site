@@ -1,20 +1,12 @@
 'use client';
 import { useState } from 'react';
 import {
-  ATTENDANCE_STATUSES,
   isAcceptedCheckIn,
   summaryActionSchema,
   type EventSummaryRow,
   type SummaryAction,
 } from '@dkp/shared';
 import { Button, ErrorText, Field, Input, Modal, Notice, Select, Stack } from './ui';
-export const ATTENDANCE_LABELS: Record<string, string> = {
-  PRESENT: 'Участвовал',
-  LATE: 'Опоздал',
-  LEFT_EARLY: 'Ушёл раньше',
-  NO_SHOW: 'Отсутствовал',
-  EXCUSED_ABSENCE: 'Отсутствовал по ув. причине',
-};
 export function SummaryCorrectionDialog({
   row,
   kind,
@@ -27,18 +19,19 @@ export function SummaryCorrectionDialog({
   onAdd: (action: SummaryAction) => string | null;
 }) {
   const phases = (['START', 'END'] as const).filter(
-    (phase) => !isAcceptedCheckIn(phase === 'START' ? row.checkinStart : row.checkinEnd),
+    (phase) =>
+      isAcceptedCheckIn(phase === 'START' ? row.checkinStart : row.checkinEnd) ===
+      (kind === 'REVOKE_CHECKIN'),
   );
-  const [phase, setPhase] = useState<'START' | 'END'>(phases[0] ?? 'START');
+  const [phase, setPhase] = useState<'START' | 'END' | 'BOTH'>(phases[0] ?? 'START');
   const [comment, setComment] = useState('');
   const [amount, setAmount] = useState('');
-  const [status, setStatus] = useState('PRESENT');
   const [error, setError] = useState('');
   const title = {
     CHECKIN: 'Добавить код',
+    REVOKE_CHECKIN: 'Снять отметку чек-ина',
     EXCUSE: 'Уважительная причина',
     DKP: 'Корректировка ДКП',
-    ATTENDANCE: 'Ручной статус',
   }[kind];
   return (
     <Modal title={`${title}: ${row.memberName}`} onClose={onClose}>
@@ -47,13 +40,11 @@ export function SummaryCorrectionDialog({
           e.preventDefault();
           const common = { kind, memberId: row.memberId };
           const raw =
-            kind === 'CHECKIN'
+            kind === 'CHECKIN' || kind === 'REVOKE_CHECKIN'
               ? { ...common, phase, comment }
               : kind === 'EXCUSE'
                 ? { ...common, reason: comment }
-                : kind === 'DKP'
-                  ? { ...common, amount: amount.trim() ? Number(amount) : 0, comment }
-                  : { ...common, status, comment };
+                : { ...common, amount: amount.trim() ? Number(amount) : 0, comment };
           const parsed = summaryActionSchema.safeParse(raw);
           if (!parsed.success) {
             setError(
@@ -72,14 +63,17 @@ export function SummaryCorrectionDialog({
           <Notice>
             Изменение попадёт в черновик. Оно сохранится после нажатия «Подвести итоги».
           </Notice>
-          {kind === 'CHECKIN' && (
+          {(kind === 'CHECKIN' || kind === 'REVOKE_CHECKIN') && (
             <Field label="Код">
-              <Select value={phase} onChange={(e) => setPhase(e.target.value as 'START' | 'END')}>
+              <Select value={phase} onChange={(e) => setPhase(e.target.value as typeof phase)}>
                 {phases.map((p) => (
                   <option key={p} value={p}>
                     {p === 'START' ? 'Стартовый' : 'Финальный'}
                   </option>
                 ))}
+                {kind === 'CHECKIN' && phases.length === 2 && (
+                  <option value="BOTH">Оба кода</option>
+                )}
               </Select>
             </Field>
           )}
@@ -92,17 +86,6 @@ export function SummaryCorrectionDialog({
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
               />
-            </Field>
-          )}
-          {kind === 'ATTENDANCE' && (
-            <Field label="Статус">
-              <Select value={status} onChange={(e) => setStatus(e.target.value)}>
-                {ATTENDANCE_STATUSES.filter((s) => s !== 'EXCUSED_ABSENCE').map((s) => (
-                  <option key={s} value={s}>
-                    {ATTENDANCE_LABELS[s]}
-                  </option>
-                ))}
-              </Select>
             </Field>
           )}
           <Field label={kind === 'EXCUSE' ? 'Причина' : 'Обоснование'}>

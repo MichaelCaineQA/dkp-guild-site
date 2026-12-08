@@ -41,7 +41,7 @@ const EVENT = {
 };
 let status: string;
 let code: CodeView;
-let statusBodies: Array<{ status: string }>;
+let statusBodies: Array<{ status: string; cancelScope?: string }>;
 let failStatus: number | undefined;
 let codeRequests: number;
 
@@ -61,7 +61,7 @@ beforeEach(() => {
   vi.mocked(api).mockImplementation(async (path, options) => {
     if (path === '/events/e/status') {
       if (failStatus) throw { status: failStatus };
-      const body = JSON.parse(String(options?.body)) as { status: string };
+      const body = JSON.parse(String(options?.body)) as { status: string; cancelScope?: string };
       statusBodies.push(body);
       status = body.status;
       // Сервер открывает окно кода той же транзакцией, что меняет статус.
@@ -98,6 +98,7 @@ function renderCard(
     status?: string;
     canManage?: boolean;
     participation?: 'MANDATORY' | 'VOLUNTARY';
+    seriesId?: string | null;
   } = {},
 ) {
   const onClose = vi.fn();
@@ -305,6 +306,15 @@ describe('EventCard: «Начать ивент» и «Завершить иве�
     const { onClose } = renderCard({ canManage: true });
     fireEvent.click(await screen.findByRole('button', { name: 'Отменить' }));
 
+    await waitFor(() => expect(statusBodies).toEqual([{ status: 'CANCELLED' }]));
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('для серии предлагает отмену одного события или всей серии', async () => {
+    const { onClose } = renderCard({ canManage: true, seriesId: 'series-1' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Отменить' }));
+    const dialog = screen.getByRole('dialog', { name: 'Отменить повторяющийся ивент' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Этот ивент' }));
     await waitFor(() => expect(statusBodies).toEqual([{ status: 'CANCELLED' }]));
     expect(onClose).toHaveBeenCalled();
   });

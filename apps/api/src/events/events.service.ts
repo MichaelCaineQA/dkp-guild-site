@@ -21,6 +21,7 @@ import {
   createEventApiSchema,
   createEventSeriesSchema,
   eventsQuerySchema,
+  formatSeriesAnnouncementRule,
   generateSeriesEvents,
   updateEventSchema,
   eventScopeSchema,
@@ -43,6 +44,7 @@ import type { Prisma } from '@prisma/client';
 import type { CheckInLaunchDb } from '../checkin/launch';
 import { enqueueEventAnnouncement } from '../discord-notifications/event-announcements';
 import { awardRaidLeadBonus, type RaidLeadBonusLedger } from '../dkp/raid-lead-bonus';
+import { EventSeriesMaterializer, SERIES_LOOKAHEAD_MS } from './event-series';
 
 /** Строка списка/календаря. */
 export interface EventRow extends EventScopeInput {
@@ -54,6 +56,7 @@ export interface EventRow extends EventScopeInput {
   mode: string;
   participation: EventParticipation;
   status: string;
+  seriesId: string | null;
   startsAt: Date;
   endsAt: Date;
   dkpReward: number;
@@ -65,7 +68,6 @@ export interface EventRow extends EventScopeInput {
 }
 
 export interface EventDetail extends EventRow {
-  seriesId: string | null;
   signupLimit: number | null;
   signupOpen: boolean;
   /** Состояние набора (#353): только у добровольного ивента, иначе null. */
@@ -84,6 +86,7 @@ type EventHistoryWhere = { eventId?: string; event?: { seriesId: string } };
 
 /** Минимальный интерфейс БД — для юнит-тестов без Prisma. */
 export interface EventsDb {
+  eventSeries?: Prisma.TransactionClient['eventSeries'];
   kP: { findUnique(args: { where: { id: string } }): Promise<{ id: string; name: string } | null> };
   pack: {
     findUnique(args: {
@@ -166,6 +169,10 @@ export interface EventsDb {
       data: Array<Parameters<EventsDb['event']['create']>[0]['data']>;
     }): Promise<{ count: number }>;
     update(args: { where: { id: string }; data: Record<string, unknown> }): Promise<{ id: string }>;
+    updateMany(args: {
+      where: { id: { in: string[] } };
+      data: Record<string, unknown>;
+    }): Promise<{ count: number }>;
     deleteMany(args: { where: { seriesId: string; status: string } }): Promise<{ count: number }>;
     delete(args: { where: { id: string } }): Promise<unknown>;
     count(args: { where: { seriesId: string; status: { not: string } } }): Promise<number>;
@@ -224,6 +231,7 @@ export interface EventsDb {
 type EventsDbTx = Pick<
   EventsDb,
   | 'event'
+  | 'eventSeries'
   | 'lootDrop'
   | 'auditLog'
   | 'kP'
@@ -252,11 +260,15 @@ export class EventsService {
     private readonly db: EventsDb,
     /** Часы — момент нажатия «Начать ивент» / «Завершить ивент», открывающий окно кода. */
     private readonly clock: () => Date = () => new Date(),
+    private readonly materializer?: EventSeriesMaterializer,
   ) {}
 
   /** Список за период с фильтрами — календарь и «ближайшие». */
   async list(query: unknown): Promise<EventRow[]> {
     const filters: EventsQuery = eventsQuerySchema.parse(query);
+    if (filters.to) {
+      await this.materializer?.materialize(filters.from ?? this.clock(), filters.to);
+    }
     const where: {
       startsAt?: { gte?: Date; lte?: Date };
       eventTypeId?: string;
@@ -295,7 +307,6 @@ export class EventsService {
     const event = await this.mustExist(id);
     const detail: EventDetail = {
       ...(await this.toRow(event)),
-      seriesId: event.seriesId,
       signupLimit: event.signupLimit,
       signupOpen: event.signupOpen,
       signups: null,
@@ -590,37 +601,59 @@ export class EventsService {
     await this.mustExistMember(raidLeadId);
     this.assertValidRange(input.startsAt, input.endsAt);
 
+    const initialThrough = new Date(+input.startsAt + SERIES_LOOKAHEAD_MS);
     let slots: ReturnType<typeof generateSeriesEvents>;
     try {
-      slots = generateSeriesEvents(input);
+      slots = generateSeriesEvents(input, { from: input.startsAt, to: initialThrough });
     } catch (error) {
       throw new BadRequestException(error instanceof Error ? error.message : 'Некорректная серия');
     }
     const seriesId = `series-${randomUUID()}`;
     return serializable(this.db, async (tx) => {
       const scope = await this.validateScope(input, tx);
-      const rows = slots.map((slot) => ({
-        id: randomUUID(),
+      const template = {
         ...scope,
-        ...slot,
-        seriesId,
         name: input.name,
         eventTypeId: input.eventTypeId,
         mode: input.mode,
-        participation: 'MANDATORY' as const,
         dkpReward,
         raidLeadBonusPercent,
         raidLeadId,
         creatorId: actor.memberId,
         place: input.place ?? null,
         notes: input.notes ?? null,
+      };
+      if (!input.until || input.until > initialThrough) {
+        if (!tx.eventSeries) throw new Error('Хранилище шаблонов серии недоступно');
+        await tx.eventSeries.create({
+          data: {
+            ...template,
+            id: seriesId,
+            startsAt: input.startsAt,
+            endsAt: input.endsAt,
+            until: input.until,
+            initialThrough,
+            repeat: input.repeat,
+            interval: input.interval,
+            monthPattern: input.monthPattern,
+            offsetMinutes: input.offsetMinutes,
+            weekdays: input.weekdays,
+          },
+        });
+      }
+      const rows = slots.map((slot) => ({
+        ...template,
+        ...slot,
+        id: randomUUID(),
+        seriesId,
+        participation: 'MANDATORY' as const,
       }));
       const result = await tx.event.createMany({ data: rows });
       await this.audit(
         actor,
         'EVENT_SERIES_CREATE',
         seriesId,
-        `Создана серия из ${result.count} ивентов до ${input.until.toISOString()}`,
+        `Создана серия ${input.until ? `до ${input.until.toISOString()}` : 'без даты окончания'}, периодичность ${input.repeat}, интервал ${input.interval}`,
         tx.auditLog,
         'EventSeries',
       );
@@ -628,6 +661,7 @@ export class EventsService {
         tx as unknown as Prisma.TransactionClient,
         `series:${seriesId}`,
         rows.filter((row) => row.startsAt > new Date()).map((row) => row.id),
+        formatSeriesAnnouncementRule(input),
       );
       return { seriesId, created: result.count };
     });
@@ -655,7 +689,18 @@ export class EventsService {
     }
     const result = await serializable(this.db, async (tx) => {
       const current = await this.seriesEvents(tx, seriesId);
-      if (!manager) this.assertOwnSeries(current, actor);
+      if (!manager) {
+        this.assertOwnSeries(current, actor);
+        const rule = await tx.eventSeries?.findUnique({ where: { id: seriesId } });
+        if (
+          rule &&
+          !canManageEvent(
+            { ...actor, rank: actor.rank ?? null },
+            { ...rule, participation: 'MANDATORY' },
+          )
+        )
+          throw new ForbiddenException('Удалять можно только свою серию ивентов');
+      }
       if (current.some((event) => event.status !== 'PLANNED')) {
         throw new ConflictException('В серии есть незапланированные ивенты — удалить нельзя');
       }
@@ -670,6 +715,7 @@ export class EventsService {
       const history = await this.historyBlocker(tx, { event: { seriesId } }, 'ивенты серии');
       if (history) throw new ConflictException(history);
       const drops = await tx.lootDrop.deleteMany({ where: { event: { seriesId } } });
+      await tx.eventSeries?.deleteMany({ where: { id: seriesId } });
       const events = await tx.event.deleteMany({ where: { seriesId, status: 'PLANNED' } });
       await this.audit(
         actor,
@@ -732,6 +778,12 @@ export class EventsService {
       const history = await this.historyBlocker(tx, { eventId: id }, 'ивент');
       if (history) throw new ConflictException(history);
       const drops = await tx.lootDrop.deleteMany({ where: { eventId: id } });
+      if (current.seriesId) {
+        await tx.eventSeries?.updateMany({
+          where: { id: current.seriesId },
+          data: { skippedIds: { push: id } },
+        });
+      }
       await tx.event.delete({ where: { id } });
       await this.audit(
         actor,
@@ -758,7 +810,17 @@ export class EventsService {
   ): Promise<{ id: string }> {
     const parsed = updateEventSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException('Некорректные поля ивента');
-    const input: UpdateEventInput = parsed.data;
+    const { editScope, seriesDurationMinutes, seriesTimeShiftMinutes, ...input } = parsed.data;
+    if (editScope === 'SERIES')
+      return this.updateSeries(
+        id,
+        input,
+        {
+          shiftMinutes: seriesTimeShiftMinutes,
+          durationMinutes: seriesDurationMinutes,
+        },
+        { ...actor, rank: actorRank },
+      );
     const event = await this.mustExist(id);
 
     if (!canManageEvent({ ...actor, rank: actorRank }, event)) {
@@ -811,13 +873,12 @@ export class EventsService {
       if (changingScope && current.status !== 'PLANNED')
         throw new ConflictException('Состав можно менять только до начала ивента');
       const scope = changingScope ? await this.validateScope({ ...current, ...input }, tx) : {};
+      this.assertValidRange(input.startsAt ?? current.startsAt, input.endsAt ?? current.endsAt);
       await tx.event.update({
         where: { id },
         data: {
           ...input,
           ...scope,
-          place: input.place ?? undefined,
-          notes: input.notes ?? undefined,
         },
       });
       await this.audit(
@@ -831,6 +892,77 @@ export class EventsService {
             ? `, плата ДКП ${current.dkpReward} → ${input.dkpReward}`
             : ''),
         tx.auditLog,
+      );
+    });
+    return { id };
+  }
+
+  private async updateSeries(
+    id: string,
+    input: Omit<
+      UpdateEventInput,
+      | 'startsAt'
+      | 'endsAt'
+      | 'signupLimit'
+      | 'editScope'
+      | 'seriesTimeShiftMinutes'
+      | 'seriesDurationMinutes'
+    >,
+    times: { shiftMinutes?: number; durationMinutes?: number },
+    actor: EventsActor,
+  ): Promise<{ id: string }> {
+    if (input.eventTypeId) await this.mustExistEventType(input.eventTypeId);
+    if (input.raidLeadId) await this.mustExistMember(input.raidLeadId);
+    await serializable(this.db, async (tx) => {
+      const current = await this.mustExist(id, tx);
+      if (current.status !== 'PLANNED')
+        throw new ConflictException('Серия редактируется из запланированного ивента');
+      const { seriesId, events, rule } = await this.managedSeries(tx, current, actor, ['PLANNED']);
+      if (input.raidLeadId && !can({ ...actor, rank: actor.rank ?? null }, 'events.manage'))
+        throw new ForbiddenException('Назначать РЛ могут только Глава, Админ и Офицер');
+      const changingScope =
+        input.scope !== undefined || input.kpId !== undefined || input.packId !== undefined;
+      const scope = changingScope ? await this.validateScope({ ...current, ...input }, tx) : {};
+      const shift = (times.shiftMinutes ?? 0) * 60_000;
+      if (shift || times.durationMinutes !== undefined) {
+        for (const event of events) {
+          const startsAt = new Date(+event.startsAt + shift);
+          const duration =
+            times.durationMinutes === undefined
+              ? +event.endsAt - +event.startsAt
+              : times.durationMinutes * 60_000;
+          await tx.event.update({
+            where: { id: event.id },
+            data: { ...input, ...scope, startsAt, endsAt: new Date(+startsAt + duration) },
+          });
+        }
+      } else {
+        await tx.event.updateMany({
+          where: { id: { in: events.map((event) => event.id) } },
+          data: { ...input, ...scope },
+        });
+      }
+      if (rule) {
+        await tx.eventSeries?.updateMany({
+          where: { id: seriesId },
+          data: {
+            ...input,
+            ...scope,
+            timeShiftMinutes: { increment: times.shiftMinutes ?? 0 },
+            durationMinutes: times.durationMinutes,
+          },
+        });
+      }
+      await this.audit(
+        actor,
+        'EVENT_SERIES_UPDATE',
+        seriesId,
+        `Изменена серия: ${events.length} запланированных ивентов` +
+          (input.dkpReward !== undefined
+            ? `, плата ДКП ${current.dkpReward} → ${input.dkpReward}`
+            : ''),
+        tx.auditLog,
+        'EventSeries',
       );
     });
     return { id };
@@ -858,6 +990,7 @@ export class EventsService {
     actor: EventsActor,
   ): Promise<{ id: string; status: string }> {
     const input: ChangeEventStatusInput = changeEventStatusSchema.parse(body);
+    if (input.cancelScope === 'SERIES') return this.cancelSeries(id, actor);
     const event = await this.mustExist(id);
     // Режим участия неизменяем, поэтому цель запроса известна и до транзакции.
     const target = eventStatusTarget(input.status, event.participation);
@@ -928,6 +1061,56 @@ export class EventsService {
     return { id, status: target };
   }
 
+  private async cancelSeries(
+    id: string,
+    actor: EventsActor,
+  ): Promise<{ id: string; status: string }> {
+    await serializable(this.db, async (tx) => {
+      const current = await this.mustExist(id, tx);
+      this.assertStatusChange(current, 'CANCELLED', actor);
+      const { seriesId, events } = await this.managedSeries(tx, current, actor, [
+        'PLANNED',
+        'RUNNING',
+      ]);
+      await tx.eventSeries?.deleteMany({ where: { id: seriesId } });
+      await tx.event.updateMany({
+        where: { id: { in: events.map((event) => event.id) } },
+        data: { status: 'CANCELLED' },
+      });
+      await this.audit(
+        actor,
+        'EVENT_SERIES_CANCEL',
+        seriesId,
+        `Отменена серия: ${events.length} ивентов`,
+        tx.auditLog,
+        'EventSeries',
+      );
+    });
+    return { id, status: 'CANCELLED' };
+  }
+
+  private async managedSeries(
+    tx: EventsDbTx,
+    current: StoredEvent,
+    actor: EventsActor,
+    statuses: string[],
+  ) {
+    const { seriesId } = current;
+    if (!seriesId) throw new BadRequestException('У ивента нет серии');
+    const events = (await this.seriesEvents(tx, seriesId)).filter((event) =>
+      statuses.includes(event.status),
+    );
+    const rule = await tx.eventSeries?.findUnique({ where: { id: seriesId } });
+    const subject = { ...actor, rank: actor.rank ?? null };
+    if (
+      ![current, ...events].every((event) => canManageEvent(subject, event)) ||
+      (rule && !canManageEvent(subject, { ...rule, participation: 'MANDATORY' }))
+    ) {
+      throw new ForbiddenException('У вас нет права управлять всеми ивентами серии');
+    }
+    return { seriesId, events, rule };
+  }
+
   /** Право и допустимость перехода — по статусу, перечитанному в транзакции. */
   private assertStatusChange(
     event: Omit<EventDetail, 'signups'>,
@@ -976,6 +1159,7 @@ export class EventsService {
       mode: string;
       participation: EventParticipation;
       status: string;
+      seriesId: string | null;
       startsAt: Date;
       endsAt: Date;
       dkpReward: number;
@@ -1005,6 +1189,7 @@ export class EventsService {
       mode: event.mode,
       participation: event.participation,
       status: event.status,
+      seriesId: event.seriesId,
       startsAt: event.startsAt,
       endsAt: event.endsAt,
       dkpReward: event.dkpReward,
@@ -1016,8 +1201,8 @@ export class EventsService {
     };
   }
 
-  private async mustExist(id: string): Promise<StoredEvent> {
-    const event = await this.db.event.findUnique({
+  private async mustExist(id: string, db: Pick<EventsDb, 'event'> = this.db): Promise<StoredEvent> {
+    const event = await db.event.findUnique({
       where: { id },
       include: {
         eventType: { select: { name: true } },

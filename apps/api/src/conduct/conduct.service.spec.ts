@@ -137,57 +137,6 @@ function makeDb(
   return { db, event, attendance, dkp, audit, receipts, absences };
 }
 
-describe('ConductService.setAttendance', () => {
-  it('РЛ ставит «опоздал» с комментарием — аудит MANUAL_ATTENDANCE', async () => {
-    const { db, audit } = makeDb();
-    const service = new ConductService(db, SETTINGS);
-
-    await service.setAttendance(
-      'e-1',
-      { memberId: 'm-1', status: 'LATE', comment: 'Задержался на работе' },
-      RL,
-      'MEMBER',
-    );
-    expect(audit[0]).toMatchObject({ action: 'MANUAL_ATTENDANCE' });
-    expect(audit[0]!.comment).toContain('LATE');
-    expect(audit[0]!.comment).toContain('Задержался');
-  });
-
-  it('Глава может; рядовой-не-РЛ — 403', async () => {
-    const { db } = makeDb();
-    const service = new ConductService(db, SETTINGS);
-
-    await service.setAttendance(
-      'e-1',
-      { memberId: 'm-1', status: 'NO_SHOW', comment: 'Не пришёл' },
-      LEADER,
-      'GUILD_LEADER',
-    );
-    await expect(
-      service.setAttendance(
-        'e-1',
-        { memberId: 'm-1', status: 'PRESENT', comment: 'Не его дело' },
-        MEMBER,
-        'MEMBER',
-      ),
-    ).rejects.toThrow(ForbiddenException);
-  });
-
-  it('EXCUSED_ABSENCE вручную — zod-ошибка (только авто, issue #11)', async () => {
-    const { db } = makeDb();
-    const service = new ConductService(db, SETTINGS);
-
-    await expect(
-      service.setAttendance(
-        'e-1',
-        { memberId: 'm-1', status: 'EXCUSED_ABSENCE', comment: 'Вручную' },
-        LEADER,
-        'GUILD_LEADER',
-      ),
-    ).rejects.toThrow();
-  });
-});
-
 describe('ConductService.manualCheckIn', () => {
   it('РЛ вручную отмечает старт: MANUAL + 50% платы в журнал + аудит', async () => {
     const { db, dkp, audit } = makeDb();
@@ -656,14 +605,6 @@ describe('Добровольный ивент (#352, решение 26)', () => 
     });
     const service = new ConductService(db, SETTINGS);
 
-    await expect(
-      service.setAttendance(
-        'e-1',
-        { memberId: 'm-1', status: 'PRESENT', comment: 'Был' },
-        RL,
-        'MEMBER',
-      ),
-    ).rejects.toThrow(ConflictException);
     await expect(
       service.manualCheckIn(
         'e-1',

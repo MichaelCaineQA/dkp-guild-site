@@ -111,16 +111,27 @@ suite('Ставки: настоящие транзакции PostgreSQL', () => 
   });
 
   it('принятая перебивающая ставка и анти-снайп фиксируются атомарно', async () => {
-    const endsAt = new Date(Date.now() + 30_000); // внутри окна 30 сек
+    let now = new Date('2027-03-03T17:00:00Z');
+    const fixedClockBids = new BidsService(db as unknown as BidsDb, () => now);
+    const endsAt = new Date('2027-03-03T17:00:30Z');
     await db.auction.update({ where: { id: auctionId }, data: { endsAt } });
-    const first = await bids.place(auctionId, { amount: 100 }, { memberId: dpsId, isAdmin: false });
-    expect(new Date(first.endsAt!).getTime()).toBe(endsAt.getTime() + 10_000);
-    const second = await bids.place(
+    const first = await fixedClockBids.place(
+      auctionId,
+      { amount: 100 },
+      { memberId: dpsId, isAdmin: false },
+    );
+    expect(first.endsAt).toBe('2027-03-03T17:00:10.000Z');
+    now = new Date('2027-03-03T17:00:01Z');
+    const second = await fixedClockBids.place(
       auctionId,
       { amount: 105 },
       { memberId: healerId, isAdmin: false },
     );
     expect(second.bid).toMatchObject({ amount: 105, fullCost: 158, markupPct: 50 });
+    expect(second.endsAt).toBe('2027-03-03T17:00:11.000Z');
+    expect((await db.auction.findUniqueOrThrow({ where: { id: auctionId } })).endsAt).toEqual(
+      new Date('2027-03-03T17:00:11Z'),
+    );
     expect(await bidsOf(auctionId)).toHaveLength(2);
   });
 

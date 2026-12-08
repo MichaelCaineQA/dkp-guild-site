@@ -3,6 +3,8 @@ import { WeekService } from './week.service';
 import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { EventsService, type EventsDb } from './events.service';
+import { EventSeriesMaterializer } from './event-series';
+import type { PrismaService } from '../prisma/prisma.service';
 const url = process.env.ONBOARDING_TEST_DATABASE_URL;
 const suite = url ? describe : describe.skip;
 /** Метка тестовых записей журнала (#302): после удаления ивента по нему их не найти. */
@@ -47,6 +49,7 @@ suite('Создание ивентов: настоящие транзакции 
     await db.attendance.deleteMany({ where: { event: { eventTypeId: typeId } } });
     await db.dkpEntry.deleteMany({ where: { memberId, comment: { startsWith: DKP_MARK } } });
     await db.event.deleteMany({ where: { eventTypeId: typeId } });
+    await db.eventSeries.deleteMany({ where: { eventTypeId: typeId } });
   });
   /** Отказ должен быть предметным 409, а не ошибкой внешнего ключа (500). */
   const expectConflict = async (work: Promise<unknown>, message: RegExp) => {
@@ -67,6 +70,7 @@ suite('Создание ивентов: настоящие транзакции 
       await db.checkInCode.deleteMany({ where: { event: { eventTypeId: typeId } } });
       await db.attendance.deleteMany({ where: { event: { eventTypeId: typeId } } });
       await db.event.deleteMany({ where: { eventTypeId: typeId } });
+      await db.eventSeries.deleteMany({ where: { eventTypeId: typeId } });
       await db.eventType.delete({ where: { id: typeId } });
     }
     if (memberId)
@@ -105,6 +109,78 @@ suite('Создание ивентов: настоящие транзакции 
       service.createSeries(input(), { memberId: 'missing-author', isAdmin: true }),
     ).rejects.toThrow();
     expect(await db.event.count({ where: { eventTypeId: typeId } })).toBe(0);
+  });
+
+  const futureWindow = {
+    from: new Date('2027-02-10T00:00:00Z'),
+    to: new Date('2027-02-10T23:59:59Z'),
+  };
+  const readFuture = (seriesId: string) =>
+    db.event.findMany({
+      where: { seriesId, startsAt: { gte: futureWindow.from, lte: futureWindow.to } },
+    });
+  const extendSeries = () =>
+    new EventSeriesMaterializer(db as PrismaService).materialize(
+      futureWindow.from,
+      futureWindow.to,
+    );
+
+  it('удалённый экземпляр бессрочной серии не появляется снова', async () => {
+    const { seriesId } = await service.createSeries({ ...input(), until: null }, ACTOR);
+    await Promise.all([extendSeries(), extendSeries()]);
+    const rows = await readFuture(seriesId);
+    expect(rows).toHaveLength(1);
+    await service.deleteOne(rows[0]!.id, ACTOR);
+    await extendSeries();
+    expect(await readFuture(seriesId)).toEqual([]);
+  });
+
+  it('отмена серии сохраняет завершённый ивент и прекращает будущие повторы', async () => {
+    const { seriesId } = await service.createSeries({ ...input(), until: null }, ACTOR);
+    const [finished, selected] = await db.event.findMany({
+      where: { seriesId },
+      orderBy: { startsAt: 'asc' },
+      take: 2,
+    });
+    await db.event.update({ where: { id: finished!.id }, data: { status: 'FINISHED' } });
+    await service.changeStatus(selected!.id, { status: 'CANCELLED', cancelScope: 'SERIES' }, ACTOR);
+    await extendSeries();
+    expect(await readFuture(seriesId)).toEqual([]);
+    expect(await db.event.count({ where: { seriesId, status: 'PLANNED' } })).toBe(0);
+    expect((await db.event.findUniqueOrThrow({ where: { id: finished!.id } })).status).toBe(
+      'FINISHED',
+    );
+  });
+
+  it('редактирование серии применяется к будущим повторам и сохраняет отменённый экземпляр', async () => {
+    const { seriesId } = await service.createSeries({ ...input(), until: null }, ACTOR);
+    const [cancelled, selected] = await db.event.findMany({
+      where: { seriesId },
+      orderBy: { startsAt: 'asc' },
+      take: 2,
+    });
+    await service.changeStatus(cancelled!.id, { status: 'CANCELLED' }, ACTOR);
+    await service.update(
+      selected!.id,
+      {
+        editScope: 'SERIES',
+        name: 'Новое название',
+        seriesTimeShiftMinutes: 60,
+        seriesDurationMinutes: 30,
+      },
+      ACTOR,
+      ACTOR.rank,
+    );
+    await extendSeries();
+    const [future] = await readFuture(seriesId);
+    expect(future).toMatchObject({
+      name: 'Новое название',
+      startsAt: new Date('2027-02-10T18:00:00Z'),
+      endsAt: new Date('2027-02-10T18:30:00Z'),
+    });
+    expect((await db.event.findUniqueOrThrow({ where: { id: cancelled!.id } })).name).toBe(
+      input().name,
+    );
   });
   it('сбой аудита откатывает и одиночное создание', async () => {
     await expect(

@@ -56,7 +56,6 @@ const inputs: Record<string, unknown> = {
   RulesVersionsQuery: shared.rulesVersionsQuerySchema,
   ParticipationInput: shared.participationInputSchema,
   SubmitCheckIn: shared.submitCheckInSchema,
-  SetAttendance: shared.setAttendanceSchema,
   ManualCheckIn: shared.manualCheckInSchema,
   ManualDkp: shared.manualDkpSchema,
   ApplyEventSummary: shared.applyEventSummarySchema,
@@ -129,6 +128,7 @@ const roster = {
   avatarColor: nullable(enumeration(shared.AVATAR_COLORS)),
 };
 const event = {
+  seriesId: nullable(str),
   scope: enumeration(['GUILD', 'KP', 'PACK']),
   kpId: nullable(str),
   packId: nullable(str),
@@ -258,6 +258,7 @@ export const schemas: Record<string, SchemaObject> = {
   AuctionLot: object({
     id: str,
     status: lotStatus(),
+    property: nullable(str),
     startPrice: num,
     step: num,
     timerKind: {
@@ -298,6 +299,7 @@ export const schemas: Record<string, SchemaObject> = {
         'ожидающие выдачи первыми.',
     },
     itemName: str,
+    property: nullable(str),
     rarity: nullable(str),
     targetRoles: array(enumeration(['ALL', 'DPS', 'HEALER', 'TANK'])),
     startPrice: num,
@@ -567,7 +569,6 @@ export const schemas: Record<string, SchemaObject> = {
   }),
   EventDetail: object({
     ...event,
-    seriesId: nullable(str),
     signupLimit: {
       ...nullable(num),
       description: 'Лимит мест набора добровольного ивента (#353); null — без ограничения.',
@@ -603,6 +604,7 @@ export const schemas: Record<string, SchemaObject> = {
   ChecklistRow: object({
     automaticStatus: enumeration(shared.ATTENDANCE_STATUSES),
     statusIsManual: { type: 'boolean' },
+    hasExcusedAbsence: { type: 'boolean' },
     memberId: str,
     memberName: str,
     attendanceStatus: nullable(str),

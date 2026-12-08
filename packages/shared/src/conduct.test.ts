@@ -6,35 +6,7 @@ import {
   previewSummaryStatus,
   manualCheckInSchema,
   manualDkpSchema,
-  setAttendanceSchema,
 } from './conduct';
-
-describe('setAttendanceSchema', () => {
-  it('принимает отметку с комментарием', () => {
-    const parsed = setAttendanceSchema.parse({
-      memberId: 'm-1',
-      status: 'LATE',
-      comment: 'Задержался на работе',
-    });
-    expect(parsed.status).toBe('LATE');
-  });
-
-  it('EXCUSED_ABSENCE вручную ставить нельзя — только автоматически', () => {
-    expect(() =>
-      setAttendanceSchema.parse({
-        memberId: 'm-1',
-        status: 'EXCUSED_ABSENCE',
-        comment: 'Отсутствовал',
-      }),
-    ).toThrow();
-  });
-
-  it('без комментария — ошибка (правило аудита)', () => {
-    expect(() =>
-      setAttendanceSchema.parse({ memberId: 'm-1', status: 'PRESENT', comment: 'ок' }),
-    ).toThrow();
-  });
-});
 
 describe('manualCheckInSchema', () => {
   it('фаза START или END с комментарием', () => {
@@ -154,7 +126,7 @@ describe('Автостатусы и пакет итогов', () => {
   ] as const)('%s / %s, отсутствие %s → %s', (start, end, excused, expected) => {
     expect(resolveAttendanceStatus(start, end, excused)).toBe(expected);
   });
-  it('уважительная не скрывает полученный код; ручной статус сохраняется отдельно', () => {
+  it('коды определяют статус при наличии отсутствия или прежнего ручного статуса', () => {
     const rows = buildEventSummary(
       [
         { id: 'a', nickname: 'А' },
@@ -174,9 +146,9 @@ describe('Автостатусы и пакет итогов', () => {
       statusIsManual: false,
     });
     expect(rows[1]).toMatchObject({
-      attendanceStatus: 'LATE',
+      attendanceStatus: 'PRESENT',
       automaticStatus: 'PRESENT',
-      statusIsManual: true,
+      statusIsManual: false,
     });
   });
   it('без кодов оформленное отсутствие даёт уважительную; черновик не меняет исходную строку', () => {
@@ -195,11 +167,28 @@ describe('Автостатусы и пакет итогов', () => {
     expect(applyEventSummarySchema.safeParse({ requestId, actions: [action] }).success).toBe(true);
     for (const actions of [
       [action, action],
+      [action, { ...action, phase: 'BOTH' }],
+      [action, { ...action, kind: 'REVOKE_CHECKIN' }],
+      [{ kind: 'ATTENDANCE', memberId: 'a', status: 'PRESENT', comment: 'Причина' }],
       [{ kind: 'EXCUSE', memberId: 'a', reason: ' ' }],
       [{ kind: 'DKP', memberId: 'a', amount: 0, comment: 'Причина' }],
       [{ kind: 'DKP', memberId: 'a', amount: 1.5, comment: 'Причина' }],
     ])
       expect(applyEventSummarySchema.safeParse({ requestId, actions }).success).toBe(false);
+  });
+  it('показывает уважительное отсутствие после снятия единственного кода', () => {
+    const row = buildEventSummary(
+      [{ id: 'a', nickname: 'А' }],
+      [{ memberId: 'a', status: null, checkinStart: 'PASSED', checkinEnd: 'PENDING' }],
+      [],
+      'e',
+      ['a'],
+    )[0]!;
+    expect(
+      previewSummaryStatus(row, [
+        { kind: 'REVOKE_CHECKIN', memberId: 'a', phase: 'START', comment: 'Ошибочная отметка' },
+      ]),
+    ).toBe('EXCUSED_ABSENCE');
   });
   it('пустой пакет — подтверждение итогов без правок (#399): схема принимает', () => {
     // Допустимость пустого пакета решает сервис по статусу ивента: только

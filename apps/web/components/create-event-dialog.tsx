@@ -47,7 +47,12 @@ export function CreateEventDialog({
   const [busy, setBusy] = useState(false);
   const [start, setStart] = useState('');
   const [duration, setDuration] = useState('60');
-  const [repeat, setRepeat] = useState<'NONE' | 'DAILY' | 'WEEKLY'>(series ? 'WEEKLY' : 'NONE');
+  const [repeat, setRepeat] = useState<
+    'NONE' | 'DAILY' | 'WEEKDAYS' | 'WEEKLY' | 'MONTHLY' | 'YEARLY'
+  >(series ? 'WEEKLY' : 'NONE');
+  const [interval, setInterval] = useState('1');
+  const [noEnd, setNoEnd] = useState(false);
+  const [monthPattern, setMonthPattern] = useState<'DATE' | 'ORDINAL' | 'LAST'>('DATE');
   const [until, setUntil] = useState('');
   const repeating = !voluntary && repeat !== 'NONE';
   const [weekdays, setWeekdays] = useState<number[]>([]);
@@ -86,13 +91,9 @@ export function CreateEventDialog({
 
   const startsAt = new Date(start);
   const endsAt = new Date(startsAt.getTime() + Number(duration) * 60_000);
-  // Дни в форме местные, генератор API работает с днями недели UTC.
-  const dayOffset = Number.isFinite(startsAt.getTime())
-    ? startsAt.getUTCDay() - startsAt.getDay()
-    : 0;
-  const utcWeekdays = [...new Set([...weekdays, startsAt.getDay()])].map(
-    (day) => (day + dayOffset + 7) % 7,
-  );
+  const selectedWeekdays = [...new Set([...weekdays, startsAt.getDay()])];
+  const offsetMinutes = Number.isFinite(startsAt.getTime()) ? -startsAt.getTimezoneOffset() : 0;
+  const untilDate = noEnd ? null : new Date(`${until}T23:59:59.999`);
   const previewInput = createEventSeriesSchema.safeParse({
     name: 'Предпросмотр серии',
     eventTypeId: 'preview',
@@ -102,14 +103,20 @@ export function CreateEventDialog({
     startsAt,
     endsAt,
     repeat: repeating ? repeat : 'WEEKLY',
-    until: new Date(`${until}T23:59:59.999`),
-    weekdays: utcWeekdays,
+    until: untilDate,
+    weekdays: selectedWeekdays,
+    interval: repeat === 'WEEKDAYS' ? 1 : Number(interval),
+    offsetMinutes,
+    monthPattern,
   });
   let slots: ReturnType<typeof generateSeriesEvents> = [];
   let previewError = '';
   if (repeating && previewInput.success && endsAt > startsAt) {
     try {
-      slots = generateSeriesEvents(previewInput.data);
+      slots = generateSeriesEvents(previewInput.data, {
+        from: startsAt,
+        to: new Date(startsAt.getTime() + 30 * 86400000),
+      });
     } catch (error) {
       previewError = error instanceof Error ? error.message : 'Некорректная серия';
     }
@@ -143,7 +150,15 @@ export function CreateEventDialog({
       place: data.get('place'),
       notes: data.get('notes'),
       ...(repeating
-        ? { repeat, until: new Date(`${until}T23:59:59.999`), weekdays: utcWeekdays }
+        ? {
+            repeat,
+            until: untilDate,
+            ...(untilDate && { untilOffsetMinutes: -untilDate.getTimezoneOffset() }),
+            weekdays: selectedWeekdays,
+            interval: repeat === 'WEEKDAYS' ? 1 : Number(interval),
+            offsetMinutes,
+            monthPattern,
+          }
         : {}),
     };
     const parsed = (repeating ? createEventSeriesSchema : createEventApiSchema).safeParse(input);
@@ -157,11 +172,14 @@ export function CreateEventDialog({
     }
     setBusy(true);
     try {
-      const result = await api<{ created?: number }>(repeating ? '/events/series' : '/events', {
+      await api(repeating ? '/events/series' : '/events', {
         method: 'POST',
         body: JSON.stringify(parsed.data),
       });
-      onCreated(startsAt, repeating ? `Создана серия: ${result.created} ивентов` : 'Ивент создан');
+      onCreated(
+        startsAt,
+        repeating ? (noEnd ? 'Создана серия без даты окончания' : 'Серия создана') : 'Ивент создан',
+      );
     } catch (err) {
       const status = (err as { status?: number }).status;
       setError(
@@ -264,8 +282,10 @@ export function CreateEventDialog({
               required
               value={start}
               onChange={(e) => {
-                setStart(e.target.value);
-                if (!until) setUntil(e.target.value.slice(0, 10));
+                const next = e.target.value;
+                const previousDay = start.slice(0, 10);
+                setStart(next);
+                if (!until || until === previousDay) setUntil(next.slice(0, 10));
               }}
             />
           </Field>
@@ -340,21 +360,45 @@ export function CreateEventDialog({
               <Select value={repeat} onChange={(e) => setRepeat(e.target.value as typeof repeat)}>
                 <option value="NONE">Нет</option>
                 <option value="DAILY">Ежедневно</option>
+                <option value="WEEKDAYS">По будням</option>
                 <option value="WEEKLY">Еженедельно</option>
+                <option value="MONTHLY">Ежемесячно</option>
+                <option value="YEARLY">Ежегодно</option>
               </Select>
             </Field>
           )}
           {repeating && (
             <>
-              <Field label="Дата окончания серии">
+              <Field label="Интервал">
                 <Input
-                  type="date"
-                  required
-                  min={start.slice(0, 10)}
-                  value={until}
-                  onChange={(e) => setUntil(e.target.value)}
+                  type="number"
+                  min="1"
+                  max="99"
+                  step="1"
+                  value={repeat === 'WEEKDAYS' ? '1' : interval}
+                  disabled={repeat === 'WEEKDAYS'}
+                  onChange={(e) => setInterval(e.target.value)}
                 />
               </Field>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={noEnd}
+                  onChange={(e) => setNoEnd(e.target.checked)}
+                />
+                Без даты окончания
+              </label>
+              {!noEnd && (
+                <Field label="Дата окончания серии">
+                  <Input
+                    type="date"
+                    required
+                    min={start.slice(0, 10)}
+                    value={until}
+                    onChange={(e) => setUntil(e.target.value)}
+                  />
+                </Field>
+              )}
               {repeat === 'WEEKLY' && (
                 <fieldset>
                   <legend className="mb-2 text-sm">Дни недели</legend>
@@ -379,14 +423,25 @@ export function CreateEventDialog({
                   </div>
                 </fieldset>
               )}
+              {(repeat === 'MONTHLY' || repeat === 'YEARLY') && (
+                <Field label="Шаблон месяца">
+                  <Select
+                    value={monthPattern}
+                    onChange={(e) => setMonthPattern(e.target.value as typeof monthPattern)}
+                  >
+                    <option value="DATE">Число месяца</option>
+                    <option value="ORDINAL">Порядковый день недели</option>
+                    <option value="LAST">Последний такой день недели</option>
+                  </Select>
+                </Field>
+              )}
               <Muted>
-                День первого ивента включён. Повторы сохраняют время UTC; при переходе на летнее
-                время местное время может измениться.
+                День первого ивента включён. Предпросмотр показывает только ближайшие 31 день.
               </Muted>
               {previewError && <ErrorText>{previewError}</ErrorText>}
               {slots.length > 0 && (
                 <details>
-                  <summary>Будет создано ивентов: {slots.length}</summary>
+                  <summary>Ближайшие повторения ({slots.length})</summary>
                   <ul className="mt-2 max-h-40 overflow-y-auto text-sm">
                     {slots.map((slot) => (
                       <li key={slot.startsAt.toISOString()}>

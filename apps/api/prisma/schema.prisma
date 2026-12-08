@@ -123,6 +123,7 @@ enum CheckInStatus {
   FAILED // ошибся — дальше только ручная отметка РЛ
   EXPIRED // не успел в окно
   MANUAL // отмечен РЛ вручную
+  REVOKED // отметка снята при подведении итогов
 }
 
 enum DkpEntryType {
@@ -187,6 +188,7 @@ model KP {
   previousPackMemberships PackMembershipHistory[] @relation("PreviousKP")
   newPackMemberships PackMembershipHistory[] @relation("NewKP")
   events Event[] @relation("EventKP")
+  eventSeries EventSeries[] @relation("SeriesKP")
   createdAt DateTime @default(now())
 
   @@index([guildId])
@@ -206,6 +208,7 @@ model Pack {
   previousMemberHistory MemberPackHistory[] @relation("PreviousMemberPack")
   membershipHistory PackMembershipHistory[]
   events Event[] @relation("EventPack")
+  eventSeries EventSeries[] @relation("SeriesPack")
   createdAt DateTime @default(now())
 
   @@index([kpId])
@@ -302,6 +305,8 @@ model Member {
   // РЛ — не ранг, а назначение на конкретный ивент (раздел 2.6).
   raidEvents Event[] @relation("EventRaidLead")
   createdEvents Event[] @relation("EventCreator")
+  raidEventSeries EventSeries[] @relation("SeriesRaidLead")
+  createdEventSeries EventSeries[] @relation("SeriesCreator")
 
   attendance Attendance[]
   manualAttendance Attendance[] @relation("ManualAttendanceBy")
@@ -360,6 +365,7 @@ model EventType {
   id String @id @default(cuid())
   name String @unique
   events Event[]
+  series EventSeries[]
 }
 
 /// Запись на добровольный ивент (#353, план 2.1): отдельно от отметок
@@ -376,6 +382,39 @@ model EventSignup {
 
   @@unique([eventId, memberId])
   @@index([eventId])
+}
+
+model EventSeries {
+  id String @id
+  startsAt DateTime
+  endsAt DateTime
+  until DateTime?
+  initialThrough DateTime
+  repeat String
+  interval Int
+  offsetMinutes Int
+  weekdays Int[]
+  monthPattern String
+  skippedIds String[] @default([])
+  timeShiftMinutes Int @default(0)
+  durationMinutes Int?
+  name String
+  eventTypeId String
+  eventType EventType @relation(fields: [eventTypeId], references: [id])
+  mode EventMode
+  scope EventScope
+  kpId String?
+  kp KP? @relation("SeriesKP", fields: [kpId], references: [id], onDelete: Restrict)
+  packId String?
+  pack Pack? @relation("SeriesPack", fields: [packId], references: [id], onDelete: Restrict)
+  raidLeadId String
+  raidLead Member @relation("SeriesRaidLead", fields: [raidLeadId], references: [id])
+  creatorId String?
+  creator Member? @relation("SeriesCreator", fields: [creatorId], references: [id], onDelete: SetNull)
+  dkpReward Int
+  raidLeadBonusPercent Int
+  place String?
+  notes String?
 }
 
 model Event {
@@ -401,8 +440,7 @@ model Event {
   startsAt DateTime
   endsAt DateTime
 
-  /// Идентификатор серии повторяющихся ивентов (план 2.1): создаётся и
-  /// удаляется целиком, пока все ивенты серии запланированы.
+  /// Идентификатор серии, в том числе у старых серий без сохранённого шаблона.
   seriesId String?
 
   /// Плата ДКП за ивент — фиксируется при запуске (раздел 12, решение 1).
@@ -563,6 +601,7 @@ model Auction {
   lootDropId String @unique
   lootDrop LootDrop @relation(fields: [lootDropId], references: [id])
   status AuctionStatus @default(OPEN)
+  property String?
   startPrice Int @default(0)
   step Int @default(1)
 
@@ -654,6 +693,7 @@ model DkpEntry {
   member Member @relation(fields: [memberId], references: [id])
   type DkpEntryType
   amount Int // >0 начисление, <0 трата/корректировка
+  checkinPhase CheckInPhase? // Доля чек-ина или её компенсирующая запись
   eventId String?
   event Event? @relation(fields: [eventId], references: [id])
   auctionId String?

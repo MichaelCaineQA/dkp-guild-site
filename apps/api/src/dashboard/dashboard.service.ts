@@ -120,6 +120,7 @@ export class DashboardService {
           eventType: { select: { name: true } },
           mode: true,
           status: true,
+          seriesId: true,
           participation: true,
           startsAt: true,
           endsAt: true,

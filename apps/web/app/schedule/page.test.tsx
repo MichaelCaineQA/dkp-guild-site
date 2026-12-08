@@ -1,5 +1,5 @@
 import type { WeekEvent } from '@dkp/shared';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SchedulePage from './page';
 
@@ -202,6 +202,58 @@ describe('SchedulePage', () => {
     expect(await screen.findByText(/отправьте заявку на привязку ника/)).toBeDefined();
     expect(api).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['PLANNED', 'RUNNING', 'Начать ивент', 'Начать', 'Ивент начат — окно стартового кода открыто'],
+    [
+      'RUNNING',
+      'FINALIZING',
+      'Завершить ивент',
+      'Завершить',
+      'Окно финального кода открыто. Проверьте отметки и подведите итоги.',
+    ],
+    [
+      'PLANNED',
+      'RUNNING',
+      'Начать ивент',
+      'Начать',
+      'Действие уже выполнено — статус ивента изменился',
+    ],
+  ] as const)(
+    'сохраняет сообщение карточки при переходе %s → %s: %s (%s) — %s',
+    async (initial, updated, action, confirm, message) => {
+      mockSession({ userId: 'rl', memberId: 'm-rl', rank: 'MEMBER', isAdmin: false });
+      const base = vi.mocked(api).getMockImplementation()!;
+      let status: WeekEvent['status'] = initial;
+      let finishRefresh!: () => void;
+      const refresh = new Promise<void>((resolve) => {
+        finishRefresh = resolve;
+      });
+      vi.mocked(api).mockImplementation(async (path) => {
+        if (path === '/events/e-1/status') {
+          status = updated;
+          if (message.startsWith('Действие')) throw Object.assign(new Error(), { status: 409 });
+          return {};
+        }
+        if (path.startsWith('/schedule/week?')) {
+          if (status === updated) await refresh;
+          return [eventFixture({ status })];
+        }
+        return base(path);
+      });
+
+      render(<SchedulePage />);
+      fireEvent.click(await screen.findByRole('button', { name: /10\s*\/12/ }));
+      fireEvent.click(screen.getByRole('button', { name: action }));
+      fireEvent.click(screen.getByRole('button', { name: confirm }));
+
+      expect(await screen.findByText('Загрузка расписания…')).toBeDefined();
+      expect(screen.getByText(message)).toBeDefined();
+      await act(async () => finishRefresh());
+      await waitFor(() => expect(screen.queryByRole('button', { name: action })).toBeNull());
+      expect(screen.getByText(message)).toBeDefined();
+    },
+  );
 
   it('группирует события по локальным дням и сортирует их по времени начала', async () => {
     mockSession({ userId: 'u', memberId: 'm3', rank: 'MEMBER', isAdmin: false });

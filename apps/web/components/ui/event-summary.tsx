@@ -6,7 +6,6 @@ import {
 } from '@dkp/shared';
 import { Badge, Table } from './data';
 import { Button } from './controls';
-import { Muted } from './layout';
 /** Итоговый статус пары игрок–ивент (проводится и статистикой). */
 export const ATTENDANCE_STATUS_LABELS: Record<string, string> = {
   PRESENT: 'Участвовал',
@@ -23,14 +22,16 @@ export const CHECKIN_CODE_LABELS: Record<string, string> = {
   FAILED: 'Ошибка',
   EXPIRED: 'Не успел',
   MANUAL: 'Ручная отметка',
+  REVOKED: 'Отметка снята',
 };
 const LABELS = ATTENDANCE_STATUS_LABELS;
 const CODE_LABELS = CHECKIN_CODE_LABELS;
 export function describeSummaryAction(action: SummaryAction): string {
   if (action.kind === 'CHECKIN')
-    return `+ код: ${action.phase === 'START' ? 'старт' : 'финал'} — ${action.comment}`;
+    return `+ код: ${{ START: 'старт', END: 'финал', BOTH: 'оба кода' }[action.phase]} — ${action.comment}`;
   if (action.kind === 'EXCUSE') return `Ув. причина — ${action.reason}`;
-  if (action.kind === 'ATTENDANCE') return `Статус: ${LABELS[action.status]} — ${action.comment}`;
+  if (action.kind === 'REVOKE_CHECKIN')
+    return `Снять отметку: ${action.phase === 'START' ? 'старт' : 'финал'} — ${action.comment}`;
   return `ДКП ${action.amount > 0 ? '+' : ''}${action.amount} — ${action.comment}`;
 }
 export function EventSummaryTable({
@@ -82,11 +83,6 @@ export function EventSummaryTable({
                 <Badge tone={row.attendanceStatus === 'NO_SHOW' ? 'danger' : 'neutral'}>
                   {LABELS[row.attendanceStatus ?? ''] ?? '—'}
                 </Badge>
-                {row.statusIsManual && (
-                  <div>
-                    <Muted>Ручная отметка; авто: {LABELS[row.automaticStatus]}</Muted>
-                  </div>
-                )}
                 {preview && preview !== row.attendanceStatus && (
                   <div className="mt-1 text-xs text-accent">
                     После применения: {LABELS[preview]}
@@ -121,13 +117,15 @@ export function EventSummaryTable({
                     >
                       ДКП
                     </Button>
-                    <Button
-                      aria-label={`Ручной статус: ${row.memberName}`}
-                      disabled={locked}
-                      onClick={() => onEdit(row, 'ATTENDANCE')}
-                    >
-                      Статус
-                    </Button>
+                    {(isAcceptedCheckIn(row.checkinStart) || isAcceptedCheckIn(row.checkinEnd)) && (
+                      <Button
+                        aria-label={`Снять отметку чек-ина: ${row.memberName}`}
+                        disabled={locked}
+                        onClick={() => onEdit(row, 'REVOKE_CHECKIN')}
+                      >
+                        − код
+                      </Button>
+                    )}
                   </div>
                 </Table.Td>
               )}

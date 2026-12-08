@@ -530,7 +530,7 @@ describe('AuctionPage: вкладки двух уровней (#387)', () => {
   });
 
   it('внутри «Лотов» состояния лотов — свой список вкладок; «Создать лот» — отдельная кнопка', async () => {
-    mockSession({ ...MEMBER, rank: 'GUILD_LEADER' });
+    mockSession({ ...MEMBER, rank: 'OFFICER' });
     render(<AuctionPage />);
     expect(await screen.findByText(/Открытых лотов нет/)).toBeDefined();
 

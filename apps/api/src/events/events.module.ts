@@ -6,11 +6,13 @@ import { Module } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { EventsController } from './events.controller';
 import { EventsService, type EventsDb } from './events.service';
+import { EventSeriesMaterializer } from './event-series';
 
 /** Расписание ивентов (issue #8). Экспортирует сервис для хука отсутствий (#11). */
 @Module({
   controllers: [EventsController, WeekController, ParticipationController],
   providers: [
+    EventSeriesMaterializer,
     {
       provide: ParticipationService,
       useFactory: (db: PrismaService) => new ParticipationService(db),
@@ -18,16 +20,18 @@ import { EventsService, type EventsDb } from './events.service';
     },
     {
       provide: WeekService,
-      useFactory: (db: PrismaService) => new WeekService(db),
-      inject: [PrismaService],
+      useFactory: (db: PrismaService, materializer: EventSeriesMaterializer) =>
+        new WeekService(db, undefined, materializer),
+      inject: [PrismaService, EventSeriesMaterializer],
     },
     // Сервис работает с минимальным интерфейсом БД — тесты без Prisma.
     {
       provide: EventsService,
-      useFactory: (prisma: PrismaService) => new EventsService(prisma as unknown as EventsDb),
-      inject: [PrismaService],
+      useFactory: (prisma: PrismaService, materializer: EventSeriesMaterializer) =>
+        new EventsService(prisma as unknown as EventsDb, undefined, materializer),
+      inject: [PrismaService, EventSeriesMaterializer],
     },
   ],
-  exports: [EventsService],
+  exports: [EventsService, EventSeriesMaterializer],
 })
 export class EventsModule {}

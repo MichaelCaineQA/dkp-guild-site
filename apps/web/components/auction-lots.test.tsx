@@ -13,6 +13,7 @@ const row = (overrides: Partial<AuctionListRow> = {}): AuctionListRow => ({
   status: 'OPEN',
   itemId: 'i-1',
   itemName: 'Клинок рассвета',
+  property: null,
   rarity: 'Легендарный',
   targetRoles: ['DPS'],
   startPrice: 100,
@@ -58,6 +59,7 @@ const state = (overrides: Partial<AuctionLiveState> = {}): AuctionLiveState => (
   lot: {
     id: 'a-1',
     status: 'OPEN',
+    property: null,
     startPrice: 100,
     step: 5,
     timerKind: 'FIRST_BID',
@@ -117,10 +119,48 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.clearAllMocks();
 });
 
 describe('AuctionLots: список (issue #98)', () => {
+  it('обновляет отсчёт каждую секунду, учитывает продление и показывает итог из среза', async () => {
+    vi.mocked(api).mockResolvedValue(page([row()]));
+    const snapshot = state();
+    const connection = { status: 'live' } as const;
+    const rejoin = vi.fn();
+    vi.mocked(useAuctionLot).mockReturnValue({ state: snapshot, connection, rejoin });
+    const view = <AuctionLots viewerMemberId="m-1" viewerRole="DPS" />;
+    const { rerender } = render(view);
+    const open = await screen.findByRole('button', { name: 'Открыть' });
+    vi.useFakeTimers({ toFake: ['performance', 'setInterval', 'clearInterval'] });
+    fireEvent.click(open);
+
+    expect(screen.getByText('До конца торгов: 01:00')).toBeDefined();
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByText('До конца торгов: 00:59')).toBeDefined();
+
+    const extended = { ...snapshot.lot, endsAt: '2026-11-10T18:02:00.000Z' };
+    vi.mocked(useAuctionLot).mockReturnValue({
+      state: { ...snapshot, lot: extended },
+      connection,
+      rejoin,
+    });
+    rerender(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" />);
+    expect(screen.getByText('До конца торгов: 01:29')).toBeDefined();
+    act(() => vi.advanceTimersByTime(90_000));
+    expect(screen.getByText('До конца торгов: 00:00')).toBeDefined();
+
+    vi.mocked(useAuctionLot).mockReturnValue({
+      state: { ...snapshot, lot: { ...extended, status: 'PENDING_HANDOFF' }, winner: AWARDED },
+      connection,
+      rejoin,
+    });
+    rerender(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" />);
+    expect(screen.getByText(/Торги окончены: победитель/)).toBeDefined();
+    expect(screen.queryByText(/До конца торгов/)).toBeNull();
+  });
+
   it('открытые лоты с ведущей ставкой и автором; пустой список — пояснение', async () => {
     vi.mocked(api).mockImplementation(async (path: string) =>
       path === '/auctions?status=OPEN&limit=20&offset=0' ? page([row()]) : page([]),
@@ -226,6 +266,26 @@ describe('AuctionLots: список (issue #98)', () => {
         expect.objectContaining({ method: 'POST', body: '{"amount":160}' }),
       ),
     );
+  });
+
+  it('после принятой ставки обновляет время окончания в списке', async () => {
+    let listing = row({ firstBidAt: null, endsAt: null });
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path === '/auctions/a-1/bids') {
+        listing = row({
+          firstBidAt: '2026-11-10T18:00:00.000Z',
+          endsAt: '2026-11-10T18:01:30.000Z',
+        });
+        return { endsAt: listing.endsAt };
+      }
+      return page([listing]);
+    });
+    render(<AuctionLots viewerMemberId="m-1" viewerRole="DPS" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Открыть' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Сделать ставку' }));
+
+    expect(await screen.findByText(/Кому нужна: ДД · до /)).toBeDefined();
   });
 
   it('до среза закрытого лота показывает загрузку результата', async () => {
@@ -385,13 +445,15 @@ describe('AuctionLots: перезапуск и отмена из карточк�
     expect(screen.getByRole('button', { name: 'Сделать ставку' })).toBeDefined();
     expect(screen.queryByRole('button', { name: 'Начать заново' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Отменить лот' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Завершить досрочно' })).toBeNull();
   });
 
-  it('Глава/Админ: в карточке действующего лота есть «Начать заново» и «Отменить лот»', async () => {
+  it('Глава/Админ видит перезапуск, отмену и досрочное завершение действующего лота', async () => {
     mockManageApi();
     await openCard(true);
     expect(screen.getByRole('button', { name: 'Начать заново' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Отменить лот' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Завершить досрочно' })).toBeDefined();
   });
 
   it('завершённый и отменённый лот действий не получает', async () => {
@@ -404,6 +466,7 @@ describe('AuctionLots: перезапуск и отмена из карточк�
       await screen.findByText('Лот: Клинок рассвета');
       expect(screen.queryByRole('button', { name: 'Начать заново' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Отменить лот' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Завершить досрочно' })).toBeNull();
       unmount();
     }
   });
@@ -495,7 +558,7 @@ describe('AuctionLots: перезапуск и отмена из карточк�
     expect((dialog.getByLabelText('Причина (попадёт в аудит)') as HTMLInputElement).value).toBe(
       'причина',
     );
-    expect(listLoads).toBe(loadsBefore + 1);
+    await waitFor(() => expect(listLoads).toBe(loadsBefore + 1));
     expect(live.rejoin).toHaveBeenCalled();
   });
 });

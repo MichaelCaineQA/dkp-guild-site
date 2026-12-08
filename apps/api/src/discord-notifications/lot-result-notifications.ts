@@ -2,8 +2,15 @@ import type { Prisma } from '@prisma/client';
 
 type LotResult =
   | { kind: 'cancelled'; itemName: string }
-  | { kind: 'no-winner'; itemName: string }
-  | { kind: 'awarded'; itemName: string; winnerName: string; price: number; correction: boolean }
+  | { kind: 'no-winner'; itemName: string; earlyCloseReason?: string }
+  | {
+      kind: 'awarded';
+      itemName: string;
+      winnerName: string;
+      price: number;
+      correction: boolean;
+      earlyCloseReason?: string;
+    }
   /** Факт передачи предмета (#388): итог торгов уже опубликован своим сообщением. */
   | { kind: 'handed-off'; itemName: string; winnerName: string };
 
@@ -92,7 +99,11 @@ export async function enqueueLotResult(
         : result.kind === 'handed-off'
           ? `Получатель: ${escapeDiscordText(result.winnerName)}`
           : `Победитель: ${escapeDiscordText(result.winnerName)}\nЦена: ${result.price} ДКП`;
-  const content = `${title}\nПредмет: ${escapeDiscordText(result.itemName)}\n${outcome}\nАукцион: ${auctionUrl()}`;
+  const earlyClose =
+    'earlyCloseReason' in result && result.earlyCloseReason
+      ? `\nЛот завершён досрочно\nПричина: ${escapeDiscordText(result.earlyCloseReason)}`
+      : '';
+  const content = `${title}\nПредмет: ${escapeDiscordText(result.itemName)}\n${outcome}${earlyClose}\nАукцион: ${auctionUrl()}`;
   await tx.discordNotification.create({
     data: {
       id,
@@ -120,7 +131,7 @@ export async function enqueueLotResult(
 export async function enqueueLotCreated(
   tx: Prisma.TransactionClient,
   auctionId: string,
-  lot: { itemName: string; startPrice: number },
+  lot: { itemName: string; startPrice: number; property?: string | null },
 ): Promise<void> {
   const guildId = process.env.DISCORD_GUILD_ID;
   if (!guildId || !/^\d+$/.test(guildId) || !process.env.DISCORD_BOT_TOKEN) return;
@@ -129,9 +140,10 @@ export async function enqueueLotCreated(
   const id = `lot-created:${guildId}:${auctionId}`;
   const { cursorKey, predecessorId } = await lockLotCursor(tx, guildId, auctionId);
   if (await tx.discordNotification.findUnique({ where: { id }, select: { id: true } })) return;
+  const property = lot.property ? `\nСвойство: ${escapeDiscordText(lot.property)}` : '';
   const content =
     `На аукцион выставлен предмет „${escapeDiscordText(lot.itemName)}“. ` +
-    `Стартовая цена — ${lot.startPrice} ДКП\nАукцион: ${auctionUrl()}`;
+    `Стартовая цена — ${lot.startPrice} ДКП${property}\nАукцион: ${auctionUrl()}`;
   await tx.discordNotification.create({
     data: {
       id,

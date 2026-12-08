@@ -88,15 +88,19 @@ function handoffTargetOf(lot: {
 
 /** Остаток времени лота: единое серверное время + локальный тик. */
 function useCountdown(endsAt: string | null, serverTime: string | null): string | null {
-  const [now, setNow] = useState(() => Date.now());
+  const [serverNow, setServerNow] = useState<number | null>(null);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    if (!serverTime) return;
+    const snapshotTime = Date.parse(serverTime);
+    const receivedAt = performance.now();
+    setServerNow(snapshotTime);
+    const timer = setInterval(() => {
+      setServerNow(snapshotTime + (performance.now() - receivedAt));
+    }, 1000);
     return () => clearInterval(timer);
-  }, []);
-  if (!endsAt || !serverTime) return null;
-  // смещение часов браузера относительно сервера — из среза/события
-  const offset = Date.parse(serverTime) - now;
-  const remaining = Date.parse(endsAt) - (now + offset);
+  }, [serverTime]);
+  if (!endsAt || !serverTime || serverNow === null) return null;
+  const remaining = Date.parse(endsAt) - serverNow;
   if (remaining <= 0) return '00:00';
   const totalSec = Math.ceil(remaining / 1000);
   const h = Math.floor(totalSec / 3600);
@@ -136,7 +140,7 @@ export function AuctionLots({
 }: {
   viewerMemberId: string | null;
   viewerRole: CombatRole | null;
-  /** Глава/Админ: кнопка «Создать лот» — лот без ивента (#137). */
+  /** Право auctions.create открывает форму лота из хранилища гильдии. */
   canCreateLot?: boolean;
   /** Глава/Админ: «Начать заново» и «Отменить лот» в карточке действующего лота (#386). */
   canDecideLot?: boolean;
@@ -261,12 +265,11 @@ function LotCard({
 }) {
   // Завершённый лот приглушён фоном, но остаётся читаемым (#388); ожидающий
   // выдачи — обычная карточка: действие по нему ещё не сделано.
-  const frame = row.status === 'CLOSED' ? 'border-line bg-surface-muted' : 'border-(--border)';
   return (
     <div
       role="group"
       aria-label={`Лот ${row.itemName}`}
-      className={`flex flex-wrap items-center justify-between gap-3 rounded border p-3 ${frame}`}
+      className={`flex flex-wrap items-center justify-between gap-3 rounded border border-line p-3 ${row.status === 'CLOSED' ? 'bg-surface-muted' : ''}`}
     >
       <div className="flex flex-col gap-1">
         <span className="font-medium">
@@ -329,11 +332,11 @@ function LotModal({
   row: AuctionListRow;
   viewerMemberId: string | null;
   viewerRole: CombatRole | null;
-  /** Глава/Админ: «Начать заново» и «Отменить лот» для действующего лота (#386). */
+  /** Только Глава и Админ управляют исходом торгов. */
   canDecideLot: boolean;
   /** Глава/Админ/Офицер: «Отметить выдачу» у лота в ожидании выдачи (#388). */
   canConfirmHandoff: boolean;
-  /** Ручное действие изменило лот — список перечитывает родитель. */
+  /** Изменился лот — список перечитывает родитель. */
   onChanged: () => void;
   onClose: () => void;
 }) {
@@ -355,8 +358,11 @@ function LotModal({
   // Итог действия заменяет выдачу среза целиком: у действия без победителя
   // (отмена, перезапуск) она пустая, пока не придёт свежий срез.
   const winner = applied ? applied.winner : (state?.winner ?? null);
-  const countdown = useCountdown(lot?.endsAt ?? null, state?.serverTime ?? null);
   const status = lot?.status ?? row.status;
+  const countdown = useCountdown(
+    lot?.endsAt ?? null,
+    status === 'OPEN' ? (state?.serverTime ?? null) : null,
+  );
 
   const {
     openManage,
@@ -429,13 +435,15 @@ function LotModal({
           {connection.status === 'connecting' && state && <Muted>Переподключение…</Muted>}
         </div>
 
+        {row.property && <p className="break-words">Свойство: {row.property}</p>}
+
         {notice && <Notice tone="success">{notice}</Notice>}
 
         {/* Ручные действия — только Главе/Админу и только с действующим лотом (#386);
             остальным роли интерфейс их не показывает, API ответит 403. На узком
             экране подпись занимает строку целиком, кнопки переносятся ниже. */}
         {canDecideLot && status === 'OPEN' && (
-          <div className="flex flex-wrap items-center gap-2 rounded border border-(--border) p-3">
+          <div className="flex flex-wrap items-center gap-2 rounded border border-line p-3">
             <div className="basis-full sm:basis-auto">
               <Muted>Действия с лотом</Muted>
             </div>
@@ -444,6 +452,9 @@ function LotModal({
             </Button>
             <Button disabled={managing} onClick={() => void startManage('cancel')}>
               Отменить лот
+            </Button>
+            <Button disabled={managing} onClick={() => void startManage('close')}>
+              Завершить досрочно
             </Button>
           </div>
         )}
@@ -461,8 +472,8 @@ function LotModal({
             value={row.discountPct > 0 ? `−${row.discountPct}%` : 'нет'}
           />
           <Detail
-            label="Анти-снайп"
-            value={`${row.antiSnipeSec} с (+${row.antiSnipeExtendSec} с)`}
+            label="Анти-снайп (окно / отсчёт)"
+            value={`${row.antiSnipeSec} с / ${row.antiSnipeExtendSec} с`}
           />
           <Detail
             label="Класс предмета"
@@ -560,6 +571,7 @@ function LotModal({
             targetRoles={row.targetRoles}
             topAmount={bids && bids.length > 0 ? bids[bids.length - 1]!.amount : null}
             viewerRole={viewerRole}
+            onPlaced={onChanged}
           />
         )}
         {status === 'OPEN' && !viewerMemberId && (
@@ -669,6 +681,7 @@ function BidForm({
   targetRoles,
   topAmount,
   viewerRole,
+  onPlaced,
 }: {
   lotId: string;
   startPrice: number;
@@ -680,6 +693,7 @@ function BidForm({
   /** Ведущая сумма живой ставки — минимум растёт realtime. */
   topAmount: number | null;
   viewerRole: CombatRole | null;
+  onPlaced: () => void;
 }) {
   const min = minBidAmount({ startPrice, step }, topAmount);
   const [amount, setAmount] = useState(String(min));
@@ -711,6 +725,7 @@ function BidForm({
         body: JSON.stringify({ amount: parsed }),
       });
       setPlaced(true); // подтверждение видно, пока сокет не обновит историю
+      onPlaced();
     } catch (error) {
       setFormError(
         (error as { status?: number }).status === 429
@@ -723,7 +738,7 @@ function BidForm({
   };
 
   return (
-    <div className="flex flex-col gap-2 rounded border border-(--border) p-3">
+    <div className="flex flex-col gap-2 rounded border border-line p-3">
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1">
           <span>

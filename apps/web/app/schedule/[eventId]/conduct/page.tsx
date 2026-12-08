@@ -16,7 +16,7 @@ import { createRequestId } from '../../../../lib/request-id';
 import { api } from '../../../../lib/api';
 import { useClientPage } from '../../../../lib/pagination';
 import { AbsentMembersPanel } from '../../../../components/absent-members-panel';
-import { RaidLeadCodePanel } from '../../../../components/checkin-panels';
+import { CheckInPanel, RaidLeadCodePanel } from '../../../../components/checkin-panels';
 import { FINISH_EVENT_COPY, START_EVENT_COPY } from '../../../../components/event-actions';
 import { LootPanel } from '../../../../components/loot-panel';
 import { SummaryCorrectionDialog } from '../../../../components/summary-correction-dialog';
@@ -185,6 +185,7 @@ export default function ConductPage() {
             key={`codes-${version}`}
             eventId={eventId}
             status={event.status}
+            showOwnCheckIn={Boolean(user.memberId)}
             error={statusError}
             onDone={(msg) => {
               setStatusError('');
@@ -215,8 +216,8 @@ export default function ConductPage() {
             {rows.reduce((sum, row) => sum + row.dkpEarned, 0)} ДКП
           </p>
           <p className="mb-3 text-xs text-secondary">
-            Автостатус рассчитан по текущим кодам и отсутствиям; пока окна не закрыты, он может
-            измениться. Ранее сохранённая ручная отметка имеет приоритет.
+            Статус рассчитан по текущим кодам и отсутствиям. Пока окна не закрыты, он может
+            измениться.
           </p>
           <Button disabled={busy} onClick={() => void load()}>
             Обновить список
@@ -330,12 +331,14 @@ export default function ConductPage() {
 function ConductActionsPanel({
   eventId,
   status,
+  showOwnCheckIn,
   error,
   onDone,
   onError,
 }: {
   eventId: string;
   status: string;
+  showOwnCheckIn: boolean;
   error: string;
   onDone: (message: string) => void;
   onError: (message: string) => void;
@@ -402,6 +405,7 @@ function ConductActionsPanel({
         </p>
       )}
       <RaidLeadCodePanel eventId={eventId} />
+      {showOwnCheckIn && <CheckInPanel eventId={eventId} />}
       {error && <ErrorText>{error}</ErrorText>}
       {pending && (
         <ConfirmDialog

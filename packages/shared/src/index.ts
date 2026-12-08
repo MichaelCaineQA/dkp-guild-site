@@ -7,6 +7,7 @@ export * from './permissions';
 export * from './members';
 export * from './settings';
 export * from './schedule';
+export * from './series-announcement';
 export * from './checkin';
 export * from './absences';
 export * from './conduct';

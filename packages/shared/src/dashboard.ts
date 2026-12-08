@@ -62,6 +62,7 @@ export interface DashboardEvent {
   /** Режим участия (#351): MANDATORY — обязательный, VOLUNTARY — добровольный. */
   participation: EventParticipation;
   status: string;
+  seriesId?: string | null;
   startsAt: string;
   endsAt: string;
   dkpReward: number;

@@ -26,6 +26,7 @@ import { EventRoster } from './event-roster';
 import { EventSignups } from './event-signups';
 import { EditEventRewardDialog } from './edit-event-reward-dialog';
 import { EditEventScopeDialog } from './edit-event-scope-dialog';
+import { EditRecurringEventDialog } from './edit-recurring-event-dialog';
 import {
   Badge,
   Button,
@@ -64,6 +65,8 @@ export function EventCard({
   const [busy, setBusy] = useState(false);
   const [editingReward, setEditingReward] = useState(false);
   const [editingScope, setEditingScope] = useState(false);
+  const [editingRecurring, setEditingRecurring] = useState(false);
+  const [cancelScopeOpen, setCancelScopeOpen] = useState(false);
   const [editingRaidLead, setEditingRaidLead] = useState(false);
   const [members, setMembers] = useState<Array<{ id: string; nickname: string }> | null>(null);
   const [raidLeadId, setRaidLeadId] = useState(event.raidLeadId);
@@ -135,13 +138,13 @@ export function EventCard({
     }
   };
 
-  const changeStatus = async (action: StatusAction) => {
+  const changeStatus = async (action: StatusAction, cancelScope?: 'SERIES') => {
     setBusy(true);
     setMessage(null);
     try {
       await api(`/events/${event.id}/status`, {
         method: 'POST',
-        body: JSON.stringify({ status: action }),
+        body: JSON.stringify({ status: action, ...(cancelScope ? { cancelScope } : {}) }),
       });
       setStatusOverride({ from: event.status, to: action });
       setPending(null);
@@ -312,7 +315,9 @@ export function EventCard({
 
           {/* Чек-ин кодами (план 2.2): игрок отмечается, управляющий видит код.
               Финальное окно открыто и после окончания рейда — его открывает «Завершить ивент». */}
-          {status !== 'CANCELLED' && <CheckInPanel eventId={event.id} />}
+          {user?.memberId && status !== 'CANCELLED' && (
+            <CheckInPanel key={`player-code-${codesVersion}`} eventId={event.id} />
+          )}
           {canConduct && status !== 'CANCELLED' && (
             <RaidLeadCodePanel key={codesVersion} eventId={event.id} />
           )}
@@ -354,11 +359,16 @@ export function EventCard({
             {showScopeAction && (
               <Button onClick={() => setEditingScope(true)}>Изменить состав</Button>
             )}
+            {canManage && status === 'PLANNED' && event.seriesId && (
+              <Button onClick={() => setEditingRecurring(true)}>Изменить ивент</Button>
+            )}
             {showCancelAction && (
               <Button
                 variant="danger"
                 disabled={busy}
-                onClick={() => void changeStatus('CANCELLED')}
+                onClick={() =>
+                  event.seriesId ? setCancelScopeOpen(true) : void changeStatus('CANCELLED')
+                }
               >
                 Отменить
               </Button>
@@ -376,6 +386,46 @@ export function EventCard({
         >
           <p>{copy.text}</p>
         </ConfirmDialog>
+      )}
+      {cancelScopeOpen && event.seriesId && (
+        <Modal
+          title="Отменить повторяющийся ивент"
+          onClose={() => !busy && setCancelScopeOpen(false)}
+        >
+          <div className="space-y-4">
+            <p>Отменить выбранный ивент или всю серию?</p>
+            <div className="space-y-2">
+              <Button disabled={busy} onClick={() => void changeStatus('CANCELLED')}>
+                Этот ивент
+              </Button>
+              <p className="text-sm text-secondary">Отменить только выбранное событие.</p>
+              <Button
+                variant="danger"
+                disabled={busy}
+                onClick={() => void changeStatus('CANCELLED', 'SERIES')}
+              >
+                Всю серию
+              </Button>
+              <p className="text-sm text-secondary">
+                Запланированные и идущие ивенты отменятся, будущие повторы прекратятся.
+              </p>
+            </div>
+            <Button disabled={busy} onClick={() => setCancelScopeOpen(false)}>
+              Назад
+            </Button>
+          </div>
+        </Modal>
+      )}
+      {editingRecurring && event.seriesId && (
+        <EditRecurringEventDialog
+          event={event}
+          canReassignRaidLead={canReassignRaidLead}
+          onClose={() => setEditingRecurring(false)}
+          onChanged={() => {
+            onChanged();
+            onClose();
+          }}
+        />
       )}
       {editingReward && canManage && status === 'PLANNED' && (
         <EditEventRewardDialog

@@ -40,6 +40,13 @@ export function CheckInPanel({ eventId }: { eventId: string }) {
       setView(data);
       setError(null);
     } catch (err) {
+      if ((err as { status?: number }).status === 403) {
+        latest.current = null;
+        setView(null);
+        setPicked(null);
+        setError(null);
+        return;
+      }
       setError(
         (err as { status?: number }).status === 429
           ? 'Слишком много запросов. Статус чек-ина обновится автоматически.'
@@ -96,6 +103,10 @@ export function CheckInPanel({ eventId }: { eventId: string }) {
 
   const phaseLabel = view.phase === 'START' ? 'старт' : 'финал';
 
+  if (view.status === 'REVOKED') {
+    return <p className="text-sm text-danger">Отметка снята ({phaseLabel})</p>;
+  }
+
   if (result?.phase === view.phase && result.status === 'PASSED') {
     return <p className="text-sm text-success">✅ Отмечены ({phaseLabel}) — ДКП начислены</p>;
   }
@@ -122,7 +133,7 @@ export function CheckInPanel({ eventId }: { eventId: string }) {
   }
 
   return (
-    <div className="mt-3">
+    <div className="mt-3" role="group" aria-label={`Мой чек-ин (${phaseLabel})`}>
       <p className="mb-2 text-sm font-semibold">Отметиться кодом ({phaseLabel}):</p>
       <div className="flex flex-wrap gap-2">
         {view.choices.map((code) => (
