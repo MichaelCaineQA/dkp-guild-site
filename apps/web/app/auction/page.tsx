@@ -58,7 +58,6 @@ interface ItemFormState {
   name: string;
   rarity: string;
   slot: string;
-  archboss: boolean;
   price: string;
   roles: ItemTargetRole[];
   comment: string;
@@ -69,7 +68,6 @@ const EMPTY_FORM: ItemFormState = {
   name: '',
   rarity: '',
   slot: '',
-  archboss: false,
   price: '',
   roles: ['ALL'],
   comment: '',
@@ -93,6 +91,10 @@ export default function AuctionPage() {
   const [search, setSearch] = useState('');
   // Поиск уходит на сервер с отступом в 300 мс — по каждому нажатию клавиши запроса нет.
   const [needle, setNeedle] = useState('');
+  const [rarityFilter, setRarityFilter] = useState('');
+  const [slotFilter, setSlotFilter] = useState('');
+  const [archbossFilter, setArchbossFilter] = useState('');
+  const [roleFilter, setRoleFilter] = useState('');
   const [form, setForm] = useState<ItemFormState | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -137,9 +139,14 @@ export default function AuctionPage() {
     };
   }, [user]);
 
-  // Справочник листается на сервере (#389): страницы и поиск по названию —
-  // в базе; пока вкладка не открыта, запросов нет.
+  // Пока вкладка не открыта, запросов к справочнику нет.
   const allowed = !!user && (!!user.memberId || !!user.isAdmin);
+  const filters = new URLSearchParams();
+  if (needle) filters.set('q', needle);
+  if (rarityFilter) filters.set('rarity', rarityFilter);
+  if (slotFilter) filters.set('slot', slotFilter);
+  if (archbossFilter) filters.set('isArchboss', archbossFilter);
+  if (roleFilter) filters.set('targetRole', roleFilter);
   const catalog = usePagedQuery<ItemRow>({
     url: (page) => {
       if (tab !== 'items' || sessionLoading || !allowed) return null;
@@ -147,10 +154,10 @@ export default function AuctionPage() {
         limit: String(page.limit),
         offset: String(page.offset),
       });
-      if (needle) params.set('q', needle);
+      filters.forEach((value, key) => params.set(key, value));
       return `/items?${params}`;
     },
-    resetKey: needle,
+    resetKey: filters.toString(),
     limit: ITEM_PAGE_SIZE,
   });
   const { entries: visible, loading, error, reload } = catalog;
@@ -179,7 +186,6 @@ export default function AuctionPage() {
       name: item.name,
       rarity: item.rarity ?? '',
       slot: item.slot ?? '',
-      archboss: item.isArchboss,
       price: item.defaultStartPrice === null ? '' : String(item.defaultStartPrice),
       roles: item.targetRoles,
       comment: '',
@@ -208,7 +214,6 @@ export default function AuctionPage() {
       name: form.name,
       rarity: form.rarity || null,
       slot: form.slot || null,
-      isArchboss: form.archboss,
       targetRoles: form.roles,
       defaultStartPrice: form.price.trim() === '' ? null : Number(form.price),
     };
@@ -288,6 +293,61 @@ export default function AuctionPage() {
                   {canManage && <Button onClick={openCreate}>Добавить предмет</Button>}
                 </div>
               </div>
+              <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <Field label="Редкость">
+                  <Select
+                    className="w-full"
+                    value={rarityFilter}
+                    onChange={(e) => setRarityFilter(e.target.value)}
+                  >
+                    <option value="">Любая</option>
+                    {ITEM_RARITIES.map((rarity) => (
+                      <option key={rarity} value={rarity}>
+                        {rarity}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Слот">
+                  <Select
+                    className="w-full"
+                    value={slotFilter}
+                    onChange={(e) => setSlotFilter(e.target.value)}
+                  >
+                    <option value="">Любой</option>
+                    {ITEM_SLOTS.map((slot) => (
+                      <option key={slot} value={slot}>
+                        {slot}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Архибосс">
+                  <Select
+                    className="w-full"
+                    value={archbossFilter}
+                    onChange={(e) => setArchbossFilter(e.target.value)}
+                  >
+                    <option value="">Любая отметка</option>
+                    <option value="true">Да</option>
+                    <option value="false">Нет</option>
+                  </Select>
+                </Field>
+                <Field label="Кому нужна">
+                  <Select
+                    className="w-full"
+                    value={roleFilter}
+                    onChange={(e) => setRoleFilter(e.target.value)}
+                  >
+                    <option value="">Любая роль</option>
+                    {ITEM_TARGET_ROLES.map((role) => (
+                      <option key={role} value={role}>
+                        {ITEM_TARGET_ROLE_LABELS[role]}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </div>
               {error && (
                 <LoadError message="Не удалось загрузить справочник предметов" onRetry={reload} />
               )}
@@ -366,7 +426,9 @@ export default function AuctionPage() {
                       {visible.length === 0 && (
                         <tr>
                           <Table.Td colSpan={canManage ? 8 : 7}>
-                            <Muted>{needle ? 'Ничего не найдено' : 'Справочник пока пуст'}</Muted>
+                            <Muted>
+                              {filters.size ? 'Ничего не найдено' : 'Справочник пока пуст'}
+                            </Muted>
                           </Table.Td>
                         </tr>
                       )}
@@ -441,20 +503,6 @@ export default function AuctionPage() {
                     <option value={form.rarity}>{form.rarity}</option>
                   )}
               </Select>
-            </Field>
-            <Field label="Архибосс">
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={form.archboss}
-                  onChange={(e) => setForm({ ...form, archboss: e.target.checked })}
-                />
-                Оружие Архибоссов — сильнейших мировых боссов
-              </label>
-              <p className="text-sm text-secondary">
-                Редкость указывается как в игре (например, «Эпический 1») — флаг лишь относит
-                предмет к архибосс-оружию.
-              </p>
             </Field>
             <Field label="Слот">
               <Select

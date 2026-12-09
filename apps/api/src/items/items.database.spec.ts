@@ -103,6 +103,79 @@ suite('Справочник предметов: маршруты и PostgreSQL',
     expect((await request('DELETE', {})).status).toBe(400);
   });
 
+  it('применяет фильтры справочника до пагинации и подсчёта общего числа', async () => {
+    const fixtures = [
+      {
+        name: `${itemName} A`,
+        slot: 'Оружие',
+        rarity: 'Эпический 2',
+        isArchboss: true,
+        targetRoles: ['DPS', 'TANK'] as const,
+      },
+      {
+        name: `${itemName} B`,
+        slot: 'WEAPON',
+        rarity: 'Эпический 2',
+        isArchboss: true,
+        targetRoles: ['TANK'] as const,
+      },
+      {
+        name: `${itemName} C`,
+        slot: 'Оружие',
+        rarity: 'Эпический 2',
+        isArchboss: false,
+        targetRoles: ['TANK'] as const,
+      },
+      {
+        name: `${itemName} D`,
+        slot: 'Кольцо',
+        rarity: 'Эпический 2',
+        isArchboss: true,
+        targetRoles: ['TANK'] as const,
+      },
+      {
+        name: `${itemName} E`,
+        slot: 'Оружие',
+        rarity: 'Эпический 1',
+        isArchboss: true,
+        targetRoles: ['TANK'] as const,
+      },
+      {
+        name: `${itemName} F`,
+        slot: 'Оружие',
+        rarity: 'Эпический 2',
+        isArchboss: true,
+        targetRoles: ['ALL'] as const,
+      },
+    ];
+    await db.item.createMany({
+      data: fixtures.map((item) => ({ ...item, targetRoles: [...item.targetRoles] })),
+    });
+    try {
+      const filters = {
+        q: itemName.toUpperCase(),
+        rarity: 'Эпический 2',
+        slot: 'Оружие',
+        isArchboss: 'true',
+        targetRole: 'TANK',
+        limit: '1',
+        offset: '1',
+      };
+      const response = await fetch(`${url}/items?${new URLSearchParams(filters)}`);
+
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        total: 2,
+        entries: [{ name: `${itemName} B` }],
+      });
+
+      const regular = await service.list({ ...filters, isArchboss: 'false', offset: '0' });
+      expect(regular).toMatchObject({ total: 1, entries: [{ name: `${itemName} C` }] });
+    } finally {
+      await db.item.deleteMany({ where: { name: { startsWith: `${itemName} ` } } });
+    }
+  });
+
   it('сохраняет выбор в профиле и параметры торгов при изменении предмета с лотом', async () => {
     await db.member.update({ where: { id: memberId }, data: { preferredItemId: itemId } });
     const drop = await db.lootDrop.create({ data: { itemId } });

@@ -69,21 +69,19 @@ export const TL_SLOT_TO_RU: Record<string, string> = {
 
 /** Архибоссы TL, по именам которых в выгрузке определяется архибосс-оружие. */
 export const TL_ARCHBOSS_NAMES = [
-  'белландир',
+  "бел'адир",
   'тевент',
-  'ковазан',
-  'калант',
-  'морока',
-  'морукай',
-  'адентус',
-  'джанарот',
+  'браук',
+  'корди',
+  'делуз нуа',
+  'делуз ноа',
 ] as const;
 
-/** Оружие Архибоссов (решение 21/#208): оружие и имя содержит имя босса. */
-export function isTlArchboss(slot: string | null, name: string): boolean {
-  if (slot !== 'Оружие') return false;
-  const lower = name.toLowerCase();
-  return TL_ARCHBOSS_NAMES.some((boss) => lower.includes(boss));
+/** Классификация по правилам #432. «Ноа» — написание в игровой выгрузке. */
+export function isTlArchboss(slot: string | null, name: string, rarity: string | null): boolean {
+  if ((slot !== 'Оружие' && slot !== 'WEAPON') || rarity === 'Легендарный') return false;
+  const normalized = name.toLowerCase().replace(/[’‘ʼ]/g, "'");
+  return TL_ARCHBOSS_NAMES.some((boss) => normalized.includes(boss));
 }
 
 const TIER_ORDER: Record<string, number> = { T1: 1, T2: 2, T3: 3 };

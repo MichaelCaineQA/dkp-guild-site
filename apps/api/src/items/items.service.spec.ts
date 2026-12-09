@@ -219,7 +219,7 @@ describe('ItemsService (issue #92)', () => {
     const service = new ItemsService(db);
 
     const created = await service.create(
-      { ...INPUT, name: 'Боевой клинок Тевента', isArchboss: true },
+      { ...INPUT, name: 'Боевой клинок Тевента', isArchboss: false },
       ACTOR,
     );
     expect(created.isArchboss).toBe(true);
@@ -227,7 +227,7 @@ describe('ItemsService (issue #92)', () => {
       true,
     );
 
-    await service.update(created.id, { ...INPUT, ...COMMENT, isArchboss: false }, ACTOR);
+    await service.update(created.id, { ...INPUT, ...COMMENT, isArchboss: true }, ACTOR);
     expect((await service.list()).entries.find((item) => item.id === created.id)?.isArchboss).toBe(
       false,
     );
