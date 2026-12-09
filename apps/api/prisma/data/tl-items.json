@@ -13854,7 +13854,7 @@
     "slot": "Оружие",
     "tier": "T2",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Crossbow_00030.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 83,
@@ -13900,7 +13900,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/october/IT_P_Crossbow_00030A.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 101,
@@ -14082,7 +14082,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/launch/crossbow_aa_t3_boss_002.png",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 99,
@@ -15107,7 +15107,7 @@
     "slot": "Оружие",
     "tier": "T2",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Spear_00026.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 155,
@@ -15914,7 +15914,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Wand_10002.webp",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 71,
@@ -16120,7 +16120,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/october/IT_P_Sword2h_00052A.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 129,
@@ -16268,7 +16268,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/launch/sword2h_aa_t3_boss_002.png",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 93,
@@ -17012,7 +17012,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Bow_10001.webp",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 204,
@@ -17172,7 +17172,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/october/IT_P_Staff_00018B.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 94,
@@ -17593,7 +17593,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/T3/launch/orb_aaa_t1_raid_001.png",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 79,
@@ -17799,7 +17799,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Sword2h_00028.webp",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 65,
@@ -17839,7 +17839,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Crossbow_00033.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 79,
@@ -17927,7 +17927,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/launch/spear_aa_t3_boss_001.png",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 173,
@@ -18009,7 +18009,7 @@
     "slot": "Оружие",
     "tier": "T2",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Crossbow_00033A.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 84,
@@ -18055,7 +18055,7 @@
     "slot": "Оружие",
     "tier": "T2",
     "iconPath": "/tl-icons/T3/launch/orb_aa_t2_arch_001.png",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 46,
@@ -18137,7 +18137,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Spear_10001.webp",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 189,
@@ -18545,7 +18545,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/launch/dagger_aa_t3_boss_002.png",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 124,
@@ -18682,7 +18682,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/october/IT_P_Dagger_00052A.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 85,
@@ -18934,7 +18934,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/launch/sword2h_aa_t3_boss_003.png",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 190,
@@ -19422,7 +19422,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Sword_00034.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 53,
@@ -19468,7 +19468,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/launch/sword2h_aa_t3_boss_002.png",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 93,
@@ -19644,7 +19644,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Crossbow_00035.webp",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 72,
@@ -19856,7 +19856,7 @@
     "slot": "Оружие",
     "tier": "T2",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Bow_00017.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 165,
@@ -20029,7 +20029,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/october/IT_P_Bow_00017A.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 197,
@@ -21064,7 +21064,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/october/IT_P_Sword_00052A.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 60,
@@ -21280,7 +21280,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Sword_10002.webp",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 70,
@@ -21370,7 +21370,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/october/IT_P_Spear_00026A.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 182,
@@ -21714,7 +21714,7 @@
     "slot": "Оружие",
     "tier": "T2",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Staff_00019A.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 79,
@@ -21939,7 +21939,7 @@
     "slot": "Оружие",
     "tier": "T2",
     "iconPath": "/tl-icons/T3/launch/orb_aa_t2_arch_001.png",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 41,
@@ -22025,7 +22025,7 @@
     "slot": "Оружие",
     "tier": "T2",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Sword2h_00052.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 109,
@@ -22535,7 +22535,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Spear_00018.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 145,
@@ -22658,7 +22658,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/launch/dagger_aa_t3_boss_002.png",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 124,
@@ -22787,7 +22787,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/october/IT_P_Wand_00015A.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 47,
@@ -22868,7 +22868,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Staff_00019.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 73,
@@ -23363,7 +23363,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Crossbow_10001.webp",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 96,
@@ -23413,7 +23413,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Sword2h_10001.webp",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 141,
@@ -23617,7 +23617,7 @@
     "slot": "Оружие",
     "tier": "T2",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Spear_00018A.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 155,
@@ -23864,7 +23864,7 @@
     "slot": "Оружие",
     "tier": "T2",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Sword_00034A.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 51,
@@ -23952,7 +23952,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Sword2h_00039.webp",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 189,
@@ -24080,7 +24080,7 @@
     "slot": "Оружие",
     "tier": "T2",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Staff_00018A.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 79,
@@ -24166,7 +24166,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/launch/sword2h_aa_t3_boss_003.png",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 190,
@@ -24864,7 +24864,7 @@
     "slot": "Оружие",
     "tier": "T2",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Wand_00015.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 38,
@@ -24986,7 +24986,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Dagger_00037.webp",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 112,
@@ -25184,7 +25184,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/october/IT_P_Orb_00019A.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 49,
@@ -25713,7 +25713,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Dagger_10001.webp",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 110,
@@ -25763,7 +25763,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Spear_00021.webp",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 126,
@@ -25803,7 +25803,7 @@
     "slot": "Оружие",
     "tier": "T3",
     "iconPath": "/tl-icons/T3/launch/spear_aa_t3_boss_001.png",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 173,
@@ -26272,7 +26272,7 @@
     "slot": "Оружие",
     "tier": "T2",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Sword_00052.webp",
-    "isArchboss": false,
+    "isArchboss": true,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 51,
@@ -26684,7 +26684,7 @@
     "slot": "Оружие",
     "tier": "T1",
     "iconPath": "/tl-icons/Equip/Weapon/IT_P_Staff_10002.webp",
-    "isArchboss": true,
+    "isArchboss": false,
     "requiredLevel": 1,
     "baseStats": {
       "attack_power_main_hand": 102,

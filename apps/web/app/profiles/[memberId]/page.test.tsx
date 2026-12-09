@@ -287,8 +287,9 @@ it('выбор предпочитаемого предмета уходит в P
   render(<ProfilePage />);
   await screen.findByText('Профиль: Алистер');
   fireEvent.change(screen.getByLabelText('Желаемый предмет'), {
-    target: { value: 'item-1' },
+    target: { value: 'расСВЕТ' },
   });
+  fireEvent.click(await screen.findByRole('option', { name: 'Клинок рассвета' }));
   fireEvent.change(screen.getByLabelText('Комментарий'), { target: { value: 'Мой предмет' } });
   fireEvent.click(screen.getByRole('button', { name: 'Сохранить профиль' }));
   await screen.findByRole('status');
@@ -313,8 +314,9 @@ it('отказ кулдауна с сервера показывается в ф
   render(<ProfilePage />);
   await screen.findByText('Профиль: Алистер');
   fireEvent.change(screen.getByLabelText('Желаемый предмет'), {
-    target: { value: 'item-1' },
+    target: { value: 'рассвета' },
   });
+  fireEvent.click(await screen.findByRole('option', { name: 'Клинок рассвета' }));
   fireEvent.change(screen.getByLabelText('Комментарий'), { target: { value: 'Мой предмет' } });
   fireEvent.click(screen.getByRole('button', { name: 'Сохранить профиль' }));
   await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('раз в 14 дн.'));
@@ -331,17 +333,18 @@ it('два списка желаемого: обычный без архибос
   });
   render(<ProfilePage />);
   await screen.findByText('Профиль: Алистер');
-  // Ждём справочник: опции обоих списков должны быть на месте.
-  await screen.findByText('Боевой клинок Тевента');
+  fireEvent.change(screen.getByLabelText('Желаемый предмет'), { target: { value: 'клинок' } });
+  const regular = await screen.findByRole('listbox', { name: 'Желаемый предмет' });
+  expect(within(regular).getByRole('option', { name: 'Клинок рассвета' })).toBeDefined();
+  expect(within(regular).queryByRole('option', { name: /Тевента/ })).toBeNull();
 
-  const regular = screen.getByLabelText('Желаемый предмет') as HTMLSelectElement;
-  const archboss = screen.getByLabelText('Желаемое архибосс-оружие') as HTMLSelectElement;
-  const optionValues = (select: HTMLSelectElement) =>
-    Array.from(select.options).map((option) => option.value);
-  expect(optionValues(regular)).toEqual(['', 'item-1']);
-  expect(optionValues(archboss)).toEqual(['', 'item-arch']);
-
-  fireEvent.change(archboss, { target: { value: 'item-arch' } });
+  fireEvent.mouseDown(screen.getByLabelText('Желаемое архибосс-оружие'));
+  fireEvent.change(screen.getByLabelText('Желаемое архибосс-оружие'), {
+    target: { value: 'клинок' },
+  });
+  const archboss = await screen.findByRole('listbox', { name: 'Желаемое архибосс-оружие' });
+  expect(within(archboss).queryByRole('option', { name: /рассвета/ })).toBeNull();
+  fireEvent.click(within(archboss).getByRole('option', { name: /Тевента/ }));
   fireEvent.change(screen.getByLabelText('Комментарий'), {
     target: { value: 'Хочу клинок Тевента' },
   });

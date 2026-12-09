@@ -83,8 +83,12 @@ export const itemInputSchema = z.object({
   name: z.string().trim().min(1, 'Название обязательно').max(80, 'Название: до 80 символов'),
   rarity: optionalLabel(40),
   slot: optionalLabel(40),
-  /** Отметка «Архибосс» (issue #208): оружие Архибоссов, отдельного качества нет. */
-  isArchboss: z.boolean().optional().default(false),
+  /** Совместимость с прежними клиентами. Сервер вычисляет отметку сам. */
+  isArchboss: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe('Сервер рассчитывает отметку по названию, слоту и редкости.'),
   targetRoles: z
     .array(z.enum(ITEM_TARGET_ROLES))
     .min(1, 'Выберите, кому нужен предмет')
@@ -145,6 +149,10 @@ export const itemsQuerySchema = z.object({
     .max(80)
     .transform((value) => (value ? value : undefined))
     .optional(),
+  rarity: z.enum(ITEM_RARITIES).optional(),
+  slot: z.enum(ITEM_SLOTS).optional(),
+  isArchboss: z.enum(['true', 'false']).optional(),
+  targetRole: z.enum(ITEM_TARGET_ROLES).optional(),
   ...paginationFields(200, 50),
 });
 export type ItemsQuery = z.infer<typeof itemsQuerySchema>;

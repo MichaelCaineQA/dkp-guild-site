@@ -30,6 +30,7 @@ import {
   ErrorText,
   Field,
   Input,
+  ItemPicker,
   Notice,
   Page,
   PageHeader,
@@ -384,40 +385,36 @@ export default function ProfilePage() {
                     required={otherFieldsChanged}
                   />
                   <Field label="Желаемый предмет">
-                    <Select
+                    <ItemPicker
+                      items={(items ?? []).filter((item) => !item.isArchboss)}
                       value={preferredItem}
-                      onChange={(e) => setPreferredItem(e.target.value)}
-                      aria-label="Желаемый предмет"
-                    >
-                      <option value="">Не выбран</option>
-                      {(items ?? [])
-                        .filter((item) => !item.isArchboss)
-                        .map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.name}
-                          </option>
-                        ))}
-                    </Select>
+                      selectedName={
+                        preferredItem === profile.preferredItem?.id
+                          ? profile.preferredItem.name
+                          : undefined
+                      }
+                      onChange={setPreferredItem}
+                      ariaLabel="Желаемый предмет"
+                      placeholder="Поиск по названию"
+                    />
                     <p className="text-sm text-secondary">
                       Даёт скидку при победе в лоте с этим предметом. Боевую роль и желаемые
                       предметы можно менять не чаще раза в 2 недели — у каждого поля свой отсчёт.
                     </p>
                   </Field>
                   <Field label="Желаемое архибосс-оружие">
-                    <Select
+                    <ItemPicker
+                      items={(items ?? []).filter((item) => item.isArchboss)}
                       value={preferredArchbossItem}
-                      onChange={(e) => setPreferredArchbossItem(e.target.value)}
-                      aria-label="Желаемое архибосс-оружие"
-                    >
-                      <option value="">Не выбрано</option>
-                      {(items ?? [])
-                        .filter((item) => item.isArchboss)
-                        .map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {item.name}
-                          </option>
-                        ))}
-                    </Select>
+                      selectedName={
+                        preferredArchbossItem === profile.preferredArchbossItem?.id
+                          ? profile.preferredArchbossItem.name
+                          : undefined
+                      }
+                      onChange={setPreferredArchbossItem}
+                      ariaLabel="Желаемое архибосс-оружие"
+                      placeholder="Поиск по названию"
+                    />
                     <p className="text-sm text-secondary">
                       Отдельное желание со своей скидкой и своим кулдауном смены; если
                       архибосс-оружия в справочнике ещё нет — список пуст.

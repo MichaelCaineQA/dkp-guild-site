@@ -22,6 +22,7 @@ export function ItemPicker({
   value,
   onChange,
   ariaLabel,
+  selectedName,
   placeholder = 'Выберите предмет…',
   disabled = false,
 }: {
@@ -30,10 +31,13 @@ export function ItemPicker({
   value: string;
   onChange: (id: string) => void;
   ariaLabel: string;
+  /** Подпись сохранённого выбора, если его больше нет среди доступных вариантов. */
+  selectedName?: string;
   placeholder?: string;
   disabled?: boolean;
 }) {
   const selected = items.find((item) => item.id === value) ?? null;
+  const displayName = selected?.name ?? selectedName ?? '';
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -73,7 +77,7 @@ export function ItemPicker({
         aria-label={ariaLabel}
         placeholder={placeholder}
         disabled={disabled}
-        value={open ? query : (selected?.name ?? '')}
+        value={open ? query : displayName}
         onFocus={() => setOpen(true)}
         // Повторный клик по уже сфокусированному полю после выбора — снова
         // открываем список (onFocus при этом не срабатывает).
@@ -83,9 +87,9 @@ export function ItemPicker({
           setOpen(true);
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && open && visible.length > 0) {
+          if (event.key === 'Enter' && open) {
             event.preventDefault();
-            pick(visible[0]);
+            if (visible[0]) pick(visible[0]);
           }
           // Esc закрывает только список: preventDefault гасит default-поведение
           // нативного <dialog>, иначе закрылся бы весь диалог лота.
@@ -111,7 +115,13 @@ export function ItemPicker({
                   key={item.id}
                   role="option"
                   aria-selected={item.id === value}
-                  onClick={() => pick(item)}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={(event) => {
+                    // Field оборачивает пикер в label. Его клик по опции не
+                    // должен перемещать фокус и заново открывать список.
+                    event.preventDefault();
+                    pick(item);
+                  }}
                   className="cursor-pointer rounded-lg px-2 py-1.5 hover:bg-surface-muted"
                 >
                   <ItemTooltip itemId={item.id}>
@@ -149,13 +159,14 @@ export function ItemPicker({
           )}
         </div>
       )}
-      {selected && !open && (
+      {displayName && !open && (
         <div className="mt-1 text-xs text-secondary">
-          Выбрано: <span className="font-medium text-primary">{selected.name}</span>
-          {selected.rarity ? ` (${selected.rarity})` : ''}
-          {selected.isArchboss ? ' — Архибосс' : ''}{' '}
+          Выбрано: <span className="font-medium text-primary">{displayName}</span>
+          {selected?.rarity ? ` (${selected.rarity})` : ''}
+          {selected?.isArchboss ? ' — Архибосс' : ''}{' '}
           <button
             type="button"
+            disabled={disabled}
             onClick={() => {
               onChange('');
               setQuery('');

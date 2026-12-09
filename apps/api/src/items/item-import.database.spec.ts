@@ -225,7 +225,7 @@ suite('Импорт игрового каталога на существующ�
       expect(firstImport.find((item) => item.id === lotItemId)).toMatchObject({
         ...officerFields,
         slot: 'Оружие',
-        isArchboss: true,
+        isArchboss: false,
         tier: 'T1',
         iconPath: '/tl-icons/Equip/Weapon/IT_P_Sword_10002.webp',
         tlStats: { baseStats: { attack_power_main_hand: 70 } },

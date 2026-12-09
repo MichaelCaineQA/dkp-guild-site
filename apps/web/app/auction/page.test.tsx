@@ -115,7 +115,7 @@ describe('AuctionPage (issue #92)', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Справочник предметов' }));
     expect(await screen.findByText('Клинок рассвета')).toBeTruthy();
     expect(screen.getByText('ДД, Танк')).toBeTruthy();
-    expect(screen.getByText('Все')).toBeTruthy();
+    expect(screen.getByRole('cell', { name: 'Все' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Добавить предмет' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Изменить' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Удалить' })).toBeNull();
@@ -157,7 +157,6 @@ describe('AuctionPage (issue #92)', () => {
     expect(dialog.getByLabelText('Редкость')).toHaveProperty('value', 'Эпический 2');
     expect(dialog.getByLabelText('Слот')).toHaveProperty('value', 'Оружие');
     expect(dialog.getByLabelText('Рекомендованная стартовая цена')).toHaveProperty('value', '300');
-    expect(dialog.getByLabelText(/Оружие Архибоссов/)).toHaveProperty('checked', true);
     expect(dialog.getByLabelText('ДД')).toHaveProperty('checked', true);
     fireEvent.change(dialog.getByLabelText('Слот'), { target: { value: '' } });
     fireEvent.change(dialog.getByLabelText('Причина изменения'), {
@@ -172,7 +171,6 @@ describe('AuctionPage (issue #92)', () => {
           name: 'Боевой клинок Тевента',
           rarity: 'Эпический 2',
           slot: null,
-          isArchboss: true,
           targetRoles: ['DPS'],
           defaultStartPrice: 300,
           comment: 'Уточнение слота',
@@ -262,7 +260,6 @@ describe('AuctionPage (issue #92)', () => {
             name: 'Посох бури',
             rarity: null,
             slot: null,
-            isArchboss: false,
             targetRoles: ['ALL'],
             defaultStartPrice: null,
           }),
@@ -280,39 +277,17 @@ describe('AuctionPage (issue #92)', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Справочник предметов' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Изменить' }));
 
-    expect(screen.getByRole('combobox', { name: 'Слот' })).toHaveProperty('value', 'Плечи');
+    const dialog = within(screen.getByRole('dialog', { name: 'Изменить предмет' }));
+    expect(dialog.getByRole('combobox', { name: 'Слот' })).toHaveProperty('value', 'Плечи');
   });
 
-  it('помечает предмет «Архибосс» при создании и показывает бейдж в таблице (#208)', async () => {
+  it('показывает рассчитанную сервером отметку «Архибосс»', async () => {
     mockSession(OFFICER);
     render(<AuctionPage />);
 
     fireEvent.click(await screen.findByRole('tab', { name: 'Справочник предметов' }));
-    // Уже отмеченный предмет виден бейджем в таблице.
-    expect(await screen.findAllByText('Архибосс')).not.toHaveLength(0);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить предмет' }));
-    const nameInput = document.querySelector('dialog input')!;
-    fireEvent.change(nameInput, { target: { value: 'Зачарованный клинок Белландир' } });
-    fireEvent.click(screen.getByLabelText(/Оружие Архибоссов/));
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
-
-    await waitFor(() => {
-      expect(api).toHaveBeenCalledWith(
-        '/items',
-        expect.objectContaining({
-          method: 'POST',
-          body: JSON.stringify({
-            name: 'Зачарованный клинок Белландир',
-            rarity: null,
-            slot: null,
-            isArchboss: true,
-            targetRoles: ['ALL'],
-            defaultStartPrice: null,
-          }),
-        }),
-      );
-    });
+    const row = await screen.findByRole('row', { name: /Боевой клинок Тевента/ });
+    expect(within(row).getByText('Архибосс')).toBeDefined();
   });
 
   it('требует хотя бы одну целевую роль в форме', async () => {

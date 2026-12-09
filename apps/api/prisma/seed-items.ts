@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { PrismaClient, Prisma } from '@prisma/client';
 import {
   groupTlSeedItems,
+  isTlArchboss,
   matchTlSeedItems,
   tlItemStatsFromSeed,
   type TlSeedItem,
@@ -75,16 +76,6 @@ async function main(): Promise<void> {
         JSON.parse(JSON.stringify(stats.get(seed))) as Prisma.InputJsonValue;
 
       for (const { seed, existingId } of matched) {
-        await tx.item.update({
-          where: { id: existingId },
-          data: {
-            slot: seed.slot,
-            tier: seed.tier,
-            iconPath: seed.iconPath,
-            isArchboss: seed.isArchboss,
-            tlStats: tlStatsOf(seed),
-          },
-        });
         if (seed.rarity !== null) {
           // Заполняем только пустое поле, включая случай параллельной правки офицера.
           await tx.item.updateMany({
@@ -92,10 +83,23 @@ async function main(): Promise<void> {
             data: { rarity: seed.rarity },
           });
         }
+        const item = await tx.item.update({
+          where: { id: existingId },
+          data: {
+            slot: seed.slot,
+            tier: seed.tier,
+            iconPath: seed.iconPath,
+            tlStats: tlStatsOf(seed),
+          },
+        });
+        const isArchboss = isTlArchboss(item.slot, item.name, item.rarity);
+        if (item.isArchboss !== isArchboss) {
+          await tx.item.update({ where: { id: item.id }, data: { isArchboss } });
+        }
       }
 
       for (const seed of unmatched) {
-        await tx.item.upsert({
+        const item = await tx.item.upsert({
           where: { name: seed.name },
           create: {
             name: seed.name,
@@ -103,7 +107,7 @@ async function main(): Promise<void> {
             slot: seed.slot,
             tier: seed.tier,
             iconPath: seed.iconPath,
-            isArchboss: seed.isArchboss,
+            isArchboss: isTlArchboss(seed.slot, seed.name, seed.rarity),
             tlStats: tlStatsOf(seed),
             targetRoles: ['ALL'],
             defaultStartPrice: null,
@@ -113,10 +117,13 @@ async function main(): Promise<void> {
           update: {
             tier: seed.tier,
             iconPath: seed.iconPath,
-            isArchboss: seed.isArchboss,
             tlStats: tlStatsOf(seed),
           },
         });
+        const isArchboss = isTlArchboss(item.slot, item.name, item.rarity);
+        if (item.isArchboss !== isArchboss) {
+          await tx.item.update({ where: { id: item.id }, data: { isArchboss } });
+        }
       }
     },
     { timeout: TX_TIMEOUT, maxWait: TX_MAXWAIT },

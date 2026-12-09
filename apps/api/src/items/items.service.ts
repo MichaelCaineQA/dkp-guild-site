@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import {
   isCatalogOnlyRarity,
+  isTlArchboss,
   itemInputSchema,
   itemRemoveInputSchema,
   itemsQuerySchema,
@@ -48,11 +49,18 @@ const ITEM_OPTION_SELECT = {
   iconPath: true,
 } as const;
 
+interface ItemsWhere {
+  name?: { contains: string; mode: 'insensitive' };
+  rarity?: string;
+  slot?: string | { in: string[] };
+  isArchboss?: boolean;
+  targetRoles?: { has: ItemTargetRole };
+}
+
 interface ItemsTx {
   item: {
     findMany(args: {
-      /** Поиск по части названия без учёта регистра (issue #389). */
-      where?: { name?: { contains: string; mode: 'insensitive' } };
+      where?: ItemsWhere;
       orderBy: [{ name: 'asc' }, { id: 'asc' }];
       /** Страница справочника; без них — весь список для форм выбора. */
       skip?: number;
@@ -61,7 +69,7 @@ interface ItemsTx {
       /** Только поля форм выбора — без счётчика лотов. */
       select?: typeof ITEM_OPTION_SELECT;
     }): Promise<StoredItem[]>;
-    count(args: { where?: { name?: { contains: string; mode: 'insensitive' } } }): Promise<number>;
+    count(args: { where: ItemsWhere }): Promise<number>;
     findUnique(args: { where: { id: string } }): Promise<StoredItem | null>;
     findFirst(args: { where: { name: string } }): Promise<{ id: string } | null>;
     create(args: { data: Omit<ItemInput, 'lotsCount'> }): Promise<StoredItem>;
@@ -110,8 +118,15 @@ export class ItemsService {
    * под поиском.
    */
   async list(query: unknown = {}): Promise<ItemPage> {
-    const { q, limit, offset } = itemsQuerySchema.parse(query);
-    const where = q === undefined ? {} : { name: { contains: q, mode: 'insensitive' as const } };
+    const { q, rarity, slot, isArchboss, targetRole, limit, offset } =
+      itemsQuerySchema.parse(query);
+    const where: ItemsWhere = {
+      ...(q && { name: { contains: q, mode: 'insensitive' } }),
+      ...(rarity && { rarity }),
+      ...(slot && { slot: slot === 'Оружие' ? { in: ['Оружие', 'WEAPON'] } : slot }),
+      ...(isArchboss !== undefined && { isArchboss: isArchboss === 'true' }),
+      ...(targetRole && { targetRoles: { has: targetRole } }),
+    };
     const [items, total] = await Promise.all([
       this.db.item.findMany({
         where,
@@ -163,7 +178,9 @@ export class ItemsService {
       throw new BadRequestException('Эта редкость доступна только при импорте каталога');
     }
     await this.ensureNameFree(this.db, input.name, null);
-    const created = await this.db.item.create({ data: input });
+    const created = await this.db.item.create({
+      data: { ...input, isArchboss: isTlArchboss(input.slot, input.name, input.rarity) },
+    });
     await this.audit(this.db, actor, 'ITEM_CREATE', created.id, `Создан предмет «${input.name}»`);
     return this.toRow(created);
   }
@@ -180,7 +197,7 @@ export class ItemsService {
         await this.ensureNameFree(tx, input.name, id);
         const updated = await tx.item.update({
           where: { id },
-          data: input,
+          data: { ...input, isArchboss: isTlArchboss(input.slot, input.name, input.rarity) },
           include: { _count: { select: { lootDrops: true } } },
         });
         await this.audit(

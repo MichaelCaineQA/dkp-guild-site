@@ -214,7 +214,7 @@ interface ItemSpec {
 
 const ITEMS_REAL: ItemSpec[] = [
   {
-    name: 'Зачарованный клинок королевы Белландир',
+    name: "Зачарованный клинок королевы Бел'адир",
     rarity: 'Эпический 1',
     isArchboss: true,
     slot: 'WEAPON',
@@ -838,7 +838,7 @@ async function main(): Promise<void> {
         HEALER: null,
         DPS: null,
       };
-      // Желаемое архибосс-оружие (#208): танки — клинок Белландир, ДД — Тевент.
+      // Желаемое архибосс-оружие (#208): танки — клинок Бел'адир, ДД — Тевент.
       const preferredArchbossIdByRole: Record<CombatRole, string | null> = {
         TANK: null,
         HEALER: null,
@@ -854,7 +854,7 @@ async function main(): Promise<void> {
         if (spec.name === 'Кольцо Кровавой луны')
           preferredIdByRole.DPS =
             (await tx.item.findUnique({ where: { name: spec.name } }))?.id ?? null;
-        if (spec.name === 'Зачарованный клинок королевы Белландир')
+        if (spec.name === "Зачарованный клинок королевы Бел'адир")
           preferredArchbossIdByRole.TANK =
             (await tx.item.findUnique({ where: { name: spec.name } }))?.id ?? null;
         if (spec.name === 'Боевой клинок Тевента')

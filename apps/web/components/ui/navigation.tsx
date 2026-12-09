@@ -213,10 +213,12 @@ export function HeaderIdentity({
           aria-label="Мой профиль"
           title={name}
           href={`/profiles/${encodeURIComponent(memberId)}`}
-          className="flex min-w-0 items-center gap-2 text-accent hover:underline max-md:flex-1"
+          className="group flex min-w-0 items-center gap-2 text-accent max-md:flex-1"
         >
           <Avatar avatar={avatar} avatarColor={avatarColor} nickname={name} size="header" />
-          <span className="min-w-0 max-w-28 truncate max-md:max-w-none">{name}</span>
+          <span className="min-w-0 max-w-28 truncate group-hover:underline max-md:max-w-none">
+            {name}
+          </span>
         </Link>
       ) : (
         <span>{name}</span>
