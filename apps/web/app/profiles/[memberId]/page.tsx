@@ -40,6 +40,7 @@ import {
   SectionTitle,
   Select,
   Stack,
+  TelegramProfileCard,
   WeaponPicker,
 } from '../../../components/ui';
 
@@ -455,6 +456,7 @@ export default function ProfilePage() {
             {message && <p role="status">{message}</p>}
           </Card>
         )}
+        {profile.id === user?.memberId && <TelegramProfileCard />}
         <ProfileLoot loot={profile.loot} total={profile.lootTotal} memberId={profile.id} />
         <ProfileHistory entries={profile.recentEntries} memberId={profile.id} />
       </Stack>

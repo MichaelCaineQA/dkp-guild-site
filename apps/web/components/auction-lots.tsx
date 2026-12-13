@@ -150,6 +150,8 @@ export function AuctionLots({
   const [status, setStatus] = useState<StatusTab>('OPEN');
   const [selected, setSelected] = useState<AuctionListRow | null>(null);
   const [creating, setCreating] = useState(false);
+  const [linkedLotError, setLinkedLotError] = useState(false);
+  const [linkedLotLoading, setLinkedLotLoading] = useState(false);
   // Вкладка листается на сервере (#389): смена вкладки открывает первую
   // страницу, ответ прежней вкладки не перетирает показанную (замечено в
   // прогоне #388, когда медленные «Открытые» опустошали выбранные «Завершённые»).
@@ -158,6 +160,28 @@ export function AuctionLots({
     resetKey: status,
   });
   const { entries: rows, loading, error, reload } = lots;
+
+  useEffect(() => {
+    const lotId = new URLSearchParams(window.location.search).get('lot');
+    if (!lotId) return;
+    let active = true;
+    setLinkedLotLoading(true);
+    void api<AuctionListRow>(`/auctions/${encodeURIComponent(lotId)}`)
+      .then((lot) => {
+        if (!active) return;
+        setStatus(lot.status === 'PENDING_HANDOFF' ? 'CLOSED' : lot.status);
+        setSelected(lot);
+      })
+      .catch(() => {
+        if (active) setLinkedLotError(true);
+      })
+      .finally(() => {
+        if (active) setLinkedLotLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // лот закрылся в realtime — обновляем список фоновой вкладки
   useEffect(() => {
@@ -185,6 +209,8 @@ export function AuctionLots({
         )}
       </div>
 
+      {linkedLotLoading && <Muted>Открываем лот…</Muted>}
+      {linkedLotError && <LoadError message="Не удалось открыть лот по ссылке" />}
       {/* Подвкладки — свой контейнер внутри вкладки «Лоты» (#387); создание
           лота — отдельное действие, а не пункт навигации. */}
       <PanelTabs items={STATUS_TABS} value={status} onChange={setStatus} label="Состояния лотов">
@@ -239,7 +265,14 @@ export function AuctionLots({
           canDecideLot={canDecideLot}
           canConfirmHandoff={canConfirmHandoff}
           onChanged={reload}
-          onClose={() => setSelected(null)}
+          onClose={() => {
+            setSelected(null);
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('lot')) {
+              url.searchParams.delete('lot');
+              window.history.replaceState(window.history.state, '', url);
+            }
+          }}
         />
       )}
 
