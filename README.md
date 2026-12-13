@@ -337,55 +337,6 @@ API.
 **View Channel** и **Send Messages**. Не выдавайте Administrator. Если бот
 не видит канал, проверьте разрешения канала и настроенный для него ID.
 
-### Telegram-бот (#444)
-
-По умолчанию Telegram отключён (`TELEGRAM_ENABLED=false`). Для каждого стенда
-создайте отдельного бота через BotFather и используйте его токен, username и
-секрет webhook только в этом окружении. Production и staging должны иметь
-разные боты, токены, webhook-секреты и базы данных; staging-бот не подключайте
-к production webhook или базе.
-
-В защищённом env-файле окружения задайте `TELEGRAM_ENABLED=true`,
-`TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` (без `@`) и
-`TELEGRAM_WEBHOOK_SECRET`. Генерируйте секрет длиной 32–256 символов из
-`A-Z a-z 0-9 _ -`, например `openssl rand -base64 48 | tr '+/' '_-' | tr -d '=\n'`.
-Не передавайте токены как аргументы команд, не вставляйте их в команды,
-issue или чат. Для интерактивного добавления в shell без эха и записи в историю:
-
-```sh
-umask 077
-touch .env.production && chmod 600 .env.production
-read -rsp 'Telegram bot token: ' TELEGRAM_BOT_TOKEN; printf '\n'
-printf 'TELEGRAM_BOT_TOKEN=%s\n' "$TELEGRAM_BOT_TOKEN" >> .env.production
-unset TELEGRAM_BOT_TOKEN
-```
-
-Повторите ввод отдельно для webhook-секрета, сохраняя значение только в
-защищённом env-файле (права `0600`). Не включайте `set -x` и не печатайте env.
-Убедитесь, что существующий `WEB_URL` — HTTPS: Telegram webhook доступен извне
-как `POST /api/telegram/webhook` и принимает только обновления `message`.
-Внешний proxy должен маршрутизировать этот путь к API и не отдавать его web.
-После сохранения конфигурации пересоздайте только API-контейнер и проверьте
-состояние webhook без вывода token/secret. При отключении задайте
-`TELEGRAM_ENABLED=false` и пересоздайте API; очередь остаётся в БД для
-последующего продолжения, отправка при выключенном флаге не выполняется.
-
-Staging-приёмка: (1) профиль без Telegram показывает привязку; (2) ссылка
-открывает staging-бота, бот присылает одноразовый 6-значный код, подтверждение
-привязывает аккаунт без показа кода на сайте; (3) переключатели «перебили ставку»
-и «победа» сохраняются независимо и события получает только подписанный
-пользователь; (4) тестовое сообщение проходит через ожидающее состояние в
-успешное; (5) заблокированный бот показывает путь восстановления, после
-разблокировки тест подтверждает связь; (6) отвязка прекращает персональные
-уведомления. Проверьте также выключение и повторное включение без отправки
-очереди при отключённом флаге.
-
-Telegram Bot API не предоставляет ключ идемпотентности для `sendMessage`.
-Очередь предотвращает обычные повторные отправки, но если соединение оборвалось
-после принятия сообщения Telegram и до подтверждения ответа, результат
-неопределён и повтор может создать дубль; доставка в этом случае — at-least-once,
-а не exactly-once.
-
 Каналы задаёт Глава или Админ в блоке «Discord» на странице настроек: ID
 текстовых каналов сервера гильдии для анонсов ивентов, напоминаний, заявок об
 отсутствии и лотов аукциона (в последний приходят и анонс выставленного лота,
@@ -438,6 +389,93 @@ ORDER BY status;
 общую блокировку `/run/lock/dkp-deploy.lock` для cron обоих стендов, чтобы
 копирование не пересекалось с миграциями. Внешнее хранилище, хранение 30 дней
 и контрольное восстановление настраиваются по следующему разделу.
+
+### Личные уведомления Telegram (#444)
+
+Для staging и production нужны отдельные боты BotFather, токены, секреты
+вебхука и базы данных. По умолчанию доставка выключена.
+
+1. В защищённом `.env.production` окружения (`0600`) задайте
+   `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` без `@` и
+   `TELEGRAM_WEBHOOK_SECRET`. Сгенерируйте секрет командой
+   `openssl rand -hex 32`. Храните токен и секрет в этом файле.
+2. Когда версия приложения есть на стенде, задайте `TELEGRAM_ENABLED=true`
+   и примените env. Для изменения env без обновления версии укажите текущий
+   короткий SHA из `/api/health` и пересоздайте только API, сохранив образ.
+
+   ```bash
+   GIT_SHA=abcdef123456 docker compose --env-file .env.production \
+     -f docker-compose.prod.yml up -d --no-deps --no-build --force-recreate api
+   ```
+
+3. Зарегистрируйте HTTPS-вебхук. Команда берёт секреты из окружения
+   API-контейнера, сверяет бота и проверяет адрес через Telegram Bot API.
+
+   ```bash
+   docker compose --env-file .env.production -f docker-compose.prod.yml \
+     exec -T api node - <<'NODE'
+   async function configure() {
+     const { TELEGRAM_ENABLED, TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME,
+             TELEGRAM_WEBHOOK_SECRET, WEB_URL } = process.env;
+     if (TELEGRAM_ENABLED !== 'true' || !TELEGRAM_BOT_TOKEN ||
+         !TELEGRAM_BOT_USERNAME || !/^[A-Za-z0-9_-]{32,256}$/.test(TELEGRAM_WEBHOOK_SECRET ?? '')) {
+       throw new Error('incomplete environment');
+     }
+     const url = new URL('/api/telegram/webhook', WEB_URL);
+     if (url.protocol !== 'https:') throw new Error('HTTPS required');
+
+     async function call(method, body) {
+       const response = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/${method}`, {
+         method: 'POST',
+         headers: { 'Content-Type': 'application/json' },
+         body: JSON.stringify(body ?? {}),
+         signal: AbortSignal.timeout(10_000),
+       });
+       const { ok, result } = await response.json();
+       if (!response.ok || !ok) throw new Error('Telegram API error');
+       return result;
+     }
+
+     const bot = await call('getMe');
+     const before = await call('getWebhookInfo');
+     if (bot.username !== TELEGRAM_BOT_USERNAME || (before.url && before.url !== url.href)) {
+       throw new Error('bot belongs to a different configuration');
+     }
+     await call('setWebhook', {
+       url: url.href,
+       secret_token: TELEGRAM_WEBHOOK_SECRET,
+       allowed_updates: ['message'],
+     });
+     const status = await call('getWebhookInfo');
+     if (status.url !== url.href) throw new Error('unexpected webhook');
+     console.log('Вебхук зарегистрирован.');
+   }
+
+   configure().catch(() => {
+     console.error('Ошибка настройки Telegram. Проверьте конфигурацию и доступ к Bot API.');
+     process.exitCode = 1;
+   });
+   NODE
+   ```
+
+На стенде войдите как участник. Подключите чат из своего профиля кодом из
+Telegram, отправьте тестовое сообщение и проверьте, что обе подписки выключены
+до первого сохранения. Включите их и проверьте уведомления о перебитой ставке
+на длинном лоте и о победе. Из каждого сообщения должна открываться карточка
+соответствующего лота. Повторите проверку с выключенными подписками и после
+отключения Telegram. Заблокируйте бота и проверьте подсказку в профиле.
+После разблокировки и успешного тестового сообщения состояние должно
+восстановиться. При временной недоступности Telegram ставки и закрытие лотов
+должны работать.
+
+В production повторяйте шаги включения только после этой проверки на stage.
+Для отключения установите `TELEGRAM_ENABLED=false` и пересоздайте API по
+шагу 2. Очередь останется в БД. При постоянном отключении удалите вебхук
+отдельного бота методом `deleteWebhook` в [Telegram Bot API](https://core.telegram.org/bots/api#deletewebhook).
+
+Если Bot API принял сообщение, а соединение оборвалось до получения ответа,
+повторная отправка может создать дубль. У `sendMessage` нет ключа
+идемпотентности.
 
 ### Локальная HTTPS-проверка production-стека
 
