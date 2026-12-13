@@ -149,6 +149,7 @@ function tagFor(path: string): string {
     dkp: 'ДКП',
     audit: 'Аудит',
     profiles: 'Профили',
+    telegram: 'Личные уведомления Telegram',
     rules: 'Правила',
     settings: 'Настройки',
     'event-types': 'Типы ивентов',

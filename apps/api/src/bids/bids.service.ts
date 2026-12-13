@@ -19,6 +19,7 @@ import {
   prefersItemAtLotCreation,
   roleAtLotCreation,
   snapshotPrefersItem,
+  winningBid,
   type BidLotParams,
   type BidRow,
   type ItemTargetRole,
@@ -27,6 +28,8 @@ import {
   type PlaceBidResult,
 } from '@dkp/shared';
 import { serializable } from '../prisma/serializable';
+import type { Prisma } from '@prisma/client';
+import { enqueueTelegramLot } from '../telegram/telegram-outbox';
 import { NOOP_AUCTION_EVENTS, type AuctionEventsPort } from '../realtime/auction-events';
 import { bidderProfileAtCreation, type BidderProfiles } from '@dkp/shared';
 
@@ -201,7 +204,8 @@ export class BidsService {
         orderBy: { createdAt: 'asc' },
         include: { member: true },
       });
-      const current = existing.length === 0 ? null : Math.max(...existing.map((bid) => bid.amount));
+      const previousLeader = winningBid(existing);
+      const current = previousLeader?.amount ?? null;
       const others = await tx.auction.findMany({
         where: { status: 'OPEN', id: { not: auctionId } },
         include: { bids: true },
@@ -260,6 +264,17 @@ export class BidsService {
           discountPct,
         },
       });
+      if (lot.timerKind === 'OPENING' && previousLeader && previousLeader.memberId !== memberId) {
+        await enqueueTelegramLot(
+          tx as unknown as Prisma.TransactionClient,
+          previousLeader.memberId,
+          auctionId,
+          {
+            kind: 'OUTBID',
+            bidId: bid.id,
+          },
+        );
+      }
       const nextEndsAt = endsAtAfterBid(lot, now);
       const update: { firstBidAt?: Date; endsAt?: Date | null } = {};
       if (lot.firstBidAt === null) update.firstBidAt = now;

@@ -49,6 +49,10 @@ services:
       SCREENSHOT_DIR: /app/uploads/screenshots
       PORT: '3001'
       WEB_URL: ${WEB_URL:-http://localhost:3000}
+      TELEGRAM_ENABLED: ${TELEGRAM_ENABLED:-false}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
       # Локальный запуск по http://localhost — cookie без Secure-флага
       COOKIE_SECURE: 'false'
     volumes:

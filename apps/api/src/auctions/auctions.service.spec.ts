@@ -120,6 +120,7 @@ function makeDb(
       },
     },
     auction: {
+      findUnique: async () => null,
       create: async () => {
         throw new Error('не должен вызываться');
       },
@@ -545,6 +546,7 @@ function makeLootDb(awards: AwardSeed[]): AuctionsDb & {
       },
     },
     auction: {
+      findUnique: async () => null,
       create: async () => {
         throw new Error('не должен вызываться');
       },

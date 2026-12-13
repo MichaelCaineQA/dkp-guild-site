@@ -20,6 +20,7 @@ const officer = 'Офицер, глава или администратор.';
 const leader = 'Глава или администратор.';
 const eventManagers = 'Глава, Админ, любой Офицер или назначенный РЛ этого ивента.';
 const lotManagers = `${eventManagers} Для лота вне ивента — Глава или Админ.`;
+const telegramOwner = 'Только активный участник в собственной сессии.';
 const c = (
   summary: string,
   response: string | SchemaObject,
@@ -33,6 +34,43 @@ const c = (
 
 /** Ключи привязаны к методам контроллеров; пути и HTTP-статусы сканирует Nest. */
 export const contracts: Record<string, Contract> = {
+  TelegramProfile_get: c('Состояние личного Telegram', 'TelegramProfile', {
+    access: telegramOwner,
+    errors: [403],
+  }),
+  TelegramProfile_issueLink: c('Создать одноразовую ссылку Telegram', 'TelegramLink', {
+    access: telegramOwner,
+    errors: [403, 409, 503],
+  }),
+  TelegramProfile_confirm: c('Подтвердить Telegram кодом из личного чата', 'Ok', {
+    body: 'TelegramConfirmation',
+    access: telegramOwner,
+    errors: [400, 403, 409, 503],
+  }),
+  TelegramProfile_unlink: c('Отключить Telegram и отменить ожидающие привязки', 'Ok', {
+    body: 'TelegramReason',
+    access: telegramOwner,
+    errors: [400, 403],
+  }),
+  TelegramProfile_setPreferences: c('Изменить подписки Telegram', 'Ok', {
+    body: 'TelegramPreferences',
+    access: telegramOwner,
+    errors: [400, 403, 409, 503],
+  }),
+  TelegramProfile_sendTest: c(
+    'Поставить проверочное сообщение Telegram в очередь',
+    object({ id: str }),
+    {
+      access: telegramOwner,
+      errors: [403, 409, 503],
+    },
+  ),
+  TelegramWebhook_receive: c('Принять команду подключения от Telegram', 'Ok', {
+    body: 'TelegramUpdate',
+    access: 'Telegram Bot API с заголовком X-Telegram-Bot-Api-Secret-Token.',
+    public: true,
+    errors: [403],
+  }),
   Statistics_attendance: c('Посещаемость и обзор', 'AttendanceReport', {
     query: 'StatisticsQuery',
     errors: [400],
@@ -244,6 +282,7 @@ export const contracts: Record<string, Contract> = {
     description:
       'Интервал [from, to) в UTC, не более 8 суток (для недели в зоне игрока с переходом летнего времени). Отменённые исключены. invitedCount — текущий состав согласно GUILD/KP/PACK; attendingCount — этот состав за вычетом активных отсутствий на начало события. Пересечения не вычитаются дважды. GS и причины отсутствий не возвращаются.',
   }),
+  Auctions_get: c('Получить лот по ссылке', 'AuctionListRow', { errors: [404] }),
   Auctions_list: c('Список лотов аукциона', 'AuctionListPage', {
     query: 'AuctionsQuery',
     errors: [400],
@@ -809,6 +848,36 @@ export const contracts: Record<string, Contract> = {
 };
 
 export const extraSchemas = {
+  TelegramProfile: object({
+    available: { type: 'boolean' },
+    status: {
+      type: 'string',
+      enum: ['DISCONNECTED', 'LINK_PENDING', 'CONFIRMATION_PENDING', 'CONNECTED', 'BLOCKED'],
+    },
+    outbid: { type: 'boolean' },
+    won: { type: 'boolean' },
+    botUrl: { type: 'string', format: 'uri', nullable: true },
+    testStatus: {
+      type: 'string',
+      enum: ['PENDING', 'SENT', 'FAILED', 'CANCELLED'],
+      nullable: true,
+    },
+  }),
+  TelegramLink: object({
+    url: { type: 'string', format: 'uri' },
+    expiresAt: { type: 'string', format: 'date-time' },
+  }),
+  TelegramReason: object({ reason: { type: 'string', minLength: 1, maxLength: 300 } }),
+  TelegramConfirmation: object({
+    code: { type: 'string', pattern: '^\\d{6}$' },
+    reason: { type: 'string', minLength: 1, maxLength: 300 },
+  }),
+  TelegramPreferences: object({
+    outbid: { type: 'boolean' },
+    won: { type: 'boolean' },
+    reason: { type: 'string', minLength: 1, maxLength: 300 },
+  }),
+  TelegramUpdate: { type: 'object', additionalProperties: true },
   OrgKp: object({
     id: str,
     name: str,

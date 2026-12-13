@@ -119,8 +119,25 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, '', '/');
   vi.useRealTimers();
   vi.clearAllMocks();
+});
+
+it('открывает указанный в ссылке лот, даже если его нет на текущей странице', async () => {
+  const linked = row({
+    id: 'a-linked',
+    itemName: 'Награда из Telegram',
+    status: 'PENDING_HANDOFF',
+    winner: AWARDED,
+  });
+  window.history.replaceState(null, '', '/auction?lot=a-linked');
+  vi.mocked(api).mockImplementation(async (path) =>
+    path === '/auctions/a-linked' ? linked : page([]),
+  );
+  render(<AuctionLots viewerMemberId="m-2" viewerRole={null} />);
+  expect(await screen.findByText('Лот: Награда из Telegram')).toBeTruthy();
+  expect(vi.mocked(api)).toHaveBeenCalledWith('/auctions/a-linked');
 });
 
 describe('AuctionLots: список (issue #98)', () => {

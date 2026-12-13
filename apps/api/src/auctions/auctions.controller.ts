@@ -41,6 +41,12 @@ export class AuctionsController {
     return this.auctions.defaultsForItem(itemId);
   }
 
+  @Get(':auctionId')
+  @RequirePermission('members.view_roster')
+  get(@Param('auctionId') auctionId: string, @Req() req: AuthedRequest) {
+    return this.auctions.get(auctionId, req.session!.user!.memberId);
+  }
+
   /** Создание лота вне ивента — «хранилище гильдии» (#137, план 2.4). */
   @Post()
   @RequirePermission('auctions.create')

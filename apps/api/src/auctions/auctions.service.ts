@@ -119,6 +119,12 @@ interface StoredAuction {
   createdAt: Date;
 }
 
+const LOT_INCLUDE = {
+  lootDrop: { include: { item: true } },
+  bids: { include: { member: true } },
+  award: { include: { winner: true, handedOffBy: { select: { nickname: true } } } },
+} as const;
+
 /** Минимальный интерфейс БД — для юнит-тестов без Prisma. */
 export interface AuctionsDb extends AuctionSettingsDb {
   $transaction<T>(
@@ -134,6 +140,10 @@ export interface AuctionsDb extends AuctionSettingsDb {
     }): Promise<{ id: string; createdAt: Date }>;
   };
   auction: {
+    findUnique(args: {
+      where: { id: string };
+      include: typeof LOT_INCLUDE;
+    }): Promise<StoredLot | null>;
     /** Статус вкладки; «Завершённые» — общая для ожидающих выдачи и завершённых (#388). */
     findMany(args: {
       where: { status: string };
@@ -141,11 +151,7 @@ export interface AuctionsDb extends AuctionSettingsDb {
       /** Страница списка (#389); без них — все лоты статуса (виджет дашборда). */
       skip?: number;
       take?: number;
-      include: {
-        lootDrop: { include: { item: true } };
-        bids: { include: { member: true } };
-        award: { include: { winner: true; handedOffBy: { select: { nickname: true } } } };
-      };
+      include: typeof LOT_INCLUDE;
     }): Promise<StoredLot[]>;
     /** Число лотов статуса — общее число строк вкладки. */
     count(args: { where: { status: string } }): Promise<number>;
@@ -237,11 +243,7 @@ export class AuctionsService {
         where: { status: lotStatus },
         orderBy,
         ...window,
-        include: {
-          lootDrop: { include: { item: true } },
-          bids: { include: { member: true } },
-          award: { include: { winner: true, handedOffBy: { select: { nickname: true } } } },
-        },
+        include: LOT_INCLUDE,
       });
     const segment = async (lotStatus: string, window: SegmentTake | null) =>
       window ? pageOf(lotStatus, window) : [];
@@ -283,6 +285,15 @@ export class AuctionsService {
     // от выдачи, подтверждённой между подсчётом сегментов и чтением строк.
     if (status === 'CLOSED') entries.sort(compareFinishedLots);
     return { entries, total };
+  }
+
+  async get(auctionId: string, viewerMemberId: string | null): Promise<AuctionListRow> {
+    const [lot, viewer] = await Promise.all([
+      this.db.auction.findUnique({ where: { id: auctionId }, include: LOT_INCLUDE }),
+      viewerMemberId ? this.db.member.findUnique({ where: { id: viewerMemberId } }) : null,
+    ]);
+    if (!lot) throw new NotFoundException('Лот не найден');
+    return this.toRow(lot, viewerMemberId, viewer);
   }
 
   /** Начальные значения лота вне ивента (план 6, п. 1) — из настроек и предмета. */

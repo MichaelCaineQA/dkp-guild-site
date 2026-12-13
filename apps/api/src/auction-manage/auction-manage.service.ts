@@ -37,6 +37,7 @@ import {
   enqueueLotResult,
 } from '../discord-notifications/lot-result-notifications';
 import { NOOP_AUCTION_EVENTS, type AuctionEventsPort } from '../realtime/auction-events';
+import { enqueueTelegramLot } from '../telegram/telegram-outbox';
 
 interface StoredBid {
   id: string;
@@ -51,6 +52,7 @@ interface StoredBid {
 
 interface StoredAward {
   winnerId: string;
+  winnerRevision?: number;
   finalPrice: number;
   markupPct: number;
   discountPct: number;
@@ -127,6 +129,7 @@ export interface ManageTx {
       where: { auctionId: string };
       data: {
         winnerId?: string;
+        winnerRevision?: number;
         finalPrice?: number;
         markupPct?: number;
         discountPct?: number;
@@ -453,6 +456,10 @@ export class AuctionManageService {
         correction: false,
         earlyCloseReason: parsed.data.comment,
       });
+      await enqueueTelegramLot(tx as unknown as Prisma.TransactionClient, top.memberId, auctionId, {
+        kind: 'WON',
+        winnerRevision: 0,
+      });
       return this.result(
         { ...auction, status: 'PENDING_HANDOFF' },
         lotAwardRow(top.member, {
@@ -535,6 +542,7 @@ export class AuctionManageService {
         // прежнего не засчитывается за нового — тот ждёт своего. Лот без
         // записи выдачи (завершён без ставок) получает её назначением.
         const recipientChanged = auction.award !== null && auction.award.winnerId !== winner.id;
+        const winnerRevision = (auction.award?.winnerRevision ?? 0) + Number(recipientChanged);
         const awaiting = auction.status === 'OPEN' || !auction.award || recipientChanged;
         const handoffReset = { handedOffAt: null, handedOffById: null, handedOffByAdmin: false };
         const awardData = {
@@ -553,7 +561,7 @@ export class AuctionManageService {
         } else if (auction.award) {
           await tx.lootAward.update({
             where: { auctionId },
-            data: recipientChanged ? { ...awardData, ...handoffReset } : awardData,
+            data: recipientChanged ? { ...awardData, ...handoffReset, winnerRevision } : awardData,
           });
           if (recipientChanged) {
             await tx.auction.update({
@@ -621,6 +629,17 @@ export class AuctionManageService {
             correction: auction.status !== 'OPEN',
           },
         );
+        if (!auction.award || recipientChanged) {
+          await enqueueTelegramLot(
+            tx as unknown as Prisma.TransactionClient,
+            winner.id,
+            auctionId,
+            {
+              kind: 'WON',
+              winnerRevision,
+            },
+          );
+        }
         return this.result(
           { ...auction, status: awaiting ? 'PENDING_HANDOFF' : auction.status },
           lotAwardRow(winner, {
