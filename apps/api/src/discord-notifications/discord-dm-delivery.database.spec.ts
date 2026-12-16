@@ -1,5 +1,8 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
+import { AuctionCloseService, type CloseDb } from '../auction-close/auction-close.service';
+import { AuctionManageService, type ManageDb } from '../auction-manage/auction-manage.service';
+import { BidsService, type BidsDb } from '../bids/bids.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { DiscordDeliveryService } from './discord-delivery.service';
 import { DiscordDmProfileService } from './discord-dm-profile.service';
@@ -20,13 +23,19 @@ suite('Личные сообщения Discord через общую очере�
   let db: PrismaClient;
   let delivery: DiscordDeliveryService;
   let profile: DiscordDmProfileService;
+  let bids: BidsService;
+  let closer: AuctionCloseService;
+  let manage: AuctionManageService;
   let fetchSpy: jest.SpyInstance;
   let owner: { memberId: string; userId: string };
   let discordId: string;
   let auctionId: string;
   let channelMessageId: string;
   let itemId: string;
+  let itemName: string;
   let rivalId: string;
+  const admin = { memberId: null, isAdmin: true, rank: null };
+  const reason = { comment: 'Проверка уведомлений лота' };
 
   beforeAll(() => {
     const parsed = new URL(url!);
@@ -40,6 +49,9 @@ suite('Личные сообщения Discord через общую очере�
     const prisma = db as unknown as PrismaService;
     delivery = new DiscordDeliveryService(prisma);
     profile = new DiscordDmProfileService(prisma);
+    bids = new BidsService(db as unknown as BidsDb);
+    closer = new AuctionCloseService(db as unknown as CloseDb, undefined, 0);
+    manage = new AuctionManageService(db as unknown as ManageDb);
   });
 
   beforeEach(async () => {
@@ -58,6 +70,7 @@ suite('Личные сообщения Discord через общую очере�
     rivalId = rival.id;
     const item = await db.item.create({ data: { name: randomUUID() } });
     itemId = item.id;
+    itemName = item.name;
     const lot = await db.auction.create({
       data: {
         durationSec: 86400,
@@ -73,7 +86,10 @@ suite('Личные сообщения Discord через общую очере�
   afterEach(async () => {
     fetchSpy.mockRestore();
     await db.discordNotification.deleteMany({ where: { id: channelMessageId } });
-    await db.auditLog.deleteMany({ where: { actorMemberId: owner.memberId } });
+    await db.auditLog.deleteMany({
+      where: { OR: [{ actorMemberId: owner.memberId }, { entityId: auctionId }] },
+    });
+    await db.dkpEntry.deleteMany({ where: { memberId: { in: [owner.memberId, rivalId] } } });
     await db.bid.deleteMany({ where: { auctionId } });
     await db.lootAward.deleteMany({ where: { auctionId } });
     await db.auction.delete({ where: { id: auctionId } });
@@ -109,6 +125,48 @@ suite('Личные сообщения Discord через общую очере�
     return db.$transaction((tx) =>
       enqueueDiscordLotDm(tx, owner.memberId, { kind: 'DM_WON', auctionId, winnerRevision }),
     );
+  }
+
+  function fundBidders() {
+    return db.dkpEntry.createMany({
+      data: [owner.memberId, rivalId].map((memberId) => ({
+        memberId,
+        type: 'MANUAL_EARN',
+        amount: 1000,
+      })),
+    });
+  }
+
+  function placeBid(memberId: string, amount: number) {
+    return bids.place(auctionId, { amount }, { memberId, isAdmin: false });
+  }
+
+  function lotMessages(kind: 'DM_WON' | 'DM_OUTBID') {
+    return db.discordNotification.findMany({ where: { subjectId: auctionId, kind } });
+  }
+
+  async function openDm(outbid: boolean, won: boolean) {
+    await setPreferences(outbid, won);
+    fetchSpy.mockResolvedValueOnce(dmChannel());
+    await delivery.run();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    fetchSpy.mockClear();
+  }
+
+  async function expectMessage(...content: string[]) {
+    fetchSpy.mockResolvedValueOnce(Response.json({}));
+    await delivery.run();
+    await delivery.run();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0][0]).toBe('https://discord.com/api/v10/channels/550449/messages');
+    const body = JSON.parse(fetchSpy.mock.calls[0][1].body);
+    for (const fragment of [
+      itemName,
+      `https://stage.example.test/auction?lot=${auctionId}`,
+      ...content,
+    ]) {
+      expect(body.content).toContain(fragment);
+    }
   }
 
   it('проверяет доставку по запросу владельца без подписок и переиспользует DM-канал', async () => {
@@ -304,30 +362,107 @@ suite('Личные сообщения Discord через общую очере�
     });
   });
 
-  it('пропускает старую потерю лидерства после возврата и отправляет новую', async () => {
-    await setPreferences(true, false);
-    fetchSpy.mockResolvedValueOnce(dmChannel());
-    await delivery.run();
+  it('после возврата лидерства пропускает прежнее событие и отправляет новое без дублей', async () => {
+    await openDm(true, false);
+    await fundBidders();
+    await placeBid(owner.memberId, 8);
+    await placeBid(owner.memberId, 9);
+    await expect(placeBid(rivalId, 9)).rejects.toMatchObject({ status: 400 });
+    expect(await lotMessages('DM_OUTBID')).toEqual([]);
 
-    async function loseLead(amount: number) {
-      const bid = await db.bid.create({ data: { auctionId, memberId: rivalId, amount } });
-      await db.$transaction((tx) =>
-        enqueueDiscordLotDm(tx, owner.memberId, { kind: 'DM_OUTBID', auctionId, bidId: bid.id }),
-      );
-    }
+    await placeBid(rivalId, 10);
+    await placeBid(owner.memberId, 11);
+    const competing = await Promise.allSettled([placeBid(rivalId, 12), placeBid(rivalId, 12)]);
+    expect(competing.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+    await delivery.run();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    await expectMessage('Новая ставка — 12 ДКП');
+    expect((await lotMessages('DM_OUTBID')).map((row) => row.status).sort()).toEqual([
+      'CANCELLED',
+      'SENT',
+    ]);
+  });
 
-    await loseLead(10);
-    await db.bid.create({ data: { auctionId, memberId: owner.memberId, amount: 11 } });
-    await loseLead(12);
-    fetchSpy.mockResolvedValueOnce(Response.json({}));
-    await delivery.run();
-    await delivery.run();
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
-    expect(JSON.parse(fetchSpy.mock.calls[1][1].body).content).toContain('Новая ставка — 12 ДКП');
-    const rows = await db.discordNotification.findMany({
-      where: { subjectId: auctionId, kind: 'DM_OUTBID' },
-      select: { status: true },
+  it('не ставит DM о перебитой ставке в живой раздаче', async () => {
+    await openDm(true, false);
+    await fundBidders();
+    await db.auction.update({
+      where: { id: auctionId },
+      data: { timerFromFirstBid: true, endsAt: null, durationSec: 90 },
     });
-    expect(rows.map((row) => row.status).sort()).toEqual(['CANCELLED', 'SENT']);
+    await placeBid(owner.memberId, 10);
+    await placeBid(rivalId, 11);
+    expect(await lotMessages('DM_OUTBID')).toEqual([]);
+  });
+
+  it.each(['restart', 'cancel', 'closeEarly'] as const)(
+    'пропускает ожидающее сообщение о ставке после %s',
+    async (action) => {
+      await openDm(true, false);
+      await fundBidders();
+      await placeBid(owner.memberId, 10);
+      await placeBid(rivalId, 11);
+      expect(await lotMessages('DM_OUTBID')).toHaveLength(1);
+
+      await manage[action](auctionId, reason, admin);
+      await delivery.run();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(await lotMessages('DM_OUTBID')).toMatchObject([{ status: 'CANCELLED' }]);
+      expect(await lotMessages('DM_WON')).toEqual([]);
+    },
+  );
+
+  it.each(['auto', 'early'] as const)(
+    'сообщает победителю фактическое списание после закрытия %s',
+    async (mode) => {
+      await openDm(false, true);
+      await fundBidders();
+      await db.auction.update({
+        where: { id: auctionId },
+        data: { targetRoles: ['DPS'], markupPct: 50 },
+      });
+      await placeBid(owner.memberId, 40);
+      if (mode === 'auto') {
+        await db.auction.update({
+          where: { id: auctionId },
+          data: { endsAt: new Date(0) },
+        });
+        await closer.closeExpiredLot(auctionId);
+        await closer.closeExpiredLot(auctionId);
+      } else {
+        await manage.closeEarly(auctionId, reason, admin);
+      }
+
+      await expectMessage('Вы выиграли', 'Списано 60 ДКП', 'Ожидает выдачи');
+      expect(await lotMessages('DM_WON')).toMatchObject([{ status: 'SENT' }]);
+      expect(await db.dkpEntry.findMany({ where: { auctionId } })).toMatchObject([
+        { memberId: owner.memberId, amount: -60 },
+      ]);
+    },
+  );
+
+  it('заменяет ожидающее DM при назначении и сохраняет его при исправлении цены', async () => {
+    await openDm(false, true);
+    const assign = (winnerId: string, price: number) =>
+      manage.assignWinner(
+        auctionId,
+        { ...reason, winnerId, price, requestId: randomUUID() },
+        admin,
+      );
+    await manage.closeEarly(auctionId, reason, admin);
+    expect(await lotMessages('DM_WON')).toEqual([]);
+    await assign(owner.memberId, 42);
+    const [original] = await lotMessages('DM_WON');
+    expect(original).toMatchObject({ dmWinnerRevision: 0, status: 'PENDING' });
+    await assign(rivalId, 35);
+    expect(await lotMessages('DM_WON')).toMatchObject([{ id: original.id, status: 'CANCELLED' }]);
+    await assign(owner.memberId, 40);
+    const pending = (await lotMessages('DM_WON')).find((row) => row.status === 'PENDING');
+    expect(pending).toMatchObject({ dmWinnerRevision: 2 });
+    await assign(owner.memberId, 38);
+    await expectMessage('Списано 38 ДКП', 'Ожидает выдачи');
+    expect((await lotMessages('DM_WON')).find((row) => row.status === 'SENT')?.id).toBe(
+      pending!.id,
+    );
   });
 });

@@ -33,6 +33,10 @@ import {
 import { serializable } from '../prisma/serializable';
 import type { Prisma } from '@prisma/client';
 import {
+  cancelDiscordWinnerDm,
+  enqueueDiscordLotDm,
+} from '../discord-notifications/discord-dm-outbox';
+import {
   enqueueLotHandoff,
   enqueueLotResult,
 } from '../discord-notifications/lot-result-notifications';
@@ -460,6 +464,11 @@ export class AuctionManageService {
         kind: 'WON',
         winnerRevision: 0,
       });
+      await enqueueDiscordLotDm(tx as unknown as Prisma.TransactionClient, top.memberId, {
+        kind: 'DM_WON',
+        auctionId,
+        winnerRevision: 0,
+      });
       return this.result(
         { ...auction, status: 'PENDING_HANDOFF' },
         lotAwardRow(top.member, {
@@ -629,7 +638,16 @@ export class AuctionManageService {
             correction: auction.status !== 'OPEN',
           },
         );
+        const outboxTx = tx as unknown as Prisma.TransactionClient;
         if (!auction.award || recipientChanged) {
+          if (auction.award) {
+            await cancelDiscordWinnerDm(outboxTx, auctionId, auction.award.winnerRevision ?? 0);
+          }
+          await enqueueDiscordLotDm(outboxTx, winner.id, {
+            kind: 'DM_WON',
+            auctionId,
+            winnerRevision,
+          });
           await enqueueTelegramLot(
             tx as unknown as Prisma.TransactionClient,
             winner.id,
