@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import type { DiscordDmRecipient, Prisma } from '@prisma/client';
 
 export function discordDmConfig() {
-  const { DISCORD_DM_ENABLED, DISCORD_BOT_TOKEN, DISCORD_GUILD_ID, WEB_URL } = process.env;
+  const {
+    DISCORD_DM_ENABLED,
+    DISCORD_DM_ALLOWED_IDS = 'all',
+    DISCORD_BOT_TOKEN,
+    DISCORD_GUILD_ID,
+    WEB_URL,
+  } = process.env;
   if (
     DISCORD_DM_ENABLED !== 'true' ||
     !DISCORD_BOT_TOKEN ||
@@ -19,10 +25,19 @@ export function discordDmConfig() {
   const scope = createHash('sha256')
     .update(JSON.stringify([webUrl.origin, DISCORD_GUILD_ID, DISCORD_BOT_TOKEN]))
     .digest('hex');
-  return { scope, guildId: DISCORD_GUILD_ID, webUrl: webUrl.origin };
+  const allowedIds = DISCORD_DM_ALLOWED_IDS.split(',').map((id) => id.trim());
+  const allowedRecipients =
+    DISCORD_DM_ALLOWED_IDS === 'all'
+      ? null
+      : new Set(allowedIds.every((id) => /^\d+$/.test(id)) ? allowedIds : []);
+  return { scope, guildId: DISCORD_GUILD_ID, webUrl: webUrl.origin, allowedRecipients };
 }
 
 export type DiscordDmConfig = NonNullable<ReturnType<typeof discordDmConfig>>;
+
+export function isDiscordDmAllowed(config: DiscordDmConfig, discordId: string) {
+  return config.allowedRecipients === null || config.allowedRecipients.has(discordId);
+}
 
 export async function lockDiscordAccount(tx: Prisma.TransactionClient, memberId: string) {
   const [member] = await tx.$queryRaw<{ userId: string | null; blockedAt: Date | null }[]>`
@@ -53,7 +68,7 @@ export async function enqueueDiscordLotDm(
     select: { blockedAt: true, user: { select: { discordId: true } } },
   });
   const discordId = member?.user?.discordId;
-  if (!discordId || member.blockedAt) return;
+  if (!discordId || member.blockedAt || !isDiscordDmAllowed(config, discordId)) return;
   const recipient = await tx.discordDmRecipient.findUnique({
     where: { memberId_scope_discordId: { memberId, scope: config.scope, discordId } },
   });

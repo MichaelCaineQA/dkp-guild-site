@@ -8,6 +8,7 @@ import { LOT_NOTIFICATION_KINDS } from './lot-result-notifications';
 import {
   cancelDiscordLotDms,
   discordDmConfig,
+  isDiscordDmAllowed,
   lockDiscordAccount,
   type DiscordDmConfig,
 } from './discord-dm-outbox';
@@ -226,7 +227,13 @@ export class DiscordDeliveryService implements OnModuleInit, OnModuleDestroy {
     if (!queued) return null;
     // Serialize with the profile changes and re-read consent after taking the lock.
     const account = await lockDiscordAccount(tx, queued.memberId);
-    if (!account || queued.discordId !== account.discordId) return null;
+    if (
+      !account ||
+      queued.discordId !== account.discordId ||
+      !isDiscordDmAllowed(config, account.discordId)
+    ) {
+      return null;
+    }
     const recipient = await tx.discordDmRecipient.findUnique({ where: { id: queued.id } });
     if (!recipient || recipient.scope !== config.scope) return null;
     const current = await tx.discordNotification.findUnique({
