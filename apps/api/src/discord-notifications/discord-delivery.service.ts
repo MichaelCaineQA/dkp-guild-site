@@ -1,10 +1,18 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { createHash } from 'node:crypto';
+import type { DiscordDmRecipient, DiscordNotification, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { renderEventAnnouncement } from './render-event-announcement';
 import { renderEventReminder } from './render-event-reminder';
 import { renderAbsenceNotification } from './render-absence-notification';
 import { LOT_NOTIFICATION_KINDS } from './lot-result-notifications';
+import {
+  cancelDiscordLotDms,
+  discordDmConfig,
+  lockDiscordAccount,
+  type DiscordDmConfig,
+} from './discord-dm-outbox';
+import { openDiscordDm, sendDiscordMessage } from './discord-delivery-http';
+import { renderDiscordDm } from './render-discord-dm';
 
 @Injectable()
 export class DiscordDeliveryService implements OnModuleInit, OnModuleDestroy {
@@ -29,6 +37,7 @@ export class DiscordDeliveryService implements OnModuleInit, OnModuleDestroy {
     const guildId = process.env.DISCORD_GUILD_ID;
     const now = at ?? new Date();
     if (this.running || !token || !guildId) return;
+    const dm = discordDmConfig();
     this.running = true;
     try {
       await this.db.$transaction(
@@ -40,7 +49,12 @@ export class DiscordDeliveryService implements OnModuleInit, OnModuleDestroy {
           FOR UPDATE SKIP LOCKED`;
           if (!gate.length || gate[0].resumeAt.getTime() > now.getTime()) return;
           const item = await tx.discordNotification.findFirst({
-            where: { guildId, status: 'PENDING', availableAt: { lte: now } },
+            where: {
+              guildId,
+              status: 'PENDING',
+              availableAt: { lte: now },
+              OR: [{ dmRecipientId: null }, ...(dm ? [{ dmRecipient: { scope: dm.scope } }] : [])],
+            },
             orderBy: [{ availableAt: 'asc' }, { createdAt: 'asc' }],
           });
           if (!item) return;
@@ -48,8 +62,8 @@ export class DiscordDeliveryService implements OnModuleInit, OnModuleDestroy {
           let content = item.content;
           let channelId = item.channelId;
           let remaining: string[] = [];
-          if (item.kind === 'EVENT_ANNOUNCEMENT') {
-            const rendered = await renderEventAnnouncement(tx, item);
+          if (item.kind === 'EVENT_ANNOUNCEMENT' && channelId) {
+            const rendered = await renderEventAnnouncement(tx, { ...item, channelId });
             remaining = rendered.remaining;
             if (!rendered.content) {
               await tx.discordNotification.update({
@@ -139,64 +153,47 @@ export class DiscordDeliveryService implements OnModuleInit, OnModuleDestroy {
             }
           }
 
-          let status = 'PENDING';
-          let error = 'NETWORK';
+          const outcome =
+            item.dmRecipientId && dm
+              ? await this.deliverDm(tx, item, dm, token, at)
+              : channelId && !item.dmRecipientId
+                ? await sendDiscordMessage(
+                    token,
+                    channelId,
+                    content,
+                    item.kind === 'EVENT_ANNOUNCEMENT'
+                      ? `${item.id}:${item.deliveryPart}`
+                      : item.id,
+                    false,
+                  )
+                : null;
+          if (!outcome) {
+            await tx.discordNotification.update({
+              where: { id: item.id },
+              data: { status: 'CANCELLED' },
+            });
+            return;
+          }
+
           const attempts = item.attempts + 1;
-          let delayMs = Math.min(300000, 1000 * 2 ** Math.min(attempts, 8));
-          try {
-            const response = await fetch(
-              `https://discord.com/api/v10/channels/${channelId}/messages`,
-              {
-                method: 'POST',
-                headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  content,
-                  allowed_mentions: { parse: [] },
-                  nonce: createHash('sha256')
-                    .update(
-                      item.kind === 'EVENT_ANNOUNCEMENT'
-                        ? `${item.id}:${item.deliveryPart}`
-                        : item.id,
-                    )
-                    .digest('hex')
-                    .slice(0, 24),
-                  enforce_nonce: true,
-                }),
-                signal: AbortSignal.timeout(15000),
-              },
-            );
-            if (response.ok) {
-              status = 'SENT';
-              error = '';
-            } else if (response.status === 429) {
-              error = 'RATE_LIMIT';
-              const header = response.headers.get('retry-after');
-              const body = (await response.json().catch(() => ({}))) as { retry_after?: unknown };
-              const retry = Number(header ?? body.retry_after);
-              delayMs = Math.max(
-                delayMs,
-                Number.isFinite(retry) && retry > 0 ? retry * 1000 : 60000,
-              );
-              await tx.discordDeliveryGate.update({
-                where: { id: 1 },
-                data: { resumeAt: new Date((at ?? new Date()).getTime() + delayMs) },
-              });
-            } else if (response.status >= 500 || response.status === 408) {
-              error = `HTTP_${response.status}`;
-            } else {
-              status = 'FAILED';
-              error = `HTTP_${response.status}`;
-            }
-          } catch {
-            // Discord may have accepted the message; retry uses the same nonce.
+          const status =
+            item.dmRecipientId && outcome.status === 'PENDING' && attempts >= 5
+              ? 'FAILED'
+              : outcome.status;
+          const delayMs = Math.max(outcome.retryAfter ?? 0, 1000 * 2 ** Math.min(attempts, 8));
+          if (outcome.retryAfter) {
+            await tx.discordDeliveryGate.update({
+              where: { id: 1 },
+              data: { resumeAt: new Date((at ?? new Date()).getTime() + delayMs) },
+            });
           }
           await tx.discordNotification.update({
             where: { id: item.id },
             data: {
               status: status === 'SENT' && remaining.length ? 'PENDING' : status,
-              channelId,
+              ...(item.dmRecipientId ? {} : { channelId }),
               attempts: status === 'SENT' && remaining.length ? 0 : attempts,
-              lastError: error || null,
+              lastError: outcome.error ?? null,
               availableAt: new Date(
                 (at ?? new Date()).getTime() +
                   (status === 'SENT' && remaining.length ? 5000 : delayMs),
@@ -215,5 +212,73 @@ export class DiscordDeliveryService implements OnModuleInit, OnModuleDestroy {
     } finally {
       this.running = false;
     }
+  }
+
+  private async deliverDm(
+    tx: Prisma.TransactionClient,
+    item: DiscordNotification,
+    config: DiscordDmConfig,
+    token: string,
+    at?: Date,
+  ) {
+    if (!item.dmRecipientId) return null;
+    const queued = await tx.discordDmRecipient.findUnique({ where: { id: item.dmRecipientId } });
+    if (!queued) return null;
+    // Serialize with the profile changes and re-read consent after taking the lock.
+    const account = await lockDiscordAccount(tx, queued.memberId);
+    if (!account || queued.discordId !== account.discordId) return null;
+    const recipient = await tx.discordDmRecipient.findUnique({ where: { id: queued.id } });
+    if (!recipient || recipient.scope !== config.scope) return null;
+    const current = await tx.discordNotification.findUnique({
+      where: { id: item.id },
+      select: { status: true },
+    });
+    if (current?.status !== 'PENDING') return null;
+
+    let content = await renderDiscordDm(tx, item, recipient, config.webUrl, at ?? new Date());
+    if (content === null) return null;
+    let channelId = recipient.channelId;
+    if (!channelId) {
+      const opened = await openDiscordDm(token, recipient.discordId);
+      if ('outcome' in opened) {
+        if (opened.outcome.error === 'DM_BLOCKED') await this.blockDm(tx, recipient, at);
+        return opened.outcome;
+      }
+      channelId = opened.channelId;
+      await tx.discordDmRecipient.update({ where: { id: recipient.id }, data: { channelId } });
+      if (item.kind !== 'DM_OPEN' && item.kind !== 'DM_TEST') {
+        content = await renderDiscordDm(tx, item, recipient, config.webUrl, at ?? new Date());
+        if (content === null) return null;
+      }
+    }
+    if (item.kind === 'DM_OPEN') return { status: 'SENT' as const };
+
+    const outcome = await sendDiscordMessage(token, channelId, content, item.id, true);
+    if (outcome.error === 'DM_BLOCKED') {
+      await this.blockDm(tx, recipient, at);
+    } else if (outcome.error === 'DM_CHANNEL_NOT_FOUND') {
+      await tx.discordDmRecipient.update({
+        where: { id: recipient.id },
+        data: { channelId: null },
+      });
+    } else if (outcome.status === 'SENT') {
+      await tx.discordDmRecipient.update({
+        where: { id: recipient.id },
+        data: { blockedAt: null, deliveredAt: at ?? new Date() },
+      });
+    }
+    return outcome;
+  }
+
+  private async blockDm(tx: Prisma.TransactionClient, recipient: DiscordDmRecipient, at?: Date) {
+    await tx.discordDmRecipient.update({
+      where: { id: recipient.id },
+      data: {
+        blockedAt: at ?? new Date(),
+        outbidRevision: { increment: 1 },
+        wonRevision: { increment: 1 },
+      },
+    });
+    await cancelDiscordLotDms(tx, recipient, ['DM_OUTBID', 'DM_WON']);
   }
 }

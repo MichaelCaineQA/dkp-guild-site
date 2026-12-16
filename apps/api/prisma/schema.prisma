@@ -21,11 +21,16 @@ datasource db {
 model DiscordNotification {
   id          String   @id
   guildId     String?
-  channelId   String
+  channelId   String?
   content     String
   kind        String   @default("MESSAGE")
   eventIds    String[] @default([])
   subjectId   String?
+  dmRecipientId String?
+  dmRecipient DiscordDmRecipient? @relation(fields: [dmRecipientId], references: [id], onDelete: Cascade)
+  dmBidId String?
+  dmWinnerRevision Int?
+  dmPreferenceRevision Int?
   predecessorId String?
   deliveryPart Int     @default(0)
   status      String   @default("PENDING")
@@ -36,6 +41,25 @@ model DiscordNotification {
   sentAt      DateTime?
 
   @@index([status, availableAt])
+  @@index([dmRecipientId, kind, status])
+}
+
+model DiscordDmRecipient {
+  id         String @id @default(cuid())
+  scope      String
+  memberId   String
+  member     Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  discordId  String
+  channelId  String?
+  outbid     Boolean @default(false)
+  won        Boolean @default(false)
+  outbidRevision Int @default(0)
+  wonRevision Int @default(0)
+  blockedAt  DateTime?
+  deliveredAt DateTime?
+  notifications DiscordNotification[]
+
+  @@unique([memberId, scope, discordId])
 }
 
 model DiscordDeliveryGate {
@@ -332,6 +356,7 @@ model Member {
   /// Данные (ДКП, класс, лут) сохраняются на случай возвращения; заблокированный
   /// не входит на сайт и скрыт из списков пользователей.
   blockedAt DateTime?
+  discordDmRecipients DiscordDmRecipient[]
   telegramLink TelegramLink?
   telegramChallenge TelegramChallenge?
   telegramNotifications TelegramNotification[]
