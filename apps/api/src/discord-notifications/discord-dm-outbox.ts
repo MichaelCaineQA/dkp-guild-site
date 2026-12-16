@@ -90,3 +90,23 @@ export function cancelDiscordLotDms(
     data: { status: 'CANCELLED' },
   });
 }
+
+export async function cancelDiscordWinnerDm(
+  tx: Prisma.TransactionClient,
+  auctionId: string,
+  winnerRevision: number,
+) {
+  const config = discordDmConfig();
+  if (!config) return;
+  await tx.discordNotification.updateMany({
+    where: {
+      guildId: config.guildId,
+      dmRecipient: { scope: config.scope },
+      kind: 'DM_WON',
+      subjectId: auctionId,
+      dmWinnerRevision: winnerRevision,
+      status: 'PENDING',
+    },
+    data: { status: 'CANCELLED' },
+  });
+}

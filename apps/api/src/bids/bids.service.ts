@@ -29,6 +29,7 @@ import {
 } from '@dkp/shared';
 import { serializable } from '../prisma/serializable';
 import type { Prisma } from '@prisma/client';
+import { enqueueDiscordLotDm } from '../discord-notifications/discord-dm-outbox';
 import { enqueueTelegramLot } from '../telegram/telegram-outbox';
 import { NOOP_AUCTION_EVENTS, type AuctionEventsPort } from '../realtime/auction-events';
 import { bidderProfileAtCreation, type BidderProfiles } from '@dkp/shared';
@@ -265,6 +266,15 @@ export class BidsService {
         },
       });
       if (lot.timerKind === 'OPENING' && previousLeader && previousLeader.memberId !== memberId) {
+        await enqueueDiscordLotDm(
+          tx as unknown as Prisma.TransactionClient,
+          previousLeader.memberId,
+          {
+            kind: 'DM_OUTBID',
+            auctionId,
+            bidId: bid.id,
+          },
+        );
         await enqueueTelegramLot(
           tx as unknown as Prisma.TransactionClient,
           previousLeader.memberId,
