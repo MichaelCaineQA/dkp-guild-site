@@ -26,7 +26,6 @@ import { APP_FILTER } from '@nestjs/core';
 import { ValidationFilter } from './validation.filter';
 import { ErrorMonitoringFilter } from './error-monitoring.filter';
 import { DiscordNotificationsModule } from './discord-notifications/discord-notifications.module';
-import { TelegramModule } from './telegram/telegram.module';
 
 @Module({
   imports: [
@@ -53,7 +52,6 @@ import { TelegramModule } from './telegram/telegram.module';
     OrgModule,
     StatisticsModule,
     DiscordNotificationsModule,
-    TelegramModule,
   ],
   controllers: [AppController],
   providers: [

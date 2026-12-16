@@ -73,72 +73,6 @@ model DiscordLotCursor {
   lastNotificationId String?
 }
 
-model TelegramLink {
-  id        String @id @default(cuid())
-  memberId  String @unique
-  member    Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
-  botId     String
-  chatId    String
-  userId    String
-  outbid    Boolean @default(false)
-  won       Boolean @default(false)
-  blockedAt DateTime?
-
-  @@unique([botId, userId])
-  @@unique([botId, chatId])
-}
-
-model TelegramChallenge {
-  id        String @id @default(cuid())
-  memberId  String @unique
-  member    Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
-  botId     String
-  tokenHash String @unique
-  expiresAt DateTime
-  chatId    String?
-  userId    String?
-  failures  Int @default(0)
-}
-
-enum TelegramNotificationKind {
-  CONFIRM
-  TEST
-  OUTBID
-  WON
-}
-
-enum TelegramNotificationStatus {
-  PENDING
-  SENT
-  FAILED
-  CANCELLED
-}
-
-model TelegramNotification {
-  id          String @id
-  botId       String
-  memberId    String
-  member      Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
-  targetId    String
-  kind        TelegramNotificationKind
-  auctionId   String?
-  bidId       String?
-  winnerRevision Int?
-  status      TelegramNotificationStatus @default(PENDING)
-  attempts    Int @default(0)
-  availableAt DateTime @default(now())
-  createdAt   DateTime @default(now())
-
-  @@index([botId, status, availableAt])
-  @@index([targetId, kind, createdAt])
-  @@index([auctionId, kind, status])
-}
-
-model TelegramDeliveryGate {
-  botId    String @id
-  resumeAt DateTime @default(now())
-}
-
 enum Rank {
   GUILD_LEADER // Глава
   ADMIN // Администратор сайта
@@ -357,9 +291,6 @@ model Member {
   /// не входит на сайт и скрыт из списков пользователей.
   blockedAt DateTime?
   discordDmRecipients DiscordDmRecipient[]
-  telegramLink TelegramLink?
-  telegramChallenge TelegramChallenge?
-  telegramNotifications TelegramNotification[]
 
   /// Снимки для цены лота (план 6 п. 6, решение 18): при создании лота берутся
   /// роль и предпочитаемый предмет на этот момент. prevCombatRole — значение

@@ -20,7 +20,6 @@ const officer = 'Офицер, глава или администратор.';
 const leader = 'Глава или администратор.';
 const eventManagers = 'Глава, Админ, любой Офицер или назначенный РЛ этого ивента.';
 const lotManagers = `${eventManagers} Для лота вне ивента — Глава или Админ.`;
-const telegramOwner = 'Только активный участник в собственной сессии.';
 const c = (
   summary: string,
   response: string | SchemaObject,
@@ -51,43 +50,6 @@ export const contracts: Record<string, Contract> = {
       errors: [403, 503],
     },
   ),
-  TelegramProfile_get: c('Состояние личного Telegram', 'TelegramProfile', {
-    access: telegramOwner,
-    errors: [403],
-  }),
-  TelegramProfile_issueLink: c('Создать одноразовую ссылку Telegram', 'TelegramLink', {
-    access: telegramOwner,
-    errors: [403, 409, 503],
-  }),
-  TelegramProfile_confirm: c('Подтвердить Telegram кодом из личного чата', 'Ok', {
-    body: 'TelegramConfirmation',
-    access: telegramOwner,
-    errors: [400, 403, 409, 503],
-  }),
-  TelegramProfile_unlink: c('Отключить Telegram и отменить ожидающие привязки', 'Ok', {
-    body: 'TelegramReason',
-    access: telegramOwner,
-    errors: [400, 403],
-  }),
-  TelegramProfile_setPreferences: c('Изменить подписки Telegram', 'Ok', {
-    body: 'TelegramPreferences',
-    access: telegramOwner,
-    errors: [400, 403, 409, 503],
-  }),
-  TelegramProfile_sendTest: c(
-    'Поставить проверочное сообщение Telegram в очередь',
-    object({ id: str }),
-    {
-      access: telegramOwner,
-      errors: [403, 409, 503],
-    },
-  ),
-  TelegramWebhook_receive: c('Принять команду подключения от Telegram', 'Ok', {
-    body: 'TelegramUpdate',
-    access: 'Telegram Bot API с заголовком X-Telegram-Bot-Api-Secret-Token.',
-    public: true,
-    errors: [403],
-  }),
   Statistics_attendance: c('Посещаемость и обзор', 'AttendanceReport', {
     query: 'StatisticsQuery',
     errors: [400],
@@ -882,36 +844,6 @@ export const extraSchemas = {
     won: { type: 'boolean' },
     reason: { type: 'string', minLength: 1, maxLength: 300 },
   }),
-  TelegramProfile: object({
-    available: { type: 'boolean' },
-    status: {
-      type: 'string',
-      enum: ['DISCONNECTED', 'LINK_PENDING', 'CONFIRMATION_PENDING', 'CONNECTED', 'BLOCKED'],
-    },
-    outbid: { type: 'boolean' },
-    won: { type: 'boolean' },
-    botUrl: { type: 'string', format: 'uri', nullable: true },
-    testStatus: {
-      type: 'string',
-      enum: ['PENDING', 'SENT', 'FAILED', 'CANCELLED'],
-      nullable: true,
-    },
-  }),
-  TelegramLink: object({
-    url: { type: 'string', format: 'uri' },
-    expiresAt: { type: 'string', format: 'date-time' },
-  }),
-  TelegramReason: object({ reason: { type: 'string', minLength: 1, maxLength: 300 } }),
-  TelegramConfirmation: object({
-    code: { type: 'string', pattern: '^\\d{6}$' },
-    reason: { type: 'string', minLength: 1, maxLength: 300 },
-  }),
-  TelegramPreferences: object({
-    outbid: { type: 'boolean' },
-    won: { type: 'boolean' },
-    reason: { type: 'string', minLength: 1, maxLength: 300 },
-  }),
-  TelegramUpdate: { type: 'object', additionalProperties: true },
   OrgKp: object({
     id: str,
     name: str,

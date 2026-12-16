@@ -41,7 +41,6 @@ import {
   enqueueLotResult,
 } from '../discord-notifications/lot-result-notifications';
 import { NOOP_AUCTION_EVENTS, type AuctionEventsPort } from '../realtime/auction-events';
-import { enqueueTelegramLot } from '../telegram/telegram-outbox';
 
 interface StoredBid {
   id: string;
@@ -460,10 +459,6 @@ export class AuctionManageService {
         correction: false,
         earlyCloseReason: parsed.data.comment,
       });
-      await enqueueTelegramLot(tx as unknown as Prisma.TransactionClient, top.memberId, auctionId, {
-        kind: 'WON',
-        winnerRevision: 0,
-      });
       await enqueueDiscordLotDm(tx as unknown as Prisma.TransactionClient, top.memberId, {
         kind: 'DM_WON',
         auctionId,
@@ -648,15 +643,6 @@ export class AuctionManageService {
             auctionId,
             winnerRevision,
           });
-          await enqueueTelegramLot(
-            tx as unknown as Prisma.TransactionClient,
-            winner.id,
-            auctionId,
-            {
-              kind: 'WON',
-              winnerRevision,
-            },
-          );
         }
         return this.result(
           { ...auction, status: awaiting ? 'PENDING_HANDOFF' : auction.status },
