@@ -2,6 +2,8 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { PrismaService } from '../prisma/prisma.service';
 import { readReminderConfig } from './reminder-config';
 import { legacyReminderKey, reminderKey } from './reminder-key';
+import { discordDmConfig } from './discord-dm-outbox';
+import { scanDiscordDmReminders } from './discord-extra-dms';
 
 @Injectable()
 export class DiscordReminderScheduler implements OnModuleInit, OnModuleDestroy {
@@ -25,6 +27,12 @@ export class DiscordReminderScheduler implements OnModuleInit, OnModuleDestroy {
       return;
     this.running = true;
     try {
+      const dm = discordDmConfig();
+      if (dm) {
+        await scanDiscordDmReminders(this.db, dm, now).catch(() => {
+          this.logger.error('Ошибка планирования личных напоминаний Discord');
+        });
+      }
       const config = await readReminderConfig(this.db, guildId);
       if (!config) return;
       const events = await this.db.event.findMany({

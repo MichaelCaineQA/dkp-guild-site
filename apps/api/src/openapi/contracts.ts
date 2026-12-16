@@ -831,6 +831,9 @@ export const extraSchemas = {
     available: { type: 'boolean' },
     outbid: { type: 'boolean' },
     won: { type: 'boolean' },
+    wish: { type: 'boolean' },
+    lotEnding: { type: 'boolean' },
+    eventReminder: { type: 'boolean' },
     blocked: { type: 'boolean' },
     delivered: { type: 'boolean' },
     testStatus: {
@@ -839,11 +842,17 @@ export const extraSchemas = {
       nullable: true,
     },
   }),
-  DiscordDmPreferences: object({
-    outbid: { type: 'boolean' },
-    won: { type: 'boolean' },
-    reason: { type: 'string', minLength: 1, maxLength: 300 },
-  }),
+  DiscordDmPreferences: object(
+    {
+      outbid: { type: 'boolean' },
+      won: { type: 'boolean' },
+      wish: { type: 'boolean' },
+      lotEnding: { type: 'boolean' },
+      eventReminder: { type: 'boolean' },
+      reason: { type: 'string', minLength: 1, maxLength: 300 },
+    },
+    ['outbid', 'won', 'reason'],
+  ),
   OrgKp: object({
     id: str,
     name: str,

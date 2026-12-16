@@ -14,13 +14,16 @@ const initial = {
   available: true,
   outbid: false,
   won: false,
+  wish: false,
+  lotEnding: false,
+  eventReminder: false,
   blocked: false,
   delivered: false,
   testStatus: null,
 };
 const testButton = 'Отправить тестовое сообщение';
 
-it('показывает две выключенные подписки и сохраняет их независимо', async () => {
+it('показывает пять выключенных подписок и сохраняет их независимо', async () => {
   vi.mocked(api).mockResolvedValueOnce(initial).mockResolvedValue({ ok: true });
   render(<DiscordDmProfileCard />);
   const outbid = await screen.findByRole<HTMLInputElement>('switch', {
@@ -29,6 +32,13 @@ it('показывает две выключенные подписки и со�
   const won = screen.getByRole<HTMLInputElement>('switch', { name: 'Я выиграл лот' });
   expect(outbid.checked).toBe(false);
   expect(won.checked).toBe(false);
+  for (const name of [
+    'Выставили желаемый предмет',
+    'Лот скоро закончится',
+    'Напоминать о моих ивентах',
+  ]) {
+    expect(screen.getByRole<HTMLInputElement>('switch', { name }).checked).toBe(false);
+  }
 
   fireEvent.click(outbid);
   fireEvent.change(screen.getByLabelText('Причина изменения'), {
@@ -38,7 +48,14 @@ it('показывает две выключенные подписки и со�
   await screen.findByText('Подписки сохранены.');
   expect(api).toHaveBeenCalledWith('/discord/profile/preferences', {
     method: 'PATCH',
-    body: JSON.stringify({ outbid: true, won: false, reason: 'Слежу за ставкой' }),
+    body: JSON.stringify({
+      outbid: true,
+      won: false,
+      wish: false,
+      lotEnding: false,
+      eventReminder: false,
+      reason: 'Слежу за ставкой',
+    }),
   });
   expect(outbid.checked).toBe(true);
   expect(won.checked).toBe(false);

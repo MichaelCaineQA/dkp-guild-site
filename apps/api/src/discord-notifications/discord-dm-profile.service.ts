@@ -9,8 +9,10 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { PrismaService } from '../prisma/prisma.service';
 import {
-  cancelDiscordLotDms,
+  cancelDiscordSubscriptionDms,
   discordDmConfig,
+  dmPreferenceKeys,
+  dmPreferences,
   isDiscordDmAllowed,
   lockDiscordAccount,
   type DiscordDmConfig,
@@ -20,6 +22,9 @@ const preferences = z
   .object({
     outbid: z.boolean(),
     won: z.boolean(),
+    wish: z.boolean().optional(),
+    lotEnding: z.boolean().optional(),
+    eventReminder: z.boolean().optional(),
     reason: z.string().trim().min(1).max(300),
   })
   .strict();
@@ -89,6 +94,9 @@ export class DiscordDmProfileService {
       available,
       outbid: recipient?.outbid ?? false,
       won: recipient?.won ?? false,
+      wish: recipient?.wish ?? false,
+      lotEnding: recipient?.lotEnding ?? false,
+      eventReminder: recipient?.eventReminder ?? false,
       blocked: recipient?.blockedAt != null,
       delivered: recipient?.deliveredAt != null && recipient.blockedAt == null,
       testStatus: test?.status ?? null,
@@ -98,25 +106,35 @@ export class DiscordDmProfileService {
   async setPreferences(owner: Owner, body: unknown) {
     const parsed = preferences.safeParse(body);
     if (!parsed.success) throw new BadRequestException('Проверьте подписки и причину изменения');
-    const { outbid, won, reason } = parsed.data;
+    const { reason, ...updates } = parsed.data;
     const config = requireConfig();
     return this.db.$transaction(async (tx) => {
       const recipient = await this.recipient(tx, owner, config);
-      if (recipient.outbid === outbid && recipient.won === won) return { ok: true };
+      const changed = dmPreferenceKeys.filter(
+        (key) => updates[key] !== undefined && updates[key] !== recipient[key],
+      );
+      if (!changed.length) return { ok: true };
+      const data: Prisma.DiscordDmRecipientUpdateInput = {};
+      for (const key of changed) {
+        data[key] = updates[key];
+        data[dmPreferences[key].revision] = { increment: 1 };
+      }
       await tx.discordDmRecipient.update({
         where: { id: recipient.id },
-        data: {
-          outbid,
-          won,
-          outbidRevision: { increment: Number(recipient.outbid !== outbid) },
-          wonRevision: { increment: Number(recipient.won !== won) },
-        },
+        data,
       });
-      const disabled: ('DM_OUTBID' | 'DM_WON')[] = [];
-      if (!outbid && recipient.outbid) disabled.push('DM_OUTBID');
-      if (!won && recipient.won) disabled.push('DM_WON');
-      if (disabled.length) await cancelDiscordLotDms(tx, recipient, disabled);
-      if ((outbid || won) && !recipient.channelId && !recipient.blockedAt) {
+      const disabled = changed.filter((key) => updates[key] === false);
+      if (disabled.length)
+        await cancelDiscordSubscriptionDms(
+          tx,
+          recipient,
+          disabled.map((key) => dmPreferences[key].kind),
+        );
+      if (
+        dmPreferenceKeys.some((key) => updates[key] ?? recipient[key]) &&
+        !recipient.channelId &&
+        !recipient.blockedAt
+      ) {
         await queueRequest(tx, config, recipient, 'DM_OPEN');
       }
       await tx.auditLog.create({

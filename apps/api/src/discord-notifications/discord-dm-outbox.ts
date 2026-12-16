@@ -1,6 +1,20 @@
 import { createHash } from 'node:crypto';
 import type { DiscordDmRecipient, Prisma } from '@prisma/client';
 
+export const dmPreferences = {
+  outbid: { kind: 'DM_OUTBID', revision: 'outbidRevision' },
+  won: { kind: 'DM_WON', revision: 'wonRevision' },
+  wish: { kind: 'DM_WISH', revision: 'wishRevision' },
+  lotEnding: { kind: 'DM_LOT_ENDING', revision: 'lotEndingRevision' },
+  eventReminder: { kind: 'DM_EVENT_REMINDER', revision: 'eventReminderRevision' },
+} as const;
+export type DmPreference = keyof typeof dmPreferences;
+export const dmPreferenceKeys = Object.keys(dmPreferences) as DmPreference[];
+type DmKind = (typeof dmPreferences)[DmPreference]['kind'];
+
+export const LOT_DM_LEAD_MS = 30 * 60_000;
+export const EVENT_DM_LEAD_MS = 15 * 60_000;
+
 export function discordDmConfig() {
   const {
     DISCORD_DM_ENABLED,
@@ -95,10 +109,10 @@ export async function enqueueDiscordLotDm(
   });
 }
 
-export function cancelDiscordLotDms(
+export function cancelDiscordSubscriptionDms(
   tx: Prisma.TransactionClient,
   recipient: DiscordDmRecipient,
-  kinds: ('DM_OUTBID' | 'DM_WON')[],
+  kinds: DmKind[],
 ) {
   return tx.discordNotification.updateMany({
     where: { dmRecipientId: recipient.id, kind: { in: kinds }, status: 'PENDING' },

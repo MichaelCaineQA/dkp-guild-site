@@ -6,8 +6,10 @@ import { BidsService, type BidsDb } from '../bids/bids.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { DiscordDeliveryService } from './discord-delivery.service';
 import { DiscordDmProfileService } from './discord-dm-profile.service';
-import { enqueueDiscordLotDm } from './discord-dm-outbox';
+import { discordDmConfig, enqueueDiscordLotDm } from './discord-dm-outbox';
 import { enqueueDiscordNotification } from './discord-outbox';
+import { scanDiscordDmReminders } from './discord-extra-dms';
+import { enqueueLotCreated } from './lot-result-notifications';
 
 const url = process.env.ONBOARDING_TEST_DATABASE_URL;
 const suite = url ? describe : describe.skip;
@@ -170,6 +172,97 @@ suite('Личные сообщения Discord через общую очере�
     }
   }
 
+  it('сообщает о новом лоте по ID архибосс-пожелания и не повторяет объявление', async () => {
+    await openDm(true, false);
+    await profile.setPreferences(owner, { outbid: true, won: false, wish: true, reason: 'Лоты' });
+    await db.member.update({
+      where: { id: owner.memberId },
+      data: { preferredArchbossItemId: itemId },
+    });
+    const lot = { itemId, itemName, startPrice: 0 };
+    await enqueueLotCreated(db, auctionId, lot);
+    await enqueueLotCreated(db, auctionId, lot);
+    await expectMessage('Выставили желаемый предмет', '0 ДКП');
+    expect(
+      await db.discordNotification.count({ where: { subjectId: auctionId, kind: 'DM_WISH' } }),
+    ).toBe(1);
+  });
+
+  it('откладывает напоминание о лоте при продлении и отправляет один раз за раунд', async () => {
+    await openDm(true, false);
+    await profile.setPreferences(owner, {
+      outbid: true,
+      won: false,
+      lotEnding: true,
+      reason: 'Лоты',
+    });
+    await db.bid.create({ data: { auctionId, memberId: owner.memberId, amount: 1 } });
+    const now = new Date(Date.now() + 1000);
+    await db.auction.update({
+      where: { id: auctionId },
+      data: { endsAt: new Date(+now + 10 * 60_000) },
+    });
+    const config = discordDmConfig()!;
+    await scanDiscordDmReminders(db, config, now);
+    const endsAt = new Date(+now + 60 * 60_000);
+    await db.auction.update({ where: { id: auctionId }, data: { endsAt } });
+    await delivery.run(now);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const due = new Date(+now + 30 * 60_000);
+    expect(
+      await db.discordNotification.findFirst({
+        where: { subjectId: auctionId, kind: 'DM_LOT_ENDING' },
+      }),
+    ).toMatchObject({ status: 'PENDING', availableAt: due, attempts: 0 });
+    fetchSpy.mockResolvedValueOnce(Response.json({}));
+    await scanDiscordDmReminders(db, config, due);
+    await delivery.run(due);
+    await scanDiscordDmReminders(db, config, due);
+    await delivery.run(due);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0][1].body).toContain('скоро закончатся');
+  });
+
+  it('проверяет запись на добровольный ивент при постановке и отправке', async () => {
+    await openDm(true, false);
+    await profile.setPreferences(owner, {
+      outbid: true,
+      won: false,
+      eventReminder: true,
+      reason: 'Ивенты',
+    });
+    const eventType = await db.eventType.create({ data: { name: randomUUID() } });
+    const now = new Date(Date.now() + 1000);
+    const startsAt = new Date(+now + 10 * 60_000);
+    const event = await db.event.create({
+      data: {
+        eventTypeId: eventType.id,
+        mode: 'PVE',
+        participation: 'VOLUNTARY',
+        raidLeadId: owner.memberId,
+        startsAt,
+        endsAt: new Date(+startsAt + 60 * 60_000),
+        dkpReward: 0,
+      },
+    });
+    try {
+      const config = discordDmConfig()!;
+      await scanDiscordDmReminders(db, config, now);
+      expect(await db.discordNotification.count({ where: { subjectId: event.id } })).toBe(0);
+      await db.eventSignup.create({ data: { eventId: event.id, memberId: owner.memberId } });
+      await scanDiscordDmReminders(db, config, now);
+      await db.eventSignup.deleteMany({ where: { eventId: event.id } });
+      await delivery.run(now);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(
+        await db.discordNotification.findFirst({ where: { subjectId: event.id } }),
+      ).toMatchObject({ status: 'CANCELLED' });
+    } finally {
+      await db.event.delete({ where: { id: event.id } });
+      await db.eventType.delete({ where: { id: eventType.id } });
+    }
+  });
+
   it('проверяет доставку по запросу владельца без подписок и переиспользует DM-канал', async () => {
     const other = { ...owner, userId: 'other' };
     await expect(profile.get(other)).rejects.toMatchObject({ status: 403 });
@@ -196,6 +289,9 @@ suite('Личные сообщения Discord через общую очере�
       delivered: true,
       outbid: false,
       won: false,
+      wish: false,
+      lotEnding: false,
+      eventReminder: false,
       testStatus: 'SENT',
     });
 

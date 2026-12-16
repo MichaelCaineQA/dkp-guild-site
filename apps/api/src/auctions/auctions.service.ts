@@ -368,6 +368,7 @@ export class AuctionsService {
     );
     // Анонс нового лота в Discord (#390) — в той же транзакции, что и лот.
     await enqueueLotCreated(this.db as unknown as Prisma.TransactionClient, auction.id, {
+      itemId: item.id,
       itemName: item.name,
       startPrice: auction.startPrice,
       property: auction.property,
