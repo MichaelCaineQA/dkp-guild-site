@@ -147,6 +147,17 @@ it('в чужом профиле нет формы самостоятельно�
   render(<ProfilePage />);
   await screen.findByText('Профиль: Алистер');
   expect(screen.queryByText('Изменить профиль')).toBeNull();
+  expect(api).not.toHaveBeenCalledWith('/discord/profile');
+});
+
+it('в своём активном профиле загружает подписки Discord', async () => {
+  vi.mocked(api).mockImplementation(async (path) => {
+    if (path === '/discord/profile') return { available: true, outbid: false, won: false };
+    if (path === '/items/options') return [];
+    return profile;
+  });
+  render(<ProfilePage />);
+  expect(await screen.findByRole('heading', { name: 'Личные уведомления Discord' })).toBeDefined();
 });
 
 it('сохраняет выбранный аватар и уведомляет шапку', async () => {

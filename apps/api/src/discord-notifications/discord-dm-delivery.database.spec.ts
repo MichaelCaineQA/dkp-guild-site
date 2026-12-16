@@ -112,9 +112,12 @@ suite('Личные сообщения Discord через общую очере�
   }
 
   it('проверяет доставку по запросу владельца без подписок и переиспользует DM-канал', async () => {
-    await expect(profile.sendTest({ ...owner, userId: 'other' })).rejects.toMatchObject({
-      status: 403,
-    });
+    const other = { ...owner, userId: 'other' };
+    await expect(profile.get(other)).rejects.toMatchObject({ status: 403 });
+    await expect(
+      profile.setPreferences(other, { outbid: true, won: true, reason: 'Чужой профиль' }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(profile.sendTest(other)).rejects.toMatchObject({ status: 403 });
     await expect(profile.get(owner)).resolves.toMatchObject({ outbid: false, won: false });
     const [first, repeated] = await Promise.all([profile.sendTest(owner), profile.sendTest(owner)]);
     expect(first).toEqual(repeated);
@@ -282,16 +285,23 @@ suite('Личные сообщения Discord через общую очере�
   });
 
   it('отменяет ожидающее сообщение при отключении подписки', async () => {
-    await setPreferences(false, true);
+    await setPreferences(true, true);
     await enqueueWin(0);
-    await setPreferences(false, false);
-    await setPreferences(false, true);
+    const test = await profile.sendTest(owner);
+    await setPreferences(true, false);
+    await expect(profile.get(owner)).resolves.toMatchObject({ outbid: true, won: false });
+    await setPreferences(true, true);
     expect(
       await db.discordNotification.findFirst({
         where: { subjectId: auctionId, kind: 'DM_WON' },
         select: { status: true },
       }),
     ).toEqual({ status: 'CANCELLED' });
+    await expect(
+      db.discordNotification.findUnique({ where: { id: test.id } }),
+    ).resolves.toMatchObject({
+      status: 'PENDING',
+    });
   });
 
   it('пропускает старую потерю лидерства после возврата и отправляет новую', async () => {

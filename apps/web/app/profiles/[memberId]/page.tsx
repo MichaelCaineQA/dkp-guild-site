@@ -27,6 +27,7 @@ import { GearScoreEditor } from '../../../components/gear-score-editor';
 import {
   Button,
   Card,
+  DiscordDmProfileCard,
   ErrorText,
   Field,
   Input,
@@ -455,6 +456,9 @@ export default function ProfilePage() {
             )}
             {message && <p role="status">{message}</p>}
           </Card>
+        )}
+        {profile.id === user?.memberId && !user.blocked && !user.isAdmin && (
+          <DiscordDmProfileCard key={`discord-${profile.id}`} />
         )}
         {profile.id === user?.memberId && <TelegramProfileCard />}
         <ProfileLoot loot={profile.loot} total={profile.lootTotal} memberId={profile.id} />
