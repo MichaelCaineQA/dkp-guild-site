@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   cancelDiscordLotDms,
   discordDmConfig,
+  isDiscordDmAllowed,
   lockDiscordAccount,
   type DiscordDmConfig,
 } from './discord-dm-outbox';
@@ -68,7 +69,8 @@ export class DiscordDmProfileService {
     }
 
     const discordId = member.user?.discordId;
-    const available = !!config && !!discordId && /^\d+$/.test(discordId);
+    const available =
+      !!config && !!discordId && /^\d+$/.test(discordId) && isDiscordDmAllowed(config, discordId);
     const recipient = available
       ? await this.db.discordDmRecipient.findUnique({
           where: {
@@ -139,7 +141,11 @@ export class DiscordDmProfileService {
 
   private async recipient(tx: Prisma.TransactionClient, owner: Owner, config: DiscordDmConfig) {
     const account = await lockDiscordAccount(tx, owner.memberId);
-    if (!account || account.userId !== owner.userId) {
+    if (
+      !account ||
+      account.userId !== owner.userId ||
+      !isDiscordDmAllowed(config, account.discordId)
+    ) {
       throw new ForbiddenException('Требуется активный профиль со входом через Discord');
     }
     const key = { memberId: owner.memberId, scope: config.scope, discordId: account.discordId };

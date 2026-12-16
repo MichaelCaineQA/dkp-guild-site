@@ -17,6 +17,7 @@ suite('Личные сообщения Discord через общую очере�
     DISCORD_BOT_TOKEN: 'test-dm-token',
     DISCORD_GUILD_ID: '90449',
     DISCORD_DM_ENABLED: 'true',
+    DISCORD_DM_ALLOWED_IDS: 'all',
     WEB_URL: 'https://stage.example.test',
   };
   const previous = Object.entries(env).map(([key]) => [key, process.env[key]] as const);
@@ -277,6 +278,57 @@ suite('Личные сообщения Discord через общую очере�
       await delivery.run();
       expect(fetchSpy).not.toHaveBeenCalled();
       await expect(profile.get(owner)).resolves.toMatchObject({ outbid: false, testStatus: null });
+    },
+  );
+
+  it('ограничивает профиль, постановку в очередь и отправку списком тестовых получателей', async () => {
+    await openDm(true, true);
+    await fundBidders();
+    const pending = await profile.sendTest(owner);
+    process.env.DISCORD_DM_ALLOWED_IDS = '1234, 5678';
+
+    await expect(profile.get(owner)).resolves.toMatchObject({
+      available: false,
+      outbid: false,
+      won: false,
+      testStatus: null,
+    });
+    await expect(profile.sendTest(owner)).rejects.toMatchObject({ status: 403 });
+    await expect(setPreferences(false, true)).rejects.toMatchObject({ status: 403 });
+    await placeBid(owner.memberId, 10);
+    await placeBid(rivalId, 11);
+    expect(await lotMessages('DM_OUTBID')).toEqual([]);
+    await delivery.run();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    await expect(
+      db.discordNotification.findUnique({ where: { id: pending.id } }),
+    ).resolves.toMatchObject({ status: 'CANCELLED', attempts: 0 });
+
+    process.env.DISCORD_DM_ALLOWED_IDS = `1234, ${discordId}`;
+    await expect(profile.get(owner)).resolves.toMatchObject({ available: true });
+    await expect(profile.sendTest(owner)).resolves.not.toEqual(pending);
+    fetchSpy.mockResolvedValueOnce(Response.json({}));
+    await delivery.run();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['', '1234, ошибка'])(
+    'закрывает DM при настройке списка «%s», сохраняя отправку в общий канал',
+    async (allowedIds) => {
+      process.env.DISCORD_DM_ALLOWED_IDS = allowedIds;
+      await expect(profile.get(owner)).resolves.toMatchObject({ available: false });
+      await expect(profile.sendTest(owner)).rejects.toMatchObject({ status: 403 });
+      await db.$transaction((tx) =>
+        enqueueDiscordNotification(tx, {
+          id: channelMessageId,
+          channelId: '123',
+          content: 'Канал',
+        }),
+      );
+      fetchSpy.mockResolvedValueOnce(Response.json({}));
+      await delivery.run();
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(fetchSpy.mock.calls[0][0]).toBe('https://discord.com/api/v10/channels/123/messages');
     },
   );
 
