@@ -312,10 +312,10 @@ suite('Личные сообщения Discord через общую очере�
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['', '1234, ошибка'])(
-    'закрывает DM при настройке списка «%s», сохраняя отправку в общий канал',
-    async (allowedIds) => {
-      process.env.DISCORD_DM_ALLOWED_IDS = allowedIds;
+  it.each(['пустой', 'некорректный'])(
+    'закрывает DM, если список %s, сохраняя отправку в общий канал',
+    async (list) => {
+      process.env.DISCORD_DM_ALLOWED_IDS = list === 'пустой' ? '' : `${discordId}, ошибка`;
       await expect(profile.get(owner)).resolves.toMatchObject({ available: false });
       await expect(profile.sendTest(owner)).rejects.toMatchObject({ status: 403 });
       await db.$transaction((tx) =>
