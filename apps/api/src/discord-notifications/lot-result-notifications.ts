@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { enqueueWishDms } from './discord-extra-dms';
 
 type LotResult =
   | { kind: 'cancelled'; itemName: string }
@@ -131,8 +132,9 @@ export async function enqueueLotResult(
 export async function enqueueLotCreated(
   tx: Prisma.TransactionClient,
   auctionId: string,
-  lot: { itemName: string; startPrice: number; property?: string | null },
+  lot: { itemId?: string; itemName: string; startPrice: number; property?: string | null },
 ): Promise<void> {
+  if (lot.itemId) await enqueueWishDms(tx, auctionId, lot.itemId);
   const guildId = process.env.DISCORD_GUILD_ID;
   if (!guildId || !/^\d+$/.test(guildId) || !process.env.DISCORD_BOT_TOKEN) return;
   const channelId = await lotChannel(tx, guildId);

@@ -1,0 +1,9 @@
+ALTER TABLE "DiscordDmRecipient"
+  ADD COLUMN "wish" BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN "lotEnding" BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN "eventReminder" BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN "wishRevision" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "lotEndingRevision" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "eventReminderRevision" INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE "DiscordNotification" ADD COLUMN "dmSubjectAt" TIMESTAMP(3);

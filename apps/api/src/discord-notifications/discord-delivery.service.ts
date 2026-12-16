@@ -6,7 +6,9 @@ import { renderEventReminder } from './render-event-reminder';
 import { renderAbsenceNotification } from './render-absence-notification';
 import { LOT_NOTIFICATION_KINDS } from './lot-result-notifications';
 import {
-  cancelDiscordLotDms,
+  cancelDiscordSubscriptionDms,
+  dmPreferenceKeys,
+  dmPreferences,
   discordDmConfig,
   isDiscordDmAllowed,
   lockDiscordAccount,
@@ -175,6 +177,13 @@ export class DiscordDeliveryService implements OnModuleInit, OnModuleDestroy {
             });
             return;
           }
+          if ('deferUntil' in outcome) {
+            await tx.discordNotification.update({
+              where: { id: item.id },
+              data: { availableAt: outcome.deferUntil, lastError: 'DM_NOT_DUE' },
+            });
+            return;
+          }
 
           const attempts = item.attempts + 1;
           const status =
@@ -244,6 +253,7 @@ export class DiscordDeliveryService implements OnModuleInit, OnModuleDestroy {
 
     let content = await renderDiscordDm(tx, item, recipient, config.webUrl, at ?? new Date());
     if (content === null) return null;
+    if (content instanceof Date) return { deferUntil: content };
     let channelId = recipient.channelId;
     if (!channelId) {
       const opened = await openDiscordDm(token, recipient.discordId);
@@ -256,6 +266,7 @@ export class DiscordDeliveryService implements OnModuleInit, OnModuleDestroy {
       if (item.kind !== 'DM_OPEN' && item.kind !== 'DM_TEST') {
         content = await renderDiscordDm(tx, item, recipient, config.webUrl, at ?? new Date());
         if (content === null) return null;
+        if (content instanceof Date) return { deferUntil: content };
       }
     }
     if (item.kind === 'DM_OPEN') return { status: 'SENT' as const };
@@ -286,6 +297,10 @@ export class DiscordDeliveryService implements OnModuleInit, OnModuleDestroy {
         wonRevision: { increment: 1 },
       },
     });
-    await cancelDiscordLotDms(tx, recipient, ['DM_OUTBID', 'DM_WON']);
+    await cancelDiscordSubscriptionDms(
+      tx,
+      recipient,
+      dmPreferenceKeys.map((key) => dmPreferences[key].kind),
+    );
   }
 }

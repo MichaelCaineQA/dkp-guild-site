@@ -109,7 +109,19 @@ describe('SchedulePage', () => {
 
   afterEach(() => {
     cleanup();
+    window.history.replaceState(null, '', '/');
     vi.useRealTimers();
+  });
+
+  it('открывает карточку ивента по ссылке из личного сообщения', async () => {
+    mockSession({ userId: 'u3', memberId: 'm3', rank: 'MEMBER', isAdmin: false });
+    const params = new URLSearchParams({ event: 'e-1', startsAt: eventFixture().startsAt });
+    window.history.replaceState(null, '', `/schedule?${params}`);
+
+    render(<SchedulePage />);
+
+    await waitFor(() => expect(api).toHaveBeenCalledWith('/events/e-1/participation'));
+    expect(screen.queryByText('Выберите событие из списка')).toBeNull();
   });
 
   it('рядовой видит неделю, счётчик и подсказку выбора, без кнопок управления', async () => {

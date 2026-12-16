@@ -6,7 +6,13 @@ import { Button, Field, Input } from './controls';
 import { Card, ErrorText, Notice, SectionTitle } from './layout';
 import { LoadError } from './pagination';
 
-type Preferences = { outbid: boolean; won: boolean };
+type Preferences = {
+  outbid: boolean;
+  won: boolean;
+  wish: boolean;
+  lotEnding: boolean;
+  eventReminder: boolean;
+};
 type DiscordDmProfile = Preferences & {
   available: boolean;
   blocked: boolean;
@@ -17,6 +23,9 @@ type DiscordDmProfile = Preferences & {
 const subscriptions = [
   ['outbid', 'Мою ставку перебили'],
   ['won', 'Я выиграл лот'],
+  ['wish', 'Выставили желаемый предмет'],
+  ['lotEnding', 'Лот скоро закончится'],
+  ['eventReminder', 'Напоминать о моих ивентах'],
 ] as const;
 const testStatusLabels = {
   PENDING: 'Тестовое сообщение ожидает отправки.',
@@ -50,7 +59,7 @@ export function DiscordDmProfileCard() {
   }, [loadAttempt]);
 
   const testPending = profile?.testStatus === 'PENDING';
-  const subscribed = profile?.outbid || profile?.won;
+  const subscribed = !!profile && subscriptions.some(([key]) => profile[key]);
   useEffect(() => {
     if (!profile?.available || busy || (!testPending && !subscribed)) return;
     let active = true;
@@ -90,7 +99,7 @@ export function DiscordDmProfileCard() {
   if (!profile?.available) return null;
 
   const selection = draft ?? profile;
-  const changed = selection.outbid !== profile.outbid || selection.won !== profile.won;
+  const changed = subscriptions.some(([key]) => !!selection[key] !== !!profile[key]);
 
   async function act(action: 'save' | 'test') {
     setBusy(true);
@@ -98,12 +107,13 @@ export function DiscordDmProfileCard() {
     setSaved(false);
     try {
       if (action === 'save') {
-        const { outbid, won } = selection;
+        const { outbid, won, wish, lotEnding, eventReminder } = selection;
+        const preferences = { outbid, won, wish, lotEnding, eventReminder };
         await api('/discord/profile/preferences', {
           method: 'PATCH',
-          body: JSON.stringify({ outbid, won, reason: reason.trim() }),
+          body: JSON.stringify({ ...preferences, reason: reason.trim() }),
         });
-        setProfile((current) => current && { ...current, outbid, won });
+        setProfile((current) => current && { ...current, ...preferences });
         setDraft(null);
         setReason('');
         setSaved(true);
@@ -140,14 +150,10 @@ export function DiscordDmProfileCard() {
                 type="checkbox"
                 role="switch"
                 className="peer sr-only"
-                checked={selection[key]}
+                checked={!!selection[key]}
                 onChange={(event) => {
                   setSaved(false);
-                  setDraft({
-                    outbid: selection.outbid,
-                    won: selection.won,
-                    [key]: event.target.checked,
-                  });
+                  setDraft({ ...selection, [key]: event.target.checked });
                 }}
               />
               <span

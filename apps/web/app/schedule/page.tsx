@@ -82,6 +82,16 @@ export default function SchedulePage() {
   });
   const [typeFilter, setTypeFilter] = useState('');
   const [modeFilter, setModeFilter] = useState('');
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const eventId = params.get('event');
+    const startsAt = params.get('startsAt');
+    if (!eventId || !startsAt) return;
+    const date = new Date(startsAt);
+    if (!Number.isFinite(date.getTime())) return;
+    setWeekCursor(getLocalWeekBounds(date).start);
+    setSelectedId(eventId);
+  }, []);
   const generation = useRef(0);
   // Список недели листается по страницам (#389): события идут по времени, дни
   // внутри страницы сохраняют заголовки; смена недели или фильтра открывает

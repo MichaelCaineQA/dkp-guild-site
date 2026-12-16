@@ -4,7 +4,6 @@ import { serializable } from '../prisma/serializable';
 import type { Prisma } from '@prisma/client';
 import { enqueueLotResult } from '../discord-notifications/lot-result-notifications';
 import { enqueueDiscordLotDm } from '../discord-notifications/discord-dm-outbox';
-import { enqueueTelegramLot } from '../telegram/telegram-outbox';
 import { NOOP_AUCTION_EVENTS, type AuctionEventsPort } from '../realtime/auction-events';
 
 interface StoredBid {
@@ -249,10 +248,6 @@ export class AuctionCloseService {
         winnerName: top.member.nickname,
         price: top.fullCost,
         correction: false,
-      });
-      await enqueueTelegramLot(tx as unknown as Prisma.TransactionClient, top.memberId, auctionId, {
-        kind: 'WON',
-        winnerRevision: 0,
       });
       await enqueueDiscordLotDm(tx as unknown as Prisma.TransactionClient, top.memberId, {
         kind: 'DM_WON',

@@ -41,7 +41,6 @@ import {
   SectionTitle,
   Select,
   Stack,
-  TelegramProfileCard,
   WeaponPicker,
 } from '../../../components/ui';
 
@@ -460,7 +459,6 @@ export default function ProfilePage() {
         {profile.id === user?.memberId && !user.blocked && !user.isAdmin && (
           <DiscordDmProfileCard key={`discord-${profile.id}`} />
         )}
-        {profile.id === user?.memberId && <TelegramProfileCard />}
         <ProfileLoot loot={profile.loot} total={profile.lootTotal} memberId={profile.id} />
         <ProfileHistory entries={profile.recentEntries} memberId={profile.id} />
       </Stack>

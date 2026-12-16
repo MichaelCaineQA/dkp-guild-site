@@ -127,7 +127,7 @@ afterEach(() => {
 it('открывает указанный в ссылке лот, даже если его нет на текущей странице', async () => {
   const linked = row({
     id: 'a-linked',
-    itemName: 'Награда из Telegram',
+    itemName: 'Награда из уведомления',
     status: 'PENDING_HANDOFF',
     winner: AWARDED,
   });
@@ -136,7 +136,7 @@ it('открывает указанный в ссылке лот, даже ес�
     path === '/auctions/a-linked' ? linked : page([]),
   );
   render(<AuctionLots viewerMemberId="m-2" viewerRole={null} />);
-  expect(await screen.findByText('Лот: Награда из Telegram')).toBeTruthy();
+  expect(await screen.findByText('Лот: Награда из уведомления')).toBeTruthy();
   expect(vi.mocked(api)).toHaveBeenCalledWith('/auctions/a-linked');
 });
 

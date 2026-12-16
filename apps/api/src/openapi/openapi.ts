@@ -151,7 +151,6 @@ function tagFor(path: string): string {
     audit: 'Аудит',
     profiles: 'Профили',
     discord: 'Личные уведомления Discord',
-    telegram: 'Личные уведомления Telegram',
     rules: 'Правила',
     settings: 'Настройки',
     'event-types': 'Типы ивентов',

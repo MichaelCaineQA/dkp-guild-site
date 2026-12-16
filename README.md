@@ -397,6 +397,11 @@ ORDER BY status;
 Подписки игрока выключены по умолчанию. Смена адреса сайта, сервера или токена
 бота создаёт отдельную область подписок и личной очереди.
 
+Игрок может получать сообщения о перебитой ставке, победе, новом лоте
+с желаемым предметом, окончании длинного лота со своей ставкой за 30 минут
+и начале своего ивента за 15 минут. Срок и право на уведомление воркер
+перепроверяет перед отправкой.
+
 **Приёмка на stage**
 
 1. Проверьте коммит в `/api/health`, отдельный тестовый сервер и бота.
@@ -407,12 +412,12 @@ ORDER BY status;
    `DISCORD_DM_ENABLED=true`. На stage задавайте список явно, в том числе
    после восстановления резервной копии. Пустой или некорректный список
    закрывает личную доставку всем.
-2. Войдите тестовым Discord-аккаунтом. В профиле проверьте, что обе подписки
+2. Войдите тестовым Discord-аккаунтом. В профиле проверьте, что все подписки
    выключены, и отправьте тестовое сообщение. Закройте возможность получать
    личные сообщения от тестового сервера, проверьте подсказку о недоступности
    и отсутствие автоматического повтора. Снова разрешите сообщения и
    повторите проверку из профиля.
-3. Включите обе подписки. На длинном лоте примите ставку от тестового профиля,
+3. Включите подписки о перебитой ставке и победе. На длинном лоте примите ставку от тестового профиля,
    перебейте её вторым профилем и проверьте личное сообщение с новой ставкой.
    Верните лидерство тестовому профилю и закройте лот. Сверьте списание ДКП,
    статус «Ожидает выдачи» и переход по ссылкам из обоих сообщений
@@ -429,6 +434,10 @@ ORDER BY status;
    полученные сообщения и статусы очереди. В отчёте приёмки укажите
    SHA стенда, сценарии и результат без идентификаторов аккаунтов и каналов.
    После проверки выключите личную доставку на stage.
+6. Для проверки дополнительных подписок выставьте желаемый предмет,
+   примите ставку на длинном лоте в пределах 30 минут до конца и запишите
+   тестового игрока на добровольный ивент в пределах 15 минут до старта.
+   Повторите с продлением лота и выходом из записи до отправки сообщения.
 
 **Включение и отключение**
 
@@ -447,93 +456,6 @@ sha=$(docker compose --env-file .env.production -f docker-compose.prod.yml exec 
 приостанавливает ожидающие личные сообщения. При повторном включении воркер
 заново проверяет их актуальность. Публичные уведомления продолжают работать
 после запуска API с прежними настройками бота и каналов.
-
-### Личные уведомления Telegram (#444)
-
-Для staging и production нужны отдельные боты BotFather, токены, секреты
-вебхука и базы данных. По умолчанию доставка выключена.
-
-1. В защищённом `.env.production` окружения (`0600`) задайте
-   `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` без `@` и
-   `TELEGRAM_WEBHOOK_SECRET`. Сгенерируйте секрет командой
-   `openssl rand -hex 32`. Храните токен и секрет в этом файле.
-2. Когда версия приложения есть на стенде, задайте `TELEGRAM_ENABLED=true`
-   и примените env. Для изменения env без обновления версии укажите текущий
-   короткий SHA из `/api/health` и пересоздайте только API, сохранив образ.
-
-   ```bash
-   GIT_SHA=abcdef123456 docker compose --env-file .env.production \
-     -f docker-compose.prod.yml up -d --no-deps --no-build --force-recreate api
-   ```
-
-3. Зарегистрируйте HTTPS-вебхук. Команда берёт секреты из окружения
-   API-контейнера, сверяет бота и проверяет адрес через Telegram Bot API.
-
-   ```bash
-   docker compose --env-file .env.production -f docker-compose.prod.yml \
-     exec -T api node - <<'NODE'
-   async function configure() {
-     const { TELEGRAM_ENABLED, TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME,
-             TELEGRAM_WEBHOOK_SECRET, WEB_URL } = process.env;
-     if (TELEGRAM_ENABLED !== 'true' || !TELEGRAM_BOT_TOKEN ||
-         !TELEGRAM_BOT_USERNAME || !/^[A-Za-z0-9_-]{32,256}$/.test(TELEGRAM_WEBHOOK_SECRET ?? '')) {
-       throw new Error('incomplete environment');
-     }
-     const url = new URL('/api/telegram/webhook', WEB_URL);
-     if (url.protocol !== 'https:') throw new Error('HTTPS required');
-
-     async function call(method, body) {
-       const response = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/${method}`, {
-         method: 'POST',
-         headers: { 'Content-Type': 'application/json' },
-         body: JSON.stringify(body ?? {}),
-         signal: AbortSignal.timeout(10_000),
-       });
-       const { ok, result } = await response.json();
-       if (!response.ok || !ok) throw new Error('Telegram API error');
-       return result;
-     }
-
-     const bot = await call('getMe');
-     const before = await call('getWebhookInfo');
-     if (bot.username !== TELEGRAM_BOT_USERNAME || (before.url && before.url !== url.href)) {
-       throw new Error('bot belongs to a different configuration');
-     }
-     await call('setWebhook', {
-       url: url.href,
-       secret_token: TELEGRAM_WEBHOOK_SECRET,
-       allowed_updates: ['message'],
-     });
-     const status = await call('getWebhookInfo');
-     if (status.url !== url.href) throw new Error('unexpected webhook');
-     console.log('Вебхук зарегистрирован.');
-   }
-
-   configure().catch(() => {
-     console.error('Ошибка настройки Telegram. Проверьте конфигурацию и доступ к Bot API.');
-     process.exitCode = 1;
-   });
-   NODE
-   ```
-
-На стенде войдите как участник. Подключите чат из своего профиля кодом из
-Telegram, отправьте тестовое сообщение и проверьте, что обе подписки выключены
-до первого сохранения. Включите их и проверьте уведомления о перебитой ставке
-на длинном лоте и о победе. Из каждого сообщения должна открываться карточка
-соответствующего лота. Повторите проверку с выключенными подписками и после
-отключения Telegram. Заблокируйте бота и проверьте подсказку в профиле.
-После разблокировки и успешного тестового сообщения состояние должно
-восстановиться. При временной недоступности Telegram ставки и закрытие лотов
-должны работать.
-
-В production повторяйте шаги включения только после этой проверки на stage.
-Для отключения установите `TELEGRAM_ENABLED=false` и пересоздайте API по
-шагу 2. Очередь останется в БД. При постоянном отключении удалите вебхук
-отдельного бота методом `deleteWebhook` в [Telegram Bot API](https://core.telegram.org/bots/api#deletewebhook).
-
-Если Bot API принял сообщение, а соединение оборвалось до получения ответа,
-повторная отправка может создать дубль. У `sendMessage` нет ключа
-идемпотентности.
 
 ### Локальная HTTPS-проверка production-стека
 
