@@ -96,6 +96,7 @@ export function createApiDocument(
         409: 'Конфликт состояния или нарушение ограничений',
         429: 'Превышен лимит запросов',
         500: 'Ошибка сервера (в том числе необработанная ошибка валидации)',
+        503: 'Функция временно недоступна или отключена',
       };
       for (const code of errors)
         operation.responses[code] = {
@@ -149,6 +150,7 @@ function tagFor(path: string): string {
     dkp: 'ДКП',
     audit: 'Аудит',
     profiles: 'Профили',
+    discord: 'Личные уведомления Discord',
     telegram: 'Личные уведомления Telegram',
     rules: 'Правила',
     settings: 'Настройки',

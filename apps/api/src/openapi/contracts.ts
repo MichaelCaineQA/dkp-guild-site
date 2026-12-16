@@ -34,6 +34,23 @@ const c = (
 
 /** Ключи привязаны к методам контроллеров; пути и HTTP-статусы сканирует Nest. */
 export const contracts: Record<string, Contract> = {
+  DiscordDmProfile_get: c('Состояние личных уведомлений Discord', 'DiscordDmProfile', {
+    access: 'Только активный участник в собственной сессии.',
+    errors: [403],
+  }),
+  DiscordDmProfile_setPreferences: c('Изменить личные подписки Discord', 'Ok', {
+    body: 'DiscordDmPreferences',
+    access: 'Только активный участник со входом через Discord в собственной сессии.',
+    errors: [400, 403, 503],
+  }),
+  DiscordDmProfile_sendTest: c(
+    'Поставить проверочное личное сообщение Discord в очередь',
+    object({ id: str }),
+    {
+      access: 'Только активный участник со входом через Discord в собственной сессии.',
+      errors: [403, 503],
+    },
+  ),
   TelegramProfile_get: c('Состояние личного Telegram', 'TelegramProfile', {
     access: telegramOwner,
     errors: [403],
@@ -848,6 +865,23 @@ export const contracts: Record<string, Contract> = {
 };
 
 export const extraSchemas = {
+  DiscordDmProfile: object({
+    available: { type: 'boolean' },
+    outbid: { type: 'boolean' },
+    won: { type: 'boolean' },
+    blocked: { type: 'boolean' },
+    delivered: { type: 'boolean' },
+    testStatus: {
+      type: 'string',
+      enum: ['PENDING', 'SENT', 'FAILED', 'CANCELLED'],
+      nullable: true,
+    },
+  }),
+  DiscordDmPreferences: object({
+    outbid: { type: 'boolean' },
+    won: { type: 'boolean' },
+    reason: { type: 'string', minLength: 1, maxLength: 300 },
+  }),
   TelegramProfile: object({
     available: { type: 'boolean' },
     status: {
