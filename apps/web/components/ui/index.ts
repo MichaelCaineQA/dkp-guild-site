@@ -2,6 +2,7 @@ export { Page, PageHeader, Card, SectionTitle, Notice, ErrorText, Muted } from '
 export { Button, ButtonLink, Input, Select, Field, TextLink, RosterTabs } from './controls';
 export { Badge, Table } from './data';
 export { ProfileDetails, ProfileHistory, ProfileLoot } from './profile';
+export { DiscordDmProfileCard } from './discord-dm-profile';
 export { TelegramProfileCard } from './telegram-profile';
 export { Stack } from './layout';
 export { WeaponPicker } from './weapon-picker';
