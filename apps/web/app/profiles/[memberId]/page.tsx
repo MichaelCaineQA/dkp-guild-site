@@ -261,11 +261,11 @@ export default function ProfilePage() {
                     <p className="mb-3 text-sm text-secondary">
                       Выберите одну из {AVATARS.length} иконок
                     </p>
-                    <div className="grid max-h-[28rem] grid-cols-3 gap-2 overflow-y-auto p-1 sm:grid-cols-4 lg:grid-cols-6">
+                    <div className="grid max-h-[28rem] grid-cols-2 gap-2 overflow-y-auto p-1 min-[360px]:grid-cols-3 sm:grid-cols-4 lg:grid-cols-6">
                       {AVATARS.map((value) => (
                         <label
                           key={value}
-                          className={`relative flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 p-2 text-xs transition hover:bg-accent-soft has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent ${avatar === value ? 'border-accent bg-accent-soft' : 'border-transparent'}`}
+                          className={`relative flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 px-1 py-2 text-xs transition hover:bg-accent-soft has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent sm:px-2 ${avatar === value ? 'border-accent bg-accent-soft' : 'border-transparent'}`}
                         >
                           <input
                             type="radio"
