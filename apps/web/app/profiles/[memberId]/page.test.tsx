@@ -160,19 +160,24 @@ it('в своём активном профиле загружает подпи�
   expect(await screen.findByRole('heading', { name: 'Личные уведомления Discord' })).toBeDefined();
 });
 
-it('сохраняет выбранный аватар и уведомляет шапку', async () => {
+it.each([
+  ['Океан', 'OCEAN'],
+  ['Кружка пива', 'BEER_MUG'],
+  ['Кальян со вкусом двойное яблоко', 'DOUBLE_APPLE'],
+  ['Генерал деревенского сортира', 'OUTHOUSE_GENERAL'],
+])('сохраняет аватар «%s» и уведомляет шапку', async (label, id) => {
   const changed = vi.fn();
   window.addEventListener('profile:changed', changed);
   render(<ProfilePage />);
   await screen.findByText('Профиль: Алистер');
-  fireEvent.click(screen.getByLabelText('Океан'));
+  fireEvent.click(screen.getByLabelText(label));
   fireEvent.click(screen.getByLabelText('Синий'));
   fireEvent.change(screen.getByLabelText('Комментарий'), { target: { value: 'Новый аватар' } });
   fireEvent.click(screen.getByRole('button', { name: 'Сохранить профиль' }));
   await screen.findByRole('status');
   expect(api).toHaveBeenCalledWith(
     '/profiles/m1',
-    expect.objectContaining({ body: expect.stringContaining('"avatar":"OCEAN"') }),
+    expect.objectContaining({ body: expect.stringContaining(`"avatar":"${id}"`) }),
   );
   expect(changed).toHaveBeenCalledOnce();
   expect(api).toHaveBeenCalledWith(

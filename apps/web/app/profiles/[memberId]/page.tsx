@@ -259,7 +259,7 @@ export default function ProfilePage() {
                   <fieldset>
                     <legend className="mb-2 font-medium">Аватар</legend>
                     <p className="mb-3 text-sm text-secondary">
-                      Выберите иконку — {AVATARS.length} варианта
+                      Выберите одну из {AVATARS.length} иконок
                     </p>
                     <div className="grid max-h-[28rem] grid-cols-3 gap-2 overflow-y-auto p-1 sm:grid-cols-4 lg:grid-cols-6">
                       {AVATARS.map((value) => (
@@ -289,7 +289,9 @@ export default function ProfilePage() {
                               ✓
                             </span>
                           )}
-                          {avatarLabel(value)}
+                          <span className="text-center [overflow-wrap:anywhere]">
+                            {avatarLabel(value)}
+                          </span>
                         </label>
                       ))}
                       <label

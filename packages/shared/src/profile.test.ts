@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { canEditOwnProfile } from './permissions';
-import { updateOwnProfileSchema } from './profile';
+import { AVATARS, updateOwnProfileSchema } from './profile';
 
 describe('самостоятельное редактирование профиля', () => {
+  it('принимает все аватары каталога без комментария и отклоняет неизвестные', () => {
+    for (const avatar of AVATARS) {
+      expect(updateOwnProfileSchema.safeParse({ avatar }).success).toBe(true);
+    }
+    expect(updateOwnProfileSchema.safeParse({ avatar: 'UNKNOWN' }).success).toBe(false);
+  });
+
   it('разрешено только владельцу: ранг и права админа не дают чужой профиль', () => {
     for (const rank of ['MEMBER', 'OFFICER', 'GUILD_LEADER', 'ADMIN'] as const) {
       expect(canEditOwnProfile({ rank, memberId: 'own' }, 'own')).toBe(true);

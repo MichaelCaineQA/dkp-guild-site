@@ -1,4 +1,6 @@
 import type { Avatar as AvatarId, AvatarColor } from '@dkp/shared';
+import Image from 'next/image';
+
 export const AVATAR_PALETTE: Record<AvatarColor, { color: string; label: string }> = {
   ORANGE: { color: '#f97316', label: 'Оранжевый' },
   RED: { color: '#dc2626', label: 'Красный' },
@@ -14,7 +16,23 @@ export const AVATAR_PALETTE: Record<AvatarColor, { color: string; label: string 
   SLATE: { color: '#475569', label: 'Графитовый' },
 };
 
-const ICONS: Record<AvatarId, { color: string; symbol: string; label: string }> = {
+function illustration(name: string) {
+  return (
+    <Image
+      src={`/art/avatars/${name}.svg`}
+      alt=""
+      width={96}
+      height={96}
+      className="size-full"
+      unoptimized
+    />
+  );
+}
+
+const ICONS: Record<
+  AvatarId,
+  { color: string; symbol: string | React.ReactElement; label: string }
+> = {
   AURORA: { color: '#6d28d9', symbol: '🌟', label: 'Звезда' },
   EMBER: { color: '#ea580c', symbol: '🔥', label: 'Уголь' },
   FOREST: { color: '#15803d', symbol: '🌳', label: 'Лес' },
@@ -47,6 +65,20 @@ const ICONS: Record<AvatarId, { color: string; symbol: string; label: string }> 
   LOTUS: { color: '#db2777', symbol: '🪷', label: 'Лотос' },
   SHELL: { color: '#0f766e', symbol: '🐚', label: 'Ракушка' },
   LIGHTNING: { color: '#4f46e5', symbol: '⚡', label: 'Молния' },
+  BEER_MUG: { color: '#9a3412', symbol: illustration('beer-mug'), label: 'Кружка пива' },
+  DOUBLE_APPLE: {
+    color: '#0f766e',
+    symbol: illustration('double-apple'),
+    label: 'Кальян со вкусом двойное яблоко',
+  },
+  OUTHOUSE_GENERAL: {
+    color: '#365314',
+    symbol: illustration('outhouse-general'),
+    label: 'Генерал деревенского сортира',
+  },
+  MIMIC: { color: '#6d28d9', symbol: illustration('mimic'), label: 'Сундук-мимик' },
+  KNIGHT: { color: '#1e40af', symbol: illustration('knight'), label: 'Рыцарь' },
+  LUCKY_DIE: { color: '#831843', symbol: illustration('lucky-die'), label: 'Кубик удачи' },
 };
 export function avatarLabel(id: AvatarId) {
   return ICONS[id].label;
