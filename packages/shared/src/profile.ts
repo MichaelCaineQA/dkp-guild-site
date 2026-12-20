@@ -57,6 +57,12 @@ export const AVATARS = [
   'LOTUS',
   'SHELL',
   'LIGHTNING',
+  'BEER_MUG',
+  'DOUBLE_APPLE',
+  'OUTHOUSE_GENERAL',
+  'MIMIC',
+  'KNIGHT',
+  'LUCKY_DIE',
 ] as const;
 export type Avatar = (typeof AVATARS)[number];
 export const AVATAR_COLORS = [
