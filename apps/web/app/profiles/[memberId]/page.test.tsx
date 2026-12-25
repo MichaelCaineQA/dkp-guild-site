@@ -165,6 +165,11 @@ it.each([
   ['Кружка пива', 'BEER_MUG'],
   ['Кальян со вкусом двойное яблоко', 'DOUBLE_APPLE'],
   ['Генерал деревенского сортира', 'OUTHOUSE_GENERAL'],
+  ['Якорь', 'ANCHOR'],
+  ['Краб', 'CRAB'],
+  ['Ящик «200»', 'CRATE_200'],
+  ['Rolls-Royce', 'ROLLS_ROYCE'],
+  ['Салат', 'SALAD'],
 ])('сохраняет аватар «%s» и уведомляет шапку', async (label, id) => {
   const changed = vi.fn();
   window.addEventListener('profile:changed', changed);
