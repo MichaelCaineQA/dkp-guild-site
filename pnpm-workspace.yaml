@@ -7,6 +7,8 @@ packages:
 overrides:
   'next>postcss': '^8.5.32'
   '@prisma/config>deepmerge-ts': '^8.0.0'
+  # @nestjs/config фиксирует es-toolkit 1.52.0 (GHSA-mc5p-3gj7-h877).
+  '@nestjs/config>es-toolkit': '1.53.1'
   # ReDoS в Schema.TemplateLiteral (high, GHSA); патч >=3.22.1 (упал audit в CI #255).
   'effect': '^3.22.1'
   # Socket.IO фиксирует версии ws, затронутые GHSA-37g9-w4hg-h9qr.
