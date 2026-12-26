@@ -63,6 +63,11 @@ export const AVATARS = [
   'MIMIC',
   'KNIGHT',
   'LUCKY_DIE',
+  'ANCHOR',
+  'CRAB',
+  'CRATE_200',
+  'ROLLS_ROYCE',
+  'SALAD',
 ] as const;
 export type Avatar = (typeof AVATARS)[number];
 export const AVATAR_COLORS = [

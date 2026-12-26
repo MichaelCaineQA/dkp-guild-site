@@ -79,6 +79,11 @@ const ICONS: Record<
   MIMIC: { color: '#6d28d9', symbol: illustration('mimic'), label: 'Сундук-мимик' },
   KNIGHT: { color: '#1e40af', symbol: illustration('knight'), label: 'Рыцарь' },
   LUCKY_DIE: { color: '#831843', symbol: illustration('lucky-die'), label: 'Кубик удачи' },
+  ANCHOR: { color: '#075985', symbol: illustration('anchor'), label: 'Якорь' },
+  CRAB: { color: '#0e7490', symbol: illustration('crab'), label: 'Краб' },
+  CRATE_200: { color: '#365314', symbol: illustration('crate-200'), label: 'Ящик «200»' },
+  ROLLS_ROYCE: { color: '#312e81', symbol: illustration('rolls-royce'), label: 'Rolls-Royce' },
+  SALAD: { color: '#be185d', symbol: illustration('salad'), label: 'Салат' },
 };
 export function avatarLabel(id: AvatarId) {
   return ICONS[id].label;
